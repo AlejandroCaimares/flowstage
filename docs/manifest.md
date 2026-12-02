@@ -1,0 +1,208 @@
+# flowstage.json reference
+
+One file describes everything Flowstage shows. The app itself can be any stack that renders in a browser.
+Edits reload the host live; `flowstage check` validates the file.
+
+```jsonc
+{
+  "name": "Brew",
+  "logo": "logo.svg",    // optional mark in the header + tab icon
+  "app": { … },          // where the app runs
+  "defaults": { … },     // starting device and theme
+  "themes": ["light", "dark"],
+  "devices": { … },      // optional custom devices
+  "prototype": { … },    // optional: several devices side by side
+  "tweaks": [ … ],       // live controls (Tweaks panel)
+  "screens": [ … ],      // states of the app, each one a URL
+  "canvas": { … },       // how screens are laid out on the board
+  "flowDefaults": { "hold": 1800 },
+  "flows": [ … ]         // playable stories: steps a finger performs
+}
+```
+
+## logo
+
+Optional. The mark shown beside the project name in the header (and as the tab icon). One of:
+an image file next to `flowstage.json` (`"logo.svg"`, png, jpg, webp), an `http(s)` or `data:` URL, inline SVG (`"<svg …>…</svg>"`), or a short emoji or letters (`"☕"`). Square marks read best; it renders about 20px tall. Without it Flowstage shows its own two-tone square. An agent can draw the SVG and save it next to the manifest.
+
+## app
+
+| key | meaning |
+|---|---|
+| `serve` | A folder Flowstage serves at `/app/` (static HTML/CSS/JS, or a build output such as `dist/`). The bridge is injected into every HTML page, and the app is same-origin with the host. |
+| `url` | A dev server that is already running, or that `command` starts: `"http://localhost:{port}"`. |
+| `command` | Starts the app's dev server: `"npx vite --port {port} --strictPort"`, `"./gradlew :app:wasmJsBrowserDevelopmentRun"`, `"flutter run -d web-server --web-port {port}"`. |
+| `cwd` | Where `command` runs, relative to the manifest. |
+| `port` | First port to try for `{port}` (default 5180). `{port}` is replaced with a free port in `url` and `command`. |
+| `start` | The path the prototype opens: `"#/home"`, `"/"`, `"?screen=menu"`. |
+| `readyTimeout` | ms to wait for the bridge after the page loads (default 1800). Raise it for slow wasm apps. |
+| `waitForPaint` | `true`: canvas pictures wait for the app to call `Flowstage.painted()` (canvas renderers whose first frame comes late). |
+| `watch` | With `url`: a build output folder to watch (`"../dist"`). A change reloads the frames and retakes canvas pictures, as edits under `serve` do. |
+
+Use `serve` or `url`, not both.
+
+## Paths
+
+Every `path` (screens, surfaces, `goto`) is resolved against the app:
+
+- `#/cart?x=1` sets the hash (hash-routed apps)
+- `?screen=cart` sets the query
+- `/settings` is a path from the app's root
+- `http://…` is used as it is
+
+Placeholders are filled before loading: `{theme}`, `{device}`, `{kind}` (phone/tablet/desktop), and any tweak key (`{items}`).
+A path that uses a placeholder is reloaded when that value changes; otherwise changes go through the bridge with no reload.
+
+## devices
+
+Presets:
+
+| kind | ids |
+|---|---|
+| phone | `iphone-16`, `iphone-16-pro`, `iphone-16-pro-max`, `iphone-se` (home button), `pixel-9`, `galaxy-s24` (3-button nav) |
+| tablet | `ipad-11`, `ipad-11-land`, `ipad-mini`, `pixel-tablet` |
+| desktop | `laptop` (1280×800), `desktop` (1440×900), `desktop-wide` (1920×1080) |
+
+Phone and tablet frames have a metal rim, a black bezel, side buttons, and the OS's own status bar (iOS: time and icons either side of the Dynamic Island; iPadOS: time + date; Android: time left, icons right), its cutout (island or punch-hole) and its navigation (home indicator, gesture pill or 3 buttons). Over a phone or tablet the pointer is a fingertip.
+
+Custom:
+
+```json
+"devices": {
+  "kiosk": { "label": "Kiosk", "w": 1080, "h": 1920, "kind": "tablet", "radius": 24, "safeTop": 0, "safeBottom": 0 },
+  "watch": { "extends": "iphone-se", "w": 198, "h": 242, "radius": 40, "label": "Watch" }
+}
+```
+
+`kind` picks the frame (phone and tablet get a body; desktop gets a browser window) and finger vs. cursor.
+A custom device can also set `os` (`ios`, `ipados`, `android`), `cutout` (`island`, `punch`, `none`), `nav` (`indicator`, `gesture`, `buttons`, `home-button`), `bezel`, `finish` (`titanium`, `black`, `silver`, `pixel`, `galaxy`) and `buttons`; `extends` copies them from a preset.
+The frame draws the status bar, cutout and navigation. The app should pad for them with
+`var(--fs-safe-top)` and `var(--fs-safe-bottom)`, which the bridge sets. The status bar's ink follows the theme; a screen with a dark header calls `Flowstage.statusBar('light')` (`'dark'`, or `null` to follow the theme again).
+
+An on-screen keyboard (iOS or Gboard style) is off by default. Turn it on with `"defaults": { "keyboard": true }`, or `"keyboard": true` on one device.
+
+## prototype
+
+```json
+"prototype": { "surfaces": [
+  { "id": "phone", "label": "Customer app", "path": "#/menu" },
+  { "id": "bar", "label": "Bar", "device": "laptop", "path": "#/queue" }
+] }
+```
+
+Omit it for one device that follows the device picker. A surface without `device` follows the picker.
+With several surfaces, the Prototype tab shows **All | <app> | …** pills: click an app to show only it, **+** adds another app side by side, **×** takes one away (remembered; `?apps=phone,bar`, `?solo=auto`).
+Each app has its own device picker above its frame (Prototype only; Canvas and Flow use the devices written here). It lists the sizes that fit the app: `"fits": ["phone", "tablet"]`, or `"responsive": true` for a website whose breakpoints you want to check (every size). Without either, a phone or tablet app lists phones and tablets, and a desktop app lists web sizes. "Show every size…" in the picker allows a one-off check. For a single-app project, put `"responsive": true` on `prototype`. Opening a screen from the canvas shows only its own surface. Declare one surface per product experience (phone app, web dashboard, kiosk, admin). A screen on a device that no surface covers gets a surface of its own automatically (labelled with the device name), so every experience can be picked from the switch. The **States** button left of the tabs (or `S`) opens and closes the list of states as a floating left panel; **Tweaks** (or `T`) opens the right one.
+
+**Order**: drag a device by the grip on its label, or use the ‹ › arrows that show when you hover it, to put the apps in the order you want. The Prototype order is shared by the app switch; each flow remembers its own order. Both are saved in the browser, not in the manifest.
+
+## tweaks
+
+Live controls in the Tweaks panel (T). Values reach the app as `Flowstage.tweaks`, `onTweak` callbacks,
+`[data-fs-*]` attributes, or URL placeholders. **Save as defaults** writes the current values back here.
+
+| type | fields |
+|---|---|
+| `toggle` | `default: true/false` |
+| `segmented` | `options: ["a","b"]` or `[{ "value": "a", "label": "A" }]`, at most about 4 short options |
+| `select` | `options`, for longer lists |
+| `range` | `min`, `max`, `step` |
+| `number`, `text`, `color` | `default` |
+| `button` | `cmd`, `args`, `on` (the surface id it runs in; default: the first frame that registered `cmd`), `everywhere: true` |
+
+All of them take `key`, `label`, `group` (a section heading), `help` and `reload: true` (reload instead of sending the change through the bridge).
+
+## screens
+
+```json
+{ "id": "cart", "title": "Your order", "path": "#/cart?cart=latte.L.Oat",
+  "device": "iphone-16", "number": "4", "tag": "Edge case", "tagTone": "warn",
+  "tweaks": { "soldOut": true },
+  "notes": "One field. **Bold**, `code` and line breaks work.",
+  "links": [{ "to": "status", "target": "place", "label": "Place order", "style": "dashed" }] }
+```
+
+- A screen is one **state** the URL can open with nothing else to do. Seed state from the URL (`?cart=…`), never from clicks.
+- `device` defaults to the device picker. `tweaks` override the global tweaks for this screen only.
+- `tagTone`: `ok`, `warn`, `danger`, `info`.
+- `links` draw canvas arrows. `target` is where the arrow starts: a bridge target (see below) or `{ "x": 120, "y": 300 }` in device px (`at` also takes `{x,y}`).
+  With no target the arrow leaves from the screen's edge. `style`: `dashed` (something else causes it) or `muted`.
+
+## canvas
+
+```json
+"canvas": { "sections": [{ "title": "Order a drink", "note": "Customer app", "screens": ["menu", "item", "cart"] }],
+            "gap": 120, "frozen": true }
+```
+
+Each section is a row. Screens not listed go into a last "Other" row. `frozen` (default true) turns off CSS transitions and animations in canvas frames.
+
+`"render": "image"` shows a picture of each screen instead of a live app. The server photographs each one once in headless Chrome (needs Chrome; `CHROME_PATH` to point at another), caches the PNG in `.flowstage/shots/` next to the manifest, and the board pans smoothly however heavy the app is. Use it for canvas renderers (Compose/wasm, Flutter web) and big SPAs: Chrome keeps only about 16 WebGL contexts, so a board of live wasm apps goes blank screen by screen. Double-click still opens the live app. **Retake** in the canvas toolbar takes them all again; so does a change under `serve` or `app.watch`. `settle` (ms, default 800) waits after load before the picture (late fonts, map tiles); `concurrency` (default 3) is how many are taken at once. Add `.flowstage/` to `.gitignore`.
+
+`"render": "app"` with `"path": "#…"` hands the whole Canvas tab to the app: one live frame at the size of the stage, loading `path` (resolved like a screen's path). Use it when the app already draws its own board of every screen in one instance (a Compose/Flutter canvas): live, smooth, one app running. The app owns pan, zoom and layout; Flowstage keeps the header, Tweaks, theme and an **Arrows · Notes** toolbar, which reach the app as the tweaks `canvasArrows` / `canvasNotes` (true/false). The **F** key sends the command `boardFit`. To open a screen in Prototype on double-click, the app calls `Flowstage.emit('open', { screen: '<screen id>' })` (add `version: n` to try the id `v<n>-<screen>` first). `sections`, `notes` and `links` in the manifest are not drawn in this mode, but Prototype and Flow still use them.
+
+## flows
+
+```json
+{ "id": "order-latte", "group": "Happy path", "title": "Order a latte",
+  "blurb": "What this flow proves.",
+  "surfaces": [{ "id": "phone", "device": "iphone-16", "path": "#/menu" }, { "id": "bar", "device": "laptop", "path": "#/queue" }],
+  "tweaks": { "soldOut": true },
+  "reset": "reload",
+  "steps": [
+    { "on": "phone", "who": "Customer", "title": "Picks a latte", "say": "Caption under the stage.", "do": { "tap": "drink-latte" }, "hold": 1800 }
+  ] }
+```
+
+- `surfaces`: one or more devices playing at once (default: one, at `app.start`, on the picker's device). They play left to right in this order until someone drags them into another one.
+- `tweaks`: values for this flow only.
+- `reset`: how a flow goes back to its start for Restart and jumps. Default: the app's `Flowstage.onReset` handler if it has one, else reload each frame. `"reload"` always reloads.
+- A step's `do` is one action or a list. Action keys can also sit on the step itself: `{ "title": "…", "tap": "add" }`.
+- `on`: the surface the step happens on; an action can carry its own `on`.
+- `hold`: ms the step stays on screen at 1× (default `flowDefaults.hold`, else 1800).
+- `who` labels the actor (Customer, Barista, Dispatch, System, Agent).
+
+### Actions
+
+| action | does |
+|---|---|
+| `{ "tap": target }` | Finger moves, presses, and the bridge clicks the real element. `then: path` navigates afterwards (for apps with no bridge). |
+| `{ "type": target, "text": "Sam" }` | Taps the field and types one letter at a time (`delay` ms per letter, `append: true`). |
+| `{ "drag": target, "to": target \| { "dx": 0, "dy": -200 }, "duration": 800 }` | Press, move, release (reorder, swipe, slider). |
+| `{ "scroll": true \| target, "by": 300 }` | Scrolls the biggest scroll area, or the one around the target. |
+| `{ "goto": path }` | Navigates (inside the running app when only the hash changes). |
+| `{ "cmd": "name", "args": {}, "finger": target }` | Runs a command the app registered. `finger` shows a tap on that target first (use it for canvas renderers). |
+| `{ "point": target }` | The finger moves there and stays: "look at this". |
+| `{ "wait": 600 }` | A pause. |
+| `{ "tweak": "key", "value": v }` | Changes a tweak mid-flow. |
+| `{ "reset": true }` | Reloads the step's surface at its start path. |
+
+### Targets
+
+In order of preference:
+
+1. `"add"`: a `data-fs="add"` attribute in the DOM, or a name the app registered with `Flowstage.target("add", el | () => rect)`.
+2. `"text=Place order"`: the smallest visible element that contains the text.
+3. Any CSS selector: `"#place"`, `".cartbar button"`.
+4. `{ "x": 200, "y": 640 }`: a point in device px (canvas renderers, apps with no bridge).
+
+## The bridge (inside the app)
+
+Load `flowstage-bridge.js` before the app's code (`serve` injects it). It does nothing outside Flowstage.
+
+```js
+Flowstage.active                    // true inside Flowstage
+Flowstage.tweaks                    // { key: value }
+Flowstage.env                       // { device: {id, kind, w, h, safeTop, safeBottom}, theme, tweaks, instant, frozen }
+Flowstage.onTweak((key, value, all) => …)  // returns an unsubscribe function
+Flowstage.onEnv((env) => …)
+Flowstage.onReset(async () => …)    // put the app back at its start; makes jumps instant
+Flowstage.command('sendOffer', async (args, { instant }) => …)
+Flowstage.target('accept', () => element | { x, y, w, h })
+Flowstage.state('Waiting for order')       // shown above the device
+Flowstage.statusBar('light')        // white status bar ink over a dark header; null follows the theme
+Flowstage.painted()                 // first real frame is drawn (canvas renderers; see app.waitForPaint)
+```
+
+CSS hooks on `<html>`: `data-fs` (inside Flowstage), `data-fs-theme`, `data-fs-device`, `data-fs-kind`, `--fs-safe-top`, `--fs-safe-bottom`.
+During jumps and on the canvas, transitions and animations are switched off.

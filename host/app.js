@@ -1,0 +1,285 @@
+// Flowstage host: loads flowstage.json, owns shared state (device, theme, tweaks), routes between views.
+import { h, debounce } from './util.js';
+import { deviceTable } from './devices.js';
+import { mountPrototype } from './prototype.js';
+import { mountCanvas } from './canvas.js';
+import { mountFlow } from './flow.js';
+import { mountCapture } from './capture.js';
+import { tweaksPanel } from './tweaks.js';
+
+const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture };
+const $ = (s) => document.querySelector(s);
+
+const ctx = {
+  manifest: null,
+  devices: {},
+  prefs: {},
+  live: new Set(), // frames in the current view, for env/tweak broadcasts
+  view: null,
+};
+
+// ---------- URLs ----------
+function fill(s, vars) {
+  return String(s).replace(/\{([\w.-]+)\}/g, (all, k) => (vars[k] !== undefined ? encodeURIComponent(String(vars[k])) : all));
+}
+
+/** The app URL for a path: "#/x", "?a=1", "/route", "page.html" or a full URL. Placeholders: {theme} {device} {kind} {<tweak key>}. */
+ctx.url = (p, device, tweaks) => {
+  const m = ctx.manifest;
+  const d = device || ctx.device();
+  const vars = { theme: ctx.prefs.theme, device: d.id, kind: d.kind, ...ctx.prefs.tweaks, ...(tweaks || {}) };
+  const path = fill(p == null ? (m.app.start ?? '') : p, vars);
+  if (/^https?:\/\//.test(path)) return path;
+  const entry = new URL(m.app.serve ? '/app/' : m.app.url, location.href);
+  if (path.startsWith('#')) { entry.hash = path; return entry.href; }
+  if (path.startsWith('?')) { const [q, hash] = path.split('#'); entry.search = q; entry.hash = hash ? '#' + hash : ''; return entry.href; }
+  if (path.startsWith('/')) return (m.app.serve ? location.origin + '/app' : entry.origin) + path;
+  return new URL(path, entry).href;
+};
+
+/** True when a path's placeholders use this key, so changing it means reloading. */
+ctx.usesKey = (p, key) => p != null && new RegExp(`\\{${key}\\}`).test(p);
+
+/** A device by id; with none, the manifest's default device (the per-app picker lives in Prototype). */
+ctx.device = (id) => ctx.devices[id] || ctx.devices[ctx.manifest.defaults?.device] || ctx.devices['iphone-16'];
+
+ctx.env = (device, extra) => {
+  const d = device || ctx.device();
+  return {
+    device: { id: d.id, kind: d.kind, os: d.os, w: d.w, h: d.h, safeTop: d.chrome === false ? 0 : d.safeTop || 0, safeBottom: d.chrome === false ? 0 : d.safeBottom || 0 },
+    theme: ctx.prefs.theme, tweaks: { ...ctx.prefs.tweaks }, ...extra,
+  };
+};
+
+// ---------- prefs ----------
+function prefsKey() { return 'flowstage:' + (ctx.manifest.name || location.port); }
+function loadPrefs() {
+  const m = ctx.manifest;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(prefsKey()) || '{}'); } catch {}
+  const defaults = Object.fromEntries((m.tweaks || []).filter((t) => t.key && t.type !== 'button').map((t) => [t.key, t.default ?? defaultFor(t)]));
+  const themes = m.themes || ['light'];
+  ctx.prefs = {
+    device: saved.device && ctx.devices[saved.device] ? saved.device : m.defaults?.device || 'iphone-16',
+    theme: themes.includes(saved.theme) ? saved.theme : m.defaults?.theme || themes[0],
+    tweaks: { ...defaults, ...pick(saved.tweaks || {}, Object.keys(defaults)) },
+    finger: saved.finger ?? true,
+    captions: saved.captions ?? true,
+    speed: saved.speed || 1,
+    zoom: saved.zoom || {},
+    protoSolo: saved.protoSolo ?? null,
+    protoShown: saved.protoShown || null,
+    appDevice: saved.appDevice || {},
+    allSizes: saved.allSizes || {},
+    tweaksOpen: saved.tweaksOpen ?? false,
+  };
+}
+function defaultFor(t) {
+  if (t.type === 'toggle') return false;
+  if (t.options && t.options.length) return optValue(t.options[0]);
+  if (t.type === 'number' || t.type === 'range') return t.min ?? 0;
+  return '';
+}
+const optValue = (o) => (o && typeof o === 'object' ? o.value : o);
+const pick = (o, keys) => Object.fromEntries(Object.entries(o).filter(([k]) => keys.includes(k)));
+ctx.savePrefs = debounce(() => localStorage.setItem(prefsKey(), JSON.stringify(ctx.prefs)), 150);
+
+// ---------- shared changes ----------
+ctx.setTheme = (theme) => {
+  ctx.prefs.theme = theme; ctx.savePrefs();
+  document.documentElement.dataset.appTheme = theme;
+  renderTopbar();
+  ctx.view?.onTheme?.(theme);
+};
+
+/** A tweak changed (from the panel, a flow step or a flow's start). */
+ctx.setTweak = (key, value, { quiet } = {}) => {
+  ctx.prefs.tweaks[key] = value; ctx.savePrefs();
+  const t = (ctx.manifest.tweaks || []).find((x) => x.key === key);
+  if (!quiet) tweaks?.refresh();
+  return ctx.view?.onTweak?.(key, value, t) ?? Promise.resolve();
+};
+
+/** A button tweak: run its command once, in its surface ("on") or the first frame that has it; "everywhere": true runs it in all. */
+ctx.runCommand = async (name, args, { on, everywhere } = {}) => {
+  const has = (f) => f.bridge && (f.info?.commands || []).includes(name);
+  let targets = [...ctx.live].filter(has);
+  if (on) targets = targets.filter((f) => f.surfaceId === on);
+  else if (!everywhere) targets = targets.slice(0, 1);
+  if (!targets.length) return toast(`No frame registered the command “${name}”${on ? ` on “${on}”` : ''}.`, 'error');
+  return Promise.all(targets.map((f) => f.rpc('cmd', { name, args }).catch((e) => toast(e.message, 'error'))));
+};
+
+ctx.broadcastEnv = () => { for (const f of ctx.live) f.sendEnv(ctx.env(f.device, f.envExtra)); };
+
+// ---------- toast ----------
+export function toast(msg, kind = 'info', ms = 3200) {
+  const t = h('div', { class: `fs-toast ${kind}` }, msg);
+  $('#toasts').append(t);
+  setTimeout(() => t.classList.add('out'), ms);
+  setTimeout(() => t.remove(), ms + 400);
+}
+ctx.toast = toast;
+ctx.renderTopbar = () => renderTopbar();
+
+// ---------- routing ----------
+function route() {
+  const raw = location.hash.replace(/^#\/?/, '');
+  const [p, q] = raw.split('?');
+  const parts = p.split('/').filter(Boolean);
+  const name = VIEWS[parts[0]] ? parts[0] : (ctx.manifest.flows?.length ? 'prototype' : 'prototype');
+  return { name, arg: parts.slice(1).join('/'), params: new URLSearchParams(q || '') };
+}
+ctx.go = (hash, replace) => {
+  if (replace) history.replaceState(null, '', hash); else location.hash = hash;
+  if (replace) onRoute();
+};
+/** Update the hash without remounting the view. */
+ctx.setHash = (hash) => { if (location.hash !== hash) history.replaceState(null, '', hash); };
+
+let current = null;
+function onRoute() {
+  const r = route();
+  if (current && current.name === r.name && current.arg === r.arg && ctx.view?.onParams) { ctx.view.onParams(r.params); return; }
+  mountView(r);
+}
+
+function mountView(r) {
+  ctx.view?.unmount?.();
+  ctx.live.clear();
+  const host = $('#view');
+  host.innerHTML = '';
+  host.className = 'view view-' + r.name;
+  current = r;
+  document.documentElement.dataset.view = r.name;
+  ctx.route = r;
+  renderTopbar();
+  $('#dock-left > .side')?.remove();
+  ctx.view = VIEWS[r.name](host, ctx, r);
+  const side = host.querySelector(':scope > aside.side');
+  if (side) $('#dock-left').append(side); // States / Flows float on the left; Tweaks on the right
+  renderTopbar();
+}
+
+// ---------- top bar ----------
+let tweaks = null;
+function renderTopbar() {
+  const m = ctx.manifest;
+  const bar = $('#topbar');
+  bar.innerHTML = '';
+  const name = current?.name;
+  const tab = (id, label) => h('a', { class: 'tab' + (name === id ? ' on' : ''), href: '#/' + id }, label);
+  const themes = m.themes || [];
+  const hasTweaks = (m.tweaks || []).length > 0;
+  const side = ctx.view?.sidebar?.();
+  // Three floating pieces: tabs (left), the project (middle), controls (right). Views with a panel (States, Flows) get its button here.
+  const panelBtn = side ? h('button', { class: 'btn ghost panel-btn' + (side.open ? ' on' : ''), title: `${side.open ? 'Hide' : 'Show'} ${side.name.toLowerCase()} (S)`, onclick: () => ctx.view.toggleSidebar(),
+    html: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="2.2"/><path d="M10 2.5v11"/></svg><span>${side.name}</span>` }) : null;
+  const themeSeg = themes.length > 1 ? h('div', { class: 'seg' }, ...themes.map((t) => h('button', { class: t === ctx.prefs.theme ? 'on' : '', onclick: () => ctx.setTheme(t) }, cap(t)))) : null;
+  const controls = [
+    hasTweaks ? h('button', { class: 'btn ghost' + (tweaksOpen ? ' on' : ''), onclick: toggleTweaks, title: 'Tweaks (T)' }, 'Tweaks') : null,
+    h('button', { class: 'btn icon ghost', title: 'Reload frames (R)', onclick: () => ctx.view?.reload?.(), html: '&#8635;' }),
+  ].filter(Boolean);
+  bar.append(...[
+    panelBtn ? h('div', { class: 'float panel-pill' }, panelBtn) : null,
+    h('nav', { class: 'float tabs' }, tab('prototype', 'Prototype'), tab('canvas', 'Canvas'), tab('flow', 'Flow')),
+    h('div', { class: 'float brand' }, logoEl(m.logo), h('b', null, m.name || 'Flowstage')),
+    h('div', { class: 'grow' }),
+    themeSeg ? h('div', { class: 'float theme-pill' }, themeSeg) : null,
+    h('div', { class: 'float controls' }, ...controls),
+  ].filter(Boolean));
+  
+  updateDock();
+}
+/** The stage makes room for whatever is floating on the right. */
+function updateDock() {
+  const left = $('#dock-left > .side');
+  document.documentElement.style.setProperty('--dock-w', tweaksOpen ? '352px' : '0px');
+  document.documentElement.style.setProperty('--dock-l', left && !left.classList.contains('gone') ? '352px' : '0px');
+}
+/** The project mark: "logo" in flowstage.json is an image path (next to the manifest), a URL / data URL, inline <svg>, or a short emoji/letter. */
+function logoSrc(v) {
+  if (!v || typeof v !== 'string') return null;
+  v = v.trim();
+  if (/^<svg[\s>]/i.test(v)) return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(v);
+  if (/^(https?:|data:)/i.test(v)) return v;
+  if (/\.(svg|png|jpe?g|webp|gif|ico)$/i.test(v)) return '/__fs/logo/' + v.split('/').map(encodeURIComponent).join('/');
+  return null;
+}
+function logoEl(v) {
+  const src = logoSrc(v);
+  if (src) return h('img', { class: 'logo img', src, alt: '' });
+  if (v && typeof v === 'string') return h('span', { class: 'logo text' }, v.trim().slice(0, 2));
+  return h('span', { class: 'logo' });
+}
+function setFavicon(v) {
+  const src = logoSrc(v);
+  const link = document.querySelector('link[rel=icon]');
+  if (!link || !src) return;
+  link.href = src;
+}
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+let tweaksOpen = false;
+function setTweaksOpen(open) {
+  tweaksOpen = open && (ctx.manifest.tweaks || []).length > 0;
+  $('#tweaks').classList.toggle('open', tweaksOpen);
+  ctx.prefs.tweaksOpen = tweaksOpen; ctx.savePrefs();
+  if (tweaksOpen) tweaks.refresh();
+  renderTopbar();
+}
+function toggleTweaks() { setTweaksOpen(!tweaksOpen); }
+
+function renderErrors() {
+  const box = $('#errors');
+  const ck = ctx.manifest.__check || { errs: [] };
+  box.innerHTML = '';
+  if (ctx.manifest.__error) { box.append(h('div', null, ctx.manifest.__error)); box.hidden = false; return; }
+  box.hidden = !ck.errs.length;
+  ck.errs.forEach((e) => box.append(h('div', null, e)));
+}
+
+// ---------- boot ----------
+async function loadManifest() {
+  const m = await (await fetch('/__fs/manifest', { cache: 'no-store' })).json();
+  if (m.__error) { ctx.manifest = { name: 'Flowstage', app: {}, __error: m.__error }; renderErrors(); return false; }
+  ctx.manifest = m;
+  ctx.devices = deviceTable(m);
+  loadPrefs();
+  document.title = `${m.name || 'Flowstage'} · Flowstage`;
+  setFavicon(m.logo);
+  document.documentElement.dataset.appTheme = ctx.prefs.theme;
+  renderErrors();
+  return true;
+}
+
+async function boot() {
+  if (!(await loadManifest())) return;
+  tweaks = tweaksPanel(ctx, () => toggleTweaks());
+  $('#tweaks').append(tweaks.el);
+  window.addEventListener('hashchange', onRoute);
+  onRoute();
+  if (ctx.prefs.tweaksOpen) setTweaksOpen(true);
+
+  const es = new EventSource('/__fs/events');
+  es.addEventListener('manifest', async () => {
+    if (!(await loadManifest())) return;
+    tweaks.rebuild();
+    toast('flowstage.json reloaded');
+    mountView(route());
+  });
+  es.addEventListener('app', () => ctx.view?.reload?.({ soft: true }));
+  es.addEventListener('shots', () => ctx.view?.onShots?.());
+  es.addEventListener('error', (e) => { try { const d = JSON.parse(e.data); toast(d.message, 'error', 6000); } catch {} });
+
+  window.addEventListener('keydown', (e) => {
+    if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || e.metaKey || e.ctrlKey) return;
+    if (e.key === 't' || e.key === 'T') toggleTweaks();
+    else if (e.key === 'r' || e.key === 'R') ctx.view?.reload?.();
+    else if (e.key === '1') ctx.go('#/prototype');
+    else if (e.key === '2') ctx.go('#/canvas');
+    else if (e.key === '3') ctx.go('#/flow');
+    else ctx.view?.onKey?.(e);
+  });
+}
+
+boot();

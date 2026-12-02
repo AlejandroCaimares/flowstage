@@ -1,0 +1,24 @@
+{
+  "name": "__NAME__",
+  "app": { "serve": "./app", "start": "#/home" },
+  "defaults": { "device": "iphone-16", "theme": "light" },
+  "themes": ["light", "dark"],
+  "tweaks": [
+    { "key": "items", "label": "Items", "type": "segmented", "options": ["0", "3", "12"], "default": "3", "group": "Data", "help": "Empty state vs. a full list" }
+  ],
+  "screens": [
+    { "id": "home", "title": "Home", "path": "#/home", "notes": "The list. **Tap a row** to open it.",
+      "links": [{ "to": "detail", "target": "row-1" }] },
+    { "id": "detail", "title": "Detail", "path": "#/detail/1", "notes": "One item." },
+    { "id": "empty", "title": "Empty", "tag": "Edge case", "tagTone": "warn", "path": "#/home", "tweaks": { "items": "0" } }
+  ],
+  "canvas": { "sections": [{ "title": "Main flow", "screens": ["home", "detail", "empty"] }] },
+  "flows": [
+    { "id": "open-item", "group": "Happy path", "title": "Open an item",
+      "steps": [
+        { "who": "User", "title": "Sees the list", "say": "Every row is tappable.", "hold": 1200 },
+        { "who": "User", "title": "Opens the first item", "do": { "tap": "row-1" } },
+        { "who": "User", "title": "Goes back", "do": { "tap": "back" } }
+      ] }
+  ]
+}

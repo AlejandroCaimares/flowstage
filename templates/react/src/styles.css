@@ -1,0 +1,11 @@
+:root { --bg: #fff; --text: #111; --sub: #6b6b76; --line: #ececf0; --accent: #5b5bf7; font: 16px/1.4 -apple-system, Inter, system-ui, sans-serif; color: var(--text); background: var(--bg); }
+[data-fs-theme="dark"] { --bg: #0d0d10; --text: #f2f2f5; --sub: #9a9aa6; --line: #24242b; }
+* { box-sizing: border-box; } html, body, #root { margin: 0; height: 100%; }
+/* Flowstage draws the status bar and home indicator: keep content clear of them. */
+.screen { min-height: 100%; padding: calc(var(--fs-safe-top, 0px) + 12px) 20px calc(var(--fs-safe-bottom, 0px) + 12px); background: var(--bg); }
+h1 { margin: 8px 0 16px; font-size: 28px; }
+ul { list-style: none; padding: 0; margin: 0; }
+li { padding: 14px 4px; border-bottom: 1px solid var(--line); cursor: pointer; display: flex; justify-content: space-between; }
+li span { color: var(--sub); }
+button { font: inherit; border: 0; background: none; color: var(--accent); padding: 8px 0; cursor: pointer; }
+.empty { color: var(--sub); text-align: center; margin-top: 30vh; }

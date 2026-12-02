@@ -1,0 +1,44 @@
+// Tiny DOM + misc helpers shared by the host views.
+export function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'html') el.innerHTML = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k.nodeType ? k : String(k));
+  return el;
+}
+
+export const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+
+/** Notes: plain text with **bold**, `code`, and line breaks. */
+export function md(s) {
+  return esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(.+?)`/g, '<code>$1</code>').replace(/\n/g, '<br>');
+}
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export async function waitFor(fn, ms = 5000, every = 80) {
+  const until = Date.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() > until) return null;
+    await sleep(every);
+  }
+}
+
+export function debounce(fn, ms) {
+  let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+
+/** The scale that fits frames side by side: no taller than H, and no wider than W once each label (wider than a small device) is counted. */
+export function fitScale(frames, W, H) {
+  let s = Math.min(1, H / Math.max(...frames.map((f) => f.outerH)));
+  const lw = frames.map((f) => (f.labelEl ? [...f.labelEl.children].reduce((a, c) => a + c.getBoundingClientRect().width + 8, 0) * 0.5 : 0)); // a label may hang halfway into the gaps beside its device
+  const width = (k) => frames.reduce((a, f, i) => a + Math.max(f.outerW * k, lw[i]), 0);
+  for (let i = 0; i < 24 && width(s) > W && s > 0.05; i++) s *= 0.96;
+  return s;
+}

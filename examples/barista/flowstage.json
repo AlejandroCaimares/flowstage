@@ -1,0 +1,573 @@
+{
+  "name": "Brew",
+  "logo": "logo.svg",
+  "app": {
+    "serve": "./app",
+    "start": "#/menu"
+  },
+  "defaults": {
+    "device": "iphone-16",
+    "theme": "light"
+  },
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "prototype": {
+    "surfaces": [
+      {
+        "id": "phone",
+        "label": "Customer app",
+        "path": "#/menu"
+      },
+      {
+        "id": "bar",
+        "label": "Bar",
+        "device": "laptop",
+        "path": "#/queue"
+      },
+      {
+        "id": "kiosk",
+        "label": "Kiosk",
+        "device": "ipad-11",
+        "path": "#/menu?name=Guest"
+      }
+    ]
+  },
+  "tweaks": [
+    {
+      "key": "soldOut",
+      "label": "Cold brew sold out",
+      "type": "toggle",
+      "default": false,
+      "group": "Menu"
+    },
+    {
+      "key": "loyalty",
+      "label": "Loyalty",
+      "type": "segmented",
+      "options": [
+        {
+          "value": "none",
+          "label": "None"
+        },
+        {
+          "value": "stamps",
+          "label": "Stamp card"
+        }
+      ],
+      "default": "none",
+      "group": "Menu"
+    },
+    {
+      "key": "wait",
+      "label": "Wait (min)",
+      "type": "range",
+      "min": 2,
+      "max": 20,
+      "default": 6,
+      "group": "Orders"
+    },
+    {
+      "key": "brand",
+      "label": "Brand color",
+      "type": "color",
+      "default": "#232fd1",
+      "group": "Brand"
+    },
+    {
+      "type": "button",
+      "label": "New order arrives at the bar",
+      "cmd": "incomingOrder",
+      "args": {
+        "name": "Ana",
+        "drink": "matcha"
+      },
+      "group": "Bar",
+      "on": "bar"
+    },
+    {
+      "type": "button",
+      "label": "Advance the next order",
+      "cmd": "advanceNext",
+      "group": "Bar",
+      "on": "bar"
+    },
+    {
+      "type": "button",
+      "label": "Clear all orders",
+      "cmd": "resetOrders",
+      "group": "Bar",
+      "on": "bar"
+    }
+  ],
+  "screens": [
+    {
+      "id": "menu",
+      "title": "Menu",
+      "path": "#/menu?name=Sam",
+      "notes": "Drinks first, price on the right. **Tap a drink** to customize it.",
+      "links": [
+        {
+          "to": "item",
+          "target": "drink-latte"
+        }
+      ]
+    },
+    {
+      "id": "item",
+      "title": "Customize",
+      "path": "#/item/latte?name=Sam&size=L&milk=Oat",
+      "notes": "Size and milk are the only choices. The button carries the live price.",
+      "links": [
+        {
+          "to": "menu-cart",
+          "target": "add",
+          "label": "Add"
+        }
+      ]
+    },
+    {
+      "id": "menu-cart",
+      "title": "Menu · order started",
+      "path": "#/menu?name=Sam&cart=latte.L.Oat",
+      "notes": "The **order bar** slides up with the count and total.",
+      "links": [
+        {
+          "to": "cart",
+          "target": "cart-bar"
+        }
+      ]
+    },
+    {
+      "id": "cart",
+      "title": "Your order",
+      "path": "#/cart?name=Sam&cart=latte.L.Oat",
+      "notes": "One field: the name for the cup. Wait time comes from the **Wait** tweak.",
+      "links": [
+        {
+          "to": "status-new",
+          "target": "place",
+          "label": "Place order"
+        }
+      ]
+    },
+    {
+      "id": "status-new",
+      "title": "Order received",
+      "path": "#/status/101?orders=Sam:latte.L.Oat:new",
+      "notes": "Tracking starts at once. The bar sees the order in **New**.",
+      "links": [
+        {
+          "to": "status-preparing",
+          "label": "Bar starts it",
+          "style": "dashed"
+        }
+      ]
+    },
+    {
+      "id": "status-preparing",
+      "title": "Being made",
+      "path": "#/status/101?orders=Sam:latte.L.Oat:preparing",
+      "notes": "Moves on its own when the barista taps **Start**.",
+      "links": [
+        {
+          "to": "status-ready",
+          "label": "Bar marks it ready",
+          "style": "dashed"
+        }
+      ]
+    },
+    {
+      "id": "status-ready",
+      "title": "Ready",
+      "tag": "End",
+      "tagTone": "ok",
+      "path": "#/status/101?orders=Sam:latte.L.Oat:ready",
+      "notes": "A toast and the green check. **I've got it** returns to the menu."
+    },
+    {
+      "id": "queue-new",
+      "title": "Queue · new order",
+      "device": "laptop",
+      "path": "#/queue?orders=Sam:latte.L.Oat:new;Ana:matcha.M.Oat:new",
+      "notes": "Three columns. New tickets arrive at the bottom of **New**.",
+      "links": [
+        {
+          "to": "queue-preparing",
+          "target": "start-101",
+          "label": "Start"
+        }
+      ]
+    },
+    {
+      "id": "queue-preparing",
+      "title": "Queue · preparing",
+      "device": "laptop",
+      "path": "#/queue?orders=Sam:latte.L.Oat:preparing;Ana:matcha.M.Oat:new",
+      "notes": "Starting a ticket tells the customer's phone.",
+      "links": [
+        {
+          "to": "queue-ready",
+          "target": "ready-101",
+          "label": "Mark ready"
+        }
+      ]
+    },
+    {
+      "id": "queue-ready",
+      "title": "Queue · ready",
+      "device": "laptop",
+      "path": "#/queue?orders=Sam:latte.L.Oat:ready;Ana:matcha.M.Oat:preparing",
+      "notes": "Ready tickets wait for pickup."
+    },
+    {
+      "id": "kiosk",
+      "title": "Kiosk menu",
+      "device": "ipad-11",
+      "path": "#/menu?name=Guest",
+      "notes": "Same app on an iPad at the counter: the menu becomes a grid.",
+      "links": [
+        {
+          "to": "kiosk-item",
+          "target": "drink-matcha"
+        }
+      ]
+    },
+    {
+      "id": "kiosk-item",
+      "title": "Kiosk · customize",
+      "device": "ipad-11",
+      "path": "#/item/matcha?name=Guest&size=S&milk=Oat"
+    },
+    {
+      "id": "soldout",
+      "title": "Sold out",
+      "tag": "Edge case",
+      "tagTone": "warn",
+      "path": "#/menu?name=Sam",
+      "tweaks": {
+        "soldOut": true,
+        "loyalty": "stamps"
+      },
+      "notes": "With the **Cold brew sold out** tweak on: the row dims and tapping it shows a toast. This screen also turns on the stamp card."
+    }
+  ],
+  "canvas": {
+    "sections": [
+      {
+        "title": "Order a drink",
+        "note": "Customer app, iPhone 16",
+        "screens": [
+          "menu",
+          "item",
+          "menu-cart",
+          "cart",
+          "status-new",
+          "status-preparing",
+          "status-ready"
+        ]
+      },
+      {
+        "title": "Behind the bar",
+        "note": "Barista queue, laptop",
+        "screens": [
+          "queue-new",
+          "queue-preparing",
+          "queue-ready"
+        ]
+      },
+      {
+        "title": "Kiosk and edge cases",
+        "screens": [
+          "kiosk",
+          "kiosk-item",
+          "soldout"
+        ]
+      }
+    ]
+  },
+  "flows": [
+    {
+      "id": "order-latte",
+      "group": "Happy path",
+      "title": "Order a latte, phone + bar",
+      "blurb": "The customer orders on the phone; the barista works the ticket on the laptop and the phone follows along.",
+      "surfaces": [
+        {
+          "id": "phone",
+          "label": "Customer",
+          "device": "iphone-16",
+          "path": "#/menu"
+        },
+        {
+          "id": "bar",
+          "label": "Barista",
+          "device": "laptop",
+          "path": "#/queue"
+        }
+      ],
+      "steps": [
+        {
+          "on": "phone",
+          "who": "Customer",
+          "title": "Opens Brew",
+          "say": "The menu: drinks first, prices on the right.",
+          "hold": 1400
+        },
+        {
+          "on": "phone",
+          "who": "Customer",
+          "title": "Picks a latte",
+          "do": {
+            "tap": "drink-latte"
+          }
+        },
+        {
+          "on": "phone",
+          "who": "Customer",
+          "title": "Goes large",
+          "say": "The button's price updates with the size.",
+          "do": {
+            "tap": "size-L"
+          }
+        },
+        {
+          "on": "phone",
+          "who": "Customer",
+          "title": "Switches to oat milk",
+          "do": {
+            "tap": "milk-oat"
+          }
+        },
+        {
+          "on": "phone",
+          "who": "Customer",
+          "title": "Adds it to the order",
+          "say": "Back on the menu, the **order bar** slides up with the total.",
+          "do": {
+            "tap": "add"
+          }
+        },
+        {
+          "on": "phone",
+          "who": "Customer",
+          "title": "Opens the order",
+          "do": {
+            "tap": "cart-bar"
+          }
+        },
+        {
+          "on": "phone",
+          "who": "Customer",
+          "title": "Names the cup",
+          "do": {
+            "type": "name",
+            "text": "Sam"
+          }
+        },
+        {
+          "on": "phone",
+          "who": "Customer",
+          "title": "Places the order",
+          "say": "The phone switches to tracking. The ticket lands in **New** on the bar.",
+          "do": {
+            "tap": "place"
+          },
+          "hold": 2200
+        },
+        {
+          "on": "bar",
+          "who": "Barista",
+          "title": "Sees the new ticket",
+          "do": {
+            "point": "order-101"
+          },
+          "hold": 1200
+        },
+        {
+          "on": "bar",
+          "who": "Barista",
+          "title": "Starts the drink",
+          "say": "The customer's phone moves to **Being made** on its own.",
+          "do": {
+            "tap": "start-101"
+          },
+          "hold": 2400
+        },
+        {
+          "on": "bar",
+          "who": "Barista",
+          "title": "Marks it ready",
+          "say": "The phone shows the green check and a toast.",
+          "do": {
+            "tap": "ready-101"
+          },
+          "hold": 2400
+        },
+        {
+          "on": "phone",
+          "who": "Customer",
+          "title": "Picks it up",
+          "do": {
+            "tap": "picked"
+          }
+        }
+      ]
+    },
+    {
+      "id": "kiosk",
+      "group": "Happy path",
+      "title": "Order at the kiosk",
+      "blurb": "The same app on an iPad at the counter.",
+      "surfaces": [
+        {
+          "id": "kiosk",
+          "device": "ipad-11",
+          "path": "#/menu"
+        }
+      ],
+      "steps": [
+        {
+          "title": "Scrolls the menu",
+          "do": {
+            "scroll": true,
+            "by": 220
+          }
+        },
+        {
+          "title": "Picks a matcha",
+          "do": {
+            "tap": "drink-matcha"
+          }
+        },
+        {
+          "title": "Small",
+          "do": {
+            "tap": "size-S"
+          }
+        },
+        {
+          "title": "Adds it",
+          "do": {
+            "tap": "add"
+          }
+        },
+        {
+          "title": "Opens the order",
+          "do": {
+            "tap": "cart-bar"
+          }
+        },
+        {
+          "title": "Types a name",
+          "do": {
+            "type": "name",
+            "text": "Guest"
+          }
+        },
+        {
+          "title": "Places the order",
+          "do": {
+            "tap": "place"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sold-out",
+      "group": "Edge cases",
+      "title": "Cold brew is sold out",
+      "blurb": "Runs with the **Cold brew sold out** tweak on.",
+      "tweaks": {
+        "soldOut": true
+      },
+      "steps": [
+        {
+          "title": "Sees the dimmed row",
+          "do": {
+            "point": "drink-coldbrew"
+          },
+          "hold": 1000
+        },
+        {
+          "title": "Taps it anyway",
+          "say": "Nothing opens; a toast explains.",
+          "do": {
+            "tap": "drink-coldbrew"
+          },
+          "hold": 2200
+        },
+        {
+          "title": "Picks a flat white instead",
+          "do": {
+            "tap": "drink-flatwhite"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rush",
+      "group": "Bar",
+      "title": "Morning rush (commands)",
+      "blurb": "Orders come in from outside the screen: steps call commands the app registered with `Flowstage.command`.",
+      "surfaces": [
+        {
+          "id": "bar",
+          "device": "laptop",
+          "path": "#/queue"
+        }
+      ],
+      "steps": [
+        {
+          "title": "Ana orders from the app",
+          "do": {
+            "cmd": "incomingOrder",
+            "args": {
+              "name": "Ana",
+              "drink": "matcha"
+            }
+          }
+        },
+        {
+          "title": "Leo orders a cortado",
+          "do": {
+            "cmd": "incomingOrder",
+            "args": {
+              "name": "Leo",
+              "drink": "cortado"
+            }
+          }
+        },
+        {
+          "title": "Mia orders a chai",
+          "do": {
+            "cmd": "incomingOrder",
+            "args": {
+              "name": "Mia",
+              "drink": "chai"
+            }
+          }
+        },
+        {
+          "title": "Barista starts Ana's",
+          "do": {
+            "tap": "start-101"
+          }
+        },
+        {
+          "title": "And Leo's",
+          "do": {
+            "tap": "start-102"
+          }
+        },
+        {
+          "title": "Ana's is ready",
+          "do": {
+            "tap": "ready-101"
+          }
+        }
+      ]
+    }
+  ]
+}

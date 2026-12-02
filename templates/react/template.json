@@ -1,0 +1,1 @@
+{ "bridge": "public/flowstage-bridge.js", "note": "Run npm install, then flowstage dev (it starts Vite for you)." }

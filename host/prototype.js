@@ -1,0 +1,364 @@
+// Prototype: the live app in its device(s). States list on the left, Record to turn clicks into a flow.
+import { h, md, fitScale } from './util.js';
+import { createFrame, scaled } from './frame.js';
+import { applyOrder, reorderable } from './reorder.js';
+
+export function mountPrototype(root, ctx, route) {
+  const m = ctx.manifest;
+  const screens = m.screens || [];
+  const side = h('aside', { class: 'side left' });
+  const stage = h('div', { class: 'stage' });
+  root.append(side, stage);
+
+  // Surfaces: one device by default; prototype.surfaces shows several apps side by side (e.g. web + phone).
+  const defs = (m.prototype && m.prototype.surfaces) || [{ id: 'main', path: m.app.start }];
+  const surfaces = defs.map((s) => ({ ...s, current: null, tweaks: null }));
+  // Every experience is selectable: a screen on a device no surface covers (a kiosk iPad, a web dashboard) gets a surface of its own.
+  for (const sc of screens) {
+    if (!sc.device || sc.surface || surfaces.some((x) => x.device === sc.device)) continue;
+    if (sc.device === m.defaults?.device && surfaces.some((x) => !x.device)) continue;
+    const d = ctx.device(sc.device);
+    surfaces.push({ id: sc.device, label: d.label, device: sc.device, path: sc.path, derived: true, current: null, tweaks: null });
+  }
+  // The order apps sit in, left to right (drag a device by its label, or ‹ ›). Remembered.
+  const sortSurfaces = () => { const o = applyOrder(surfaces.map((x) => x.id), ctx.prefs.protoOrder); surfaces.sort((a, b) => o.indexOf(a.id) - o.indexOf(b.id)); };
+  sortSurfaces();
+  let frames = [];
+  let re = null;
+  let switchEl = null;
+  let selected = route.params.get('screen');
+  const multi = () => surfaces.length > 1;
+  const ids = (list) => surfaces.filter((x) => list.includes(x.id)).map((x) => x.id); // in surface order
+  // Which apps are on stage: one, some or all of them, side by side.
+  let shownIds = (() => {
+    const saved = (ctx.prefs.protoShown || []).filter((id) => surfaces.some((x) => x.id === id));
+    if (saved.length) return ids(saved);
+    if (ctx.prefs.protoSolo && surfaces.some((x) => x.id === ctx.prefs.protoSolo)) return [ctx.prefs.protoSolo];
+    return surfaces.map((x) => x.id);
+  })();
+  const shown = () => surfaces.filter((x) => shownIds.includes(x.id));
+
+  function loadFrame(f) {
+    const s = f.surface;
+    const tw = s.tweaks ? { tweaks: { ...ctx.prefs.tweaks, ...s.tweaks } } : undefined;
+    return f.load(ctx.url(s.current, f.device, s.tweaks), ctx.env(f.device, tw));
+  }
+  let recording = null; // { steps: [], start: [{id, path, device}] }
+  let collapsed = !!ctx.prefs.statesCollapsed;
+  function setCollapsed(v) { collapsed = v; ctx.prefs.statesCollapsed = v; ctx.savePrefs(); paintSide(); ctx.renderTopbar(); }
+
+  // ---------- devices: each app picks its own, from the sizes that fit it ----------
+  const KINDS = [['phone', 'Phones'], ['tablet', 'Tablets'], ['desktop', 'Web']];
+  const baseDevice = (s) => s.device || m.defaults?.device || 'iphone-16';
+  function deviceOf(s) {
+    const pick = (ctx.prefs.appDevice || {})[s.id];
+    return ctx.device(pick && ctx.devices[pick] ? pick : baseDevice(s));
+  }
+  /** Device kinds an app is made for: "fits" in the manifest, everything if "responsive", else from its own device. */
+  function fitsOf(s) {
+    if (s.responsive || (s.id === 'main' && m.prototype && m.prototype.responsive)) return ['phone', 'tablet', 'desktop'];
+    if (s.fits) return s.fits;
+    return ctx.device(baseDevice(s)).kind === 'desktop' ? ['desktop'] : ['phone', 'tablet'];
+  }
+  function setAppDevice(s, id) {
+    const map = (ctx.prefs.appDevice = { ...(ctx.prefs.appDevice || {}) });
+    if (id === baseDevice(s)) delete map[s.id]; else map[s.id] = id;
+    ctx.savePrefs();
+    build();
+  }
+  function devicePicker(f) {
+    const s = f.surface;
+    const every = !!(ctx.prefs.allSizes || {})[s.id];
+    const kinds = every ? KINDS.map((k) => k[0]) : fitsOf(s);
+    const cur = f.device.id, base = baseDevice(s);
+    const list = Object.values(ctx.devices);
+    const sel = h('select', { class: 'fs-select dev', title: `Device for ${s.label || s.id}`, onchange: (e) => {
+      const v = e.target.value;
+      if (v === '__every' || v === '__fit') {
+        ctx.prefs.allSizes = { ...(ctx.prefs.allSizes || {}), [s.id]: v === '__every' }; ctx.savePrefs();
+        paintLabels();
+        if (v === '__every') setTimeout(() => f.labelEl.querySelector('select')?.showPicker?.(), 0);
+        return;
+      }
+      setAppDevice(s, v);
+    } },
+      ...KINDS.filter(([k]) => kinds.includes(k) || ctx.devices[cur].kind === k).map(([k, g]) => h('optgroup', { label: g },
+        ...list.filter((d) => d.kind === k && (kinds.includes(k) || d.id === cur)).map((d) => h('option', { value: d.id, selected: d.id === cur }, `${d.label}${d.id === base ? ' · default' : ''}`)))),
+      h('option', { value: every ? '__fit' : '__every' }, every ? 'Only sizes that fit this app' : 'Show every size…'));
+    return sel;
+  }
+
+  function onEvent(f, msg) {
+    if (msg.event === 'ready') {
+      paintLabels();
+      if (recording) f.rpc('record', { on: true }).catch(() => {});
+    } else if (msg.event === 'state') paintLabels();
+    else if (msg.event === 'record' && recording) {
+      const s = f.surface;
+      if (msg.rect) f.flash(msg.rect);
+      const a = msg.action;
+      const title = a.type != null ? `Types “${a.text}”` : `Taps “${msg.label}”`;
+      recording.steps.push({ on: shown().length > 1 ? s.id : undefined, title, do: a });
+      paintSide();
+    }
+  }
+
+  function build() {
+    frames.forEach((f) => f.destroy());
+    stage.innerHTML = '';
+    ctx.live.clear();
+    const row = h('div', { class: 'stage-row' });
+    const sc = selected && screens.find((x) => x.id === selected);
+    frames = shown().map((s) => {
+      const d = deviceOf(s);
+      const f = createFrame({ device: d, theme: ctx.prefs.theme, onEvent, readyTimeout: m.app.readyTimeout, chrome: d.chrome, keyboard: !!m.defaults?.keyboard });
+      ctx.live.add(f);
+      f.surface = s;
+      f.surfaceId = s.id;
+      const box = scaled(f, 1);
+      const label = h('div', { class: 'frame-label' });
+      f.labelEl = label;
+      row.append(h('div', { class: 'surface' }, label, box));
+      f.box = box;
+      if (s.current == null) s.current = sc && appOf(sc) === s ? sc.path : s.path ?? m.app.start;
+      return f;
+    });
+    stage.append(row);
+    re = reorderable(row, frames.map((f) => ({ id: f.surfaceId, wrap: f.box.parentElement })), shownIds, (order) => {
+      // Slot the new order of the apps on stage back into the full order (apps off stage keep their places).
+      const all = surfaces.map((x) => x.id);
+      let n = 0;
+      ctx.prefs.protoOrder = all.map((id) => (order.includes(id) ? order[n++] : id));
+      ctx.savePrefs();
+      sortSurfaces();
+      shownIds = ids(shownIds);
+      if (switchEl) { const next = viewSwitch(); switchEl.replaceWith(next); switchEl = next; }
+      syncHash();
+    });
+    switchEl = multi() ? viewSwitch() : null;
+    if (switchEl) stage.append(switchEl);
+    fit();
+    frames.forEach(loadFrame);
+    paintLabels();
+    fit(); // labels are measured now
+  }
+
+  /** All | each app as a pill: click = only that app, + = add it side by side, × = take it away. */
+  function viewSwitch() {
+    const KIND = { phone: 'Phone', tablet: 'Tablet', desktop: 'Web' };
+    const allOn = shownIds.length === surfaces.length;
+    // Split-screen icons: + puts an app next to the others, − takes it out of the comparison.
+    const split = (sign) => `<svg width="18" height="16" viewBox="0 0 18 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="1.5" y="2.5" width="15" height="11" rx="2.2"/><path d="M9 2.5v11"/>${sign === '+' ? '<path d="M12.75 6.2v3.6M10.95 8h3.6"/>' : '<path d="M10.95 8h3.6"/>'}</svg>`;
+    const pills = surfaces.map((s) => {
+      const on = shownIds.includes(s.id);
+      const name = s.label || s.id;
+      return h('div', { class: 'app-pill' + (on ? ' on' : '') },
+        h('button', { class: 'main', 'data-tip': on && shownIds.length === 1 ? `Showing ${name}` : `Show only ${name}`, 'aria-label': `Show only ${name}`, onclick: () => setShown([s.id]) },
+          name, h('small', null, KIND[deviceOf(s).kind] || '')),
+        on
+          ? (shownIds.length > 1 ? h('button', { class: 'mini', 'data-tip': 'Remove from comparison', 'aria-label': `Remove ${name} from comparison`, onclick: () => setShown(shownIds.filter((x) => x !== s.id)), html: split('-') }) : null)
+          : h('button', { class: 'mini add', 'data-tip': 'Compare side by side', 'aria-label': `Compare ${name} side by side`, onclick: () => setShown([...shownIds, s.id]), html: split('+') }));
+    });
+    return h('div', { class: 'view-switch' },
+      h('div', { class: 'apps' },
+        h('button', { class: 'all' + (allOn ? ' on' : ''), 'data-tip': 'Compare every app side by side', onclick: () => setShown(surfaces.map((x) => x.id)) }, 'All'),
+        ...pills));
+  }
+
+  function setShown(list) {
+    const next = ids(list);
+    if (!next.length || next.join() === shownIds.join()) return;
+    shownIds = next;
+    ctx.prefs.protoShown = next; ctx.savePrefs();
+    syncHash();
+    build();
+  }
+
+  function syncHash() {
+    const q = new URLSearchParams();
+    if (selected) q.set('screen', selected);
+    if (multi() && shownIds.length < surfaces.length) q.set('apps', shownIds.join(','));
+    ctx.setHash('#/prototype' + (q.toString() ? '?' + q : ''));
+  }
+
+  function fit() {
+    if (!frames.length) return;
+    const pad = 64, gap = 56, labelH = 38 + (multi() ? 44 : 0);
+    const W = stage.clientWidth - pad * 2 - gap * (frames.length - 1);
+    const H = stage.clientHeight - pad * 2 - labelH;
+    const s = fitScale(frames, W, H);
+    frames.forEach((f) => f.box.setScale(s));
+  }
+
+  function paintLabels() {
+    frames.forEach((f) => {
+      const s = f.surface;
+      const c = re ? re.controls(s.id) : {};
+      f.labelEl.innerHTML = '';
+      f.labelEl.append(...[
+        c.grip,
+        h('span', { class: 'dot ' + (f.bridge ? 'ok' : 'url'), title: f.bridge ? 'Bridge connected' : 'No bridge: URL states only' }),
+        multi() || s.label ? h('b', null, s.label || s.id) : null,
+        devicePicker(f),
+        f.state ? h('span', { class: 'state' }, f.state) : null,
+        c.left, c.right,
+      ].filter(Boolean));
+    });
+    if (re) re.paint();
+  }
+
+  // ---------- side ----------
+  function paintSide() {
+    side.innerHTML = '';
+    // Open and closed from the States button in the header, like Tweaks. Recording always shows it.
+    side.classList.toggle('gone', collapsed && !recording);
+    if (recording) return paintRecorder();
+    if (collapsed) return;
+    side.append(h('div', { class: 'side-head' }, h('b', null, 'States'),
+      h('div', { class: 'grow' }),
+      h('button', { class: 'btn rec', title: 'Click through the prototype; each tap becomes a flow step', onclick: startRec }, h('i'), 'Record'),
+      h('button', { class: 'btn icon ghost', title: 'Close (S)', onclick: () => setCollapsed(true), html: '&times;' })));
+    if (!screens.length) {
+      side.append(h('p', { class: 'empty' }, 'No screens yet. Add "screens" to flowstage.json: each one is a state of the app the URL can open.'));
+      return;
+    }
+    const sections = (m.canvas && m.canvas.sections) || [];
+    const listed = new Set(sections.flatMap((x) => x.screens || []));
+    const groups = sections.map((x) => [x.title, x.screens || []]);
+    const rest = screens.filter((s) => !listed.has(s.id)).map((s) => s.id);
+    if (rest.length) groups.push([sections.length ? 'Other' : 'Screens', rest]);
+    for (const [title, ids] of groups) {
+      side.append(h('h5', null, title));
+      const ul = h('ul', { class: 'states' });
+      ids.forEach((id) => {
+        const sc = screens.find((s) => s.id === id);
+        if (!sc) return;
+        ul.append(h('li', { class: id === selected ? 'on' : '', onclick: () => openScreen(sc) },
+          h('span', { class: 'n' }, String(screens.indexOf(sc) + 1)),
+          h('span', null, sc.title || sc.id),
+          multi() ? h('span', { class: 'chip' }, appOf(sc).label || appOf(sc).id) : null));
+      });
+      side.append(ul);
+    }
+    const sc = screens.find((s) => s.id === selected);
+    if (sc && sc.notes) side.append(h('div', { class: 'notes', html: md(sc.notes) }));
+  }
+
+  /** The app a screen shows in: the one it names, else the one on its device, else the one on the default device, else the first. */
+  function appOf(sc) {
+    let s = sc.surface ? surfaces.find((x) => x.id === sc.surface) : null;
+    if (!s && sc.device) s = surfaces.find((x) => baseDevice(x) === sc.device);
+    return s || surfaces.find((x) => !x.device) || surfaces[0];
+  }
+
+  /** Load a screen into its app. focus: show only that app. Otherwise its app joins the stage if it isn't there. */
+  function openScreen(sc, { focus = false } = {}) {
+    selected = sc.id;
+    const s = appOf(sc);
+    s.current = sc.path;
+    s.tweaks = sc.tweaks || null;
+    let next = shownIds;
+    if (focus) next = [s.id];
+    else if (!shownIds.includes(s.id)) next = shownIds.length === 1 ? [s.id] : ids([...shownIds, s.id]);
+    const rebuild = next.join() !== shownIds.join();
+    if (rebuild) { shownIds = next; ctx.prefs.protoShown = next; ctx.savePrefs(); }
+    syncHash();
+    if (rebuild) build();
+    else { const f = frames.find((x) => x.surface === s); if (f) loadFrame(f); }
+    paintSide();
+  }
+
+  // ---------- recorder ----------
+  function startRec() {
+    recording = { steps: [], start: frames.map((f) => ({ id: f.surface.id, path: f.surface.current, device: f.device.id })) };
+    // Start from a clean copy of the current state, so the flow replays the same way. Recording turns on at "ready".
+    const hadBridge = frames.some((f) => f.bridge);
+    frames.forEach(loadFrame);
+    if (!hadBridge) ctx.toast('Recording needs the bridge in the app (flowstage-bridge.js).', 'error', 5000);
+    paintSide();
+  }
+
+  function stopRec() {
+    frames.forEach((f) => f.bridge && f.rpc('record', { on: false }).catch(() => {}));
+    recording = null;
+    paintSide();
+  }
+
+  function paintRecorder() {
+    const r = recording;
+    const name = h('input', { class: 'fs-input', placeholder: 'Flow name', value: r.name || '' , oninput: (e) => (r.name = e.target.value) });
+    const group = h('input', { class: 'fs-input', placeholder: 'Group (e.g. Happy path)', value: r.group || 'Recorded', oninput: (e) => (r.group = e.target.value) });
+    side.append(
+      h('div', { class: 'side-head rec-on' }, h('i', { class: 'recdot' }), h('b', null, 'Recording'), h('div', { class: 'grow' }),
+        h('button', { class: 'btn ghost', onclick: stopRec }, 'Cancel')),
+      h('p', { class: 'muted pad' }, 'Use the prototype. Each tap and each typed field becomes a step. Rename steps here; ask the agent to write the captions.'),
+      h('div', { class: 'pad col' }, name, group),
+    );
+    const ol = h('ol', { class: 'rec-steps' });
+    r.steps.forEach((st, i) => {
+      const t = h('input', { class: 'fs-input slim', value: st.title, oninput: (e) => (st.title = e.target.value) });
+      ol.append(h('li', null, h('span', { class: 'n' }, String(i + 1)), t,
+        h('button', { class: 'btn icon ghost', title: 'Remove', html: '&times;', onclick: () => { r.steps.splice(i, 1); paintSide(); } })));
+    });
+    if (!r.steps.length) ol.append(h('li', { class: 'muted' }, 'Waiting for the first tap…'));
+    side.append(ol, h('div', { class: 'pad' }, h('button', { class: 'btn primary block', disabled: !r.steps.length, onclick: save }, 'Save flow to flowstage.json')));
+  }
+
+  async function save() {
+    const r = recording;
+    const title = (r.name || 'Recorded flow').trim();
+    const id = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'recorded';
+    const flow = {
+      id, group: r.group || 'Recorded', title,
+      blurb: 'Recorded in Flowstage. Captions to write.',
+      surfaces: r.start.map((s) => ({ id: s.id, path: s.path, device: s.device })),
+      steps: [{ title: 'Starts here', say: '', hold: 1200 }, ...r.steps.map((s) => ({ ...s, say: '' }))],
+    };
+    const res = await fetch('/__fs/flows', { method: 'POST', body: JSON.stringify({ flow }) });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || !out.ok) return ctx.toast('Could not save the flow', 'error');
+    recording = null;
+    frames.forEach((f) => f.bridge && f.rpc('record', { on: false }).catch(() => {}));
+    ctx.toast(`Saved flow “${title}”. Open it in the Flow tab.`);
+    paintSide();
+  }
+
+  /** ?screen=id opens a screen; ?apps=a,b picks the apps on stage; ?solo=auto shows only the screen's own app (solo=all|<id> also work). */
+  function applyParams(p) {
+    const want = p.get('solo');
+    if (p.get('apps')) { const l = ids(p.get('apps').split(',')); if (l.length) shownIds = l; }
+    else if (want === 'all') shownIds = surfaces.map((x) => x.id);
+    else if (want && want !== 'auto' && surfaces.some((x) => x.id === want)) shownIds = [want];
+    ctx.prefs.protoShown = shownIds; ctx.savePrefs();
+    const sc = screens.find((x) => x.id === p.get('screen'));
+    if (sc) { openScreen(sc, { focus: want === 'auto' }); if (!frames.length) build(); }
+    else { syncHash(); build(); paintSide(); }
+  }
+
+  const ro = new ResizeObserver(fit);
+  ro.observe(stage);
+  applyParams(route.params);
+
+  return {
+    unmount() { ro.disconnect(); frames.forEach((f) => f.destroy()); },
+    reload() { frames.forEach(loadFrame); },
+    onTheme(theme) {
+      frames.forEach((f) => {
+        f.setTheme(theme);
+        if (ctx.usesKey(f.surface.current, 'theme') || !f.bridge) loadFrame(f);
+        else f.sendEnv(ctx.env(f.device));
+      });
+    },
+    async onTweak(key, value, t) {
+      await Promise.all(frames.map((f) => {
+        if ((t && t.reload) || ctx.usesKey(f.surface.current, key) || !f.bridge) return loadFrame(f);
+        f.env = ctx.env(f.device);
+        return f.rpc('tweak', { key, value }).catch(() => {});
+      }));
+    },
+    onParams(p) { applyParams(p); },
+    onKey(e) { if (e.key === 's' || e.key === 'S') setCollapsed(!collapsed); },
+    sidebar: () => ({ name: 'States', open: !collapsed }),
+    toggleSidebar: () => setCollapsed(!collapsed),
+  };
+}

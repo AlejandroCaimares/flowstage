@@ -1,0 +1,6 @@
+node_modules/
+.DS_Store
+.flowstage/
+*.log
+*.png
+!docs/*.png
