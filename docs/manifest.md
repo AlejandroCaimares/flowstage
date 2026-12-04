@@ -38,6 +38,8 @@ an image file next to `flowstage.json` (`"logo.svg"`, png, jpg, webp), an `http(
 | `readyTimeout` | ms to wait for the bridge after the page loads (default 1800). Raise it for slow wasm apps. |
 | `waitForPaint` | `true`: canvas pictures wait for the app to call `Flowstage.painted()` (canvas renderers whose first frame comes late). |
 | `watch` | With `url`: a build output folder to watch (`"../dist"`). A change reloads the frames and retakes canvas pictures, as edits under `serve` do. |
+| `build` | With `url`: the static build `flowstage export` copies into a shared copy (`"dist"`). Defaults to `watch`; `--app <folder>` overrides both. |
+| `entry` | With `serve`: the page paths are resolved against, inside the folder (`"sandbox.html"`). Default: the folder's `index.html`. An export sets it from `url`'s path. |
 
 Use `serve` or `url`, not both.
 
@@ -206,3 +208,26 @@ Flowstage.painted()                 // first real frame is drawn (canvas rendere
 
 CSS hooks on `<html>`: `data-fs` (inside Flowstage), `data-fs-theme`, `data-fs-device`, `data-fs-kind`, `--fs-safe-top`, `--fs-safe-bottom`.
 During jumps and on the canvas, transitions and animations are switched off.
+
+## comments.json
+
+Comments live next to the manifest, in `comments.json`, written by the host (`C`, click a screen) and by `flowstage comments import`. It is plain JSON, safe to edit by hand or by an agent; the host reloads it.
+
+```jsonc
+{
+  "comments": [
+    {
+      "id": "cmx7p…",
+      "anchor": { "view": "canvas", "screen": "cart", "x": 200, "y": 420 },  // device px on that screen
+      "text": "Total should show tax separately.",
+      "author": "Ana", "created": "2026-12-03T10:00:00Z", "theme": "light", "device": "iphone-16",
+      "resolved": false,
+      "replies": [{ "id": "r…", "text": "Agreed.", "author": "Cy", "created": "…" }]
+    }
+  ]
+}
+```
+
+`anchor` is where the pin sits: `screen` (Canvas, or Prototype on a listed screen), or `surface` + `path` (a prototype state that isn't a listed screen), or `flow` + `step` + `surface` (a flow after that many steps). `view` is the tab it was left in, which is where clicking it in the panel goes.
+
+A shared copy saves each viewer's changes as a list of operations (`add`, `reply`, `resolve`, `edit`, `delete`). **Download my comments** saves them as `{ "flowstage": "comments", "ops": [ … ] }`, and `flowstage comments import` applies them. Each operation applies once, so importing a file again does nothing.

@@ -4,3 +4,7 @@ node_modules/
 *.log
 *.png
 !docs/*.png
+flowstage-export/
+*-export.zip
+examples/*/comments.json
+.wrangler/

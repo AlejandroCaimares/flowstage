@@ -74,7 +74,7 @@ export function tweaksPanel(ctx, onClose) {
       h('footer', null,
         h('button', { class: 'btn ghost', title: 'Put every tweak back to its default from flowstage.json', onclick: resetAll }, 'Reset'),
         h('div', { class: 'grow' }),
-        h('button', { class: 'btn', title: 'Write the current values into flowstage.json as the defaults', onclick: saveDefaults }, 'Save as defaults')),
+        ctx.static || ctx.guest ? null : h('button', { class: 'btn', title: 'Write the current values into flowstage.json as the defaults', onclick: saveDefaults }, 'Save as defaults')),
     );
   }
 
@@ -90,7 +90,7 @@ export function tweaksPanel(ctx, onClose) {
   }
 
   async function saveDefaults() {
-    const r = await fetch('/__fs/tweak-defaults', { method: 'POST', body: JSON.stringify({ values: ctx.prefs.tweaks }) });
+    const r = await fetch('__fs/tweak-defaults', { method: 'POST', body: JSON.stringify({ values: ctx.prefs.tweaks }) });
     ctx.toast(r.ok ? 'Saved to flowstage.json' : 'Could not save', r.ok ? 'info' : 'error');
   }
 

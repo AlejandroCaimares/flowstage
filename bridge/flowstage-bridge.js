@@ -288,6 +288,14 @@
       return true;
     },
     rect: async function (m) { return plain(await find(m.target, m.timeout)); },
+    /** Every name a flow, a pin or an agent can use here: data-fs elements on screen, and registered targets. */
+    targets: function () {
+      var out = [], seen = {};
+      var add = function (name, r, text) { if (!name || seen[name] || !r) return; seen[name] = 1; out.push({ name: name, x: Math.round(r.x + r.w / 2), y: Math.round(r.y + r.h / 2), w: Math.round(r.w), h: Math.round(r.h), text: text || '' }); };
+      Object.keys(targets).forEach(function (n) { var v = targets[n]; add(n, plain(rectOf(typeof v === 'function' ? v() : v)), ''); });
+      document.querySelectorAll('[data-fs]').forEach(function (el) { add(el.getAttribute('data-fs'), plain(rectOf(el)), (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 60)); });
+      return out;
+    },
     rects: function (m) {
       var out = {};
       (m.targets || []).forEach(function (t) { out[typeof t === 'string' ? t : JSON.stringify(t)] = plain(resolve(t)); });
@@ -400,6 +408,89 @@
   document.addEventListener('change', onRecChange, true);
   ops.record = function (m) { recording = !!m.on; return recording; };
   ops.key = function (m) { return key(m.key); };
+
+  // ---------- inspect: what is under a point, for a comment the agent will act on ("make this orange") ----------
+  function cssPath(el) {
+    var parts = [];
+    for (var n = el; n && n.nodeType === 1 && n !== document.body && parts.length < 6; n = n.parentElement) {
+      if (n.id) { parts.unshift('#' + CSS.escape(n.id)); break; }
+      var fsName = n.getAttribute('data-fs');
+      if (fsName) { parts.unshift('[data-fs="' + fsName + '"]'); break; }
+      var s = n.tagName.toLowerCase();
+      var cls = [].filter.call(n.classList, function (c) { return !/^(is-|has-|on$|active$|hover)/.test(c) && c.length < 40; }).slice(0, 2);
+      if (cls.length) s += '.' + cls.map(function (c) { return CSS.escape(c); }).join('.');
+      var p = n.parentElement;
+      if (p) {
+        var same = [].filter.call(p.children, function (k) { return k.tagName === n.tagName; });
+        if (same.length > 1) s += ':nth-of-type(' + (same.indexOf(n) + 1) + ')';
+      }
+      parts.unshift(s);
+    }
+    return parts.join(' > ');
+  }
+  // The component that drew an element and its source file, where the framework leaves it on the DOM (dev builds).
+  function sourceOf(el) {
+    var out = { components: [] };
+    for (var n = el; n && n.nodeType === 1 && !out.framework; n = n.parentElement) {
+      var keys = Object.keys(n);
+      var rk = keys.find(function (k) { return k.indexOf('__reactFiber$') === 0; });
+      if (rk) {
+        out.framework = 'react';
+        for (var fb = n[rk]; fb && out.components.length < 4; fb = fb.return) {
+          var t = fb.type;
+          if (typeof t === 'function' || (t && typeof t === 'object' && (t.render || t.type))) {
+            var name = t.displayName || t.name || (t.render && (t.render.displayName || t.render.name)) || (t.type && (t.type.displayName || t.type.name));
+            if (name && out.components.indexOf(name) < 0) out.components.push(name);
+            if (!out.file && fb._debugSource) out.file = fb._debugSource.fileName + ':' + fb._debugSource.lineNumber;
+          }
+        }
+      } else if (n.__vueParentComponent) {
+        out.framework = 'vue';
+        for (var vc = n.__vueParentComponent; vc && out.components.length < 4; vc = vc.parent) {
+          var vt = vc.type || {};
+          var vn = vt.name || vt.__name || (vt.__file && vt.__file.split('/').pop().replace(/\.vue$/, ''));
+          if (vn) out.components.push(vn);
+          if (!out.file && vt.__file) out.file = vt.__file;
+        }
+      } else if (n.__svelte_meta && n.__svelte_meta.loc) {
+        out.framework = 'svelte';
+        var loc = n.__svelte_meta.loc;
+        out.file = loc.file + ':' + (loc.line + 1);
+      }
+    }
+    return out.framework ? out : null;
+  }
+  var STYLE_KEYS = ['color', 'backgroundColor', 'fontSize', 'fontWeight', 'fontFamily', 'padding', 'borderRadius', 'border', 'width', 'height', 'display', 'gap'];
+  ops.inspect = function (m) {
+    var p = { x: Number(m.x), y: Number(m.y) };
+    var el = document.elementFromPoint(p.x, p.y);
+    if (!el) return null;
+    if (el.tagName === 'CANVAS') return { tag: 'canvas', point: p, note: 'drawn on a canvas: no DOM element here' };
+    // The thing a person means by "this": the nearest named element, else the nearest control, else what was hit.
+    var named = el.closest('[data-fs]');
+    var ctl = el.closest('button,a,input,select,textarea,label,[role=button],[role=tab],[role=option],[role=menuitem],li,img,svg,h1,h2,h3,h4,p');
+    var pick = ctl && (!named || named.contains(ctl)) ? ctl : named || el;
+    if (pick.closest('svg') && pick.tagName.toLowerCase() !== 'svg') pick = pick.closest('svg');
+    var cs = getComputedStyle(pick), styles = {};
+    STYLE_KEYS.forEach(function (k) { var v = cs[k]; if (v && !/^0px none/.test(v) && v !== 'none' && v !== 'normal' && v !== 'auto' && v !== '0px' && v !== 'rgba(0, 0, 0, 0)') styles[k] = v; });
+    var fsChain = [];
+    for (var a = pick; a && a !== document.body; a = a.parentElement) { var nm = a.getAttribute && a.getAttribute('data-fs'); if (nm) fsChain.push(nm); }
+    var text = (pick.innerText || pick.value || pick.getAttribute('aria-label') || pick.getAttribute('alt') || pick.getAttribute('placeholder') || '').trim().replace(/\s+/g, ' ');
+    return {
+      target: named ? named.getAttribute('data-fs') : null,
+      within: fsChain.slice(named === pick ? 1 : 0, 4),
+      tag: pick.tagName.toLowerCase(),
+      id: pick.id || null,
+      classes: [].slice.call(pick.classList, 0, 6),
+      selector: cssPath(pick),
+      text: text.slice(0, 120),
+      rect: plain(rectOf(pick)),
+      styles: styles,
+      source: sourceOf(pick),
+      path: location.pathname + location.search + location.hash,
+      title: document.title || null,
+    };
+  };
 
   function notifyTweak(key, value) {
     tweakHandlers.forEach(function (h) { try { h(key, value, env.tweaks); } catch (e) { console.error(e); } });

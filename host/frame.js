@@ -208,13 +208,14 @@ function prettyUrl(u) {
 }
 
 /** Wrap a frame so it takes scaled space in normal layout. */
-export function scaled(frame, scale) {
+export function scaled(frame, scale, onScale) {
   const box = h('div', { class: 'fs-scaled', style: `width:${frame.outerW * scale}px;height:${frame.outerH * scale}px` });
   frame.el.style.transform = `scale(${scale})`;
   box.append(frame.el);
   box.setScale = (s) => {
     box.style.width = frame.outerW * s + 'px'; box.style.height = frame.outerH * s + 'px';
     frame.el.style.transform = `scale(${s})`;
+    onScale && onScale(s);
   };
   return box;
 }

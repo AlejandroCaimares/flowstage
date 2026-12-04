@@ -35,8 +35,10 @@ export function mountCapture(root, ctx, route) {
         const r = await f.rpc('rect', { target: l.target, timeout: 1500 }).catch(() => null);
         if (r) rects[l.target] = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
       }
+      // Every name on the screen (flowstage targets), when the bridge is new enough to list them.
+      const targets = f.bridge ? await f.rpc('targets', {}, 3000).catch(() => null) : null;
       const b = wrap.getBoundingClientRect();
-      window.__fsCapture = { ready: true, rect: { x: b.left, y: b.top, w: b.width, h: b.height }, rects };
+      window.__fsCapture = { ready: true, rect: { x: b.left, y: b.top, w: b.width, h: b.height }, rects, targets };
     } catch (e) {
       window.__fsCapture = { ready: true, error: String(e && e.message || e) };
     }

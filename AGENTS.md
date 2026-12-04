@@ -4,10 +4,10 @@ Flowstage turns an app idea into a Prototype · Canvas · Flow workspace on loca
 
 **Read first, in this order:**
 
-1. `skill/SKILL.md` — the full workflow (brief, build, manifest, verify). Works as a plain instruction file in any agent.
+1. `skills/flowstage/SKILL.md` — the full workflow (brief, build, manifest, verify). Works as a plain instruction file in any agent.
 2. `docs/manifest.md` — every `flowstage.json` field. Source of truth.
-3. `skill/references/stacks.md` — recipes per stack (HTML, React, Vue, Svelte, Next, Expo web, Compose/wasm, Flutter web).
-4. `skill/references/authoring.md` — how to write good screens, flows and tweaks.
+3. `skills/flowstage/references/stacks.md` — recipes per stack (HTML, React, Vue, Svelte, Next, Expo web, Compose/wasm, Flutter web).
+4. `skills/flowstage/references/authoring.md` (also `comments.md`, `sharing.md`) — how to write good screens, flows and tweaks.
 5. `examples/barista/` — a complete worked example.
 
 **Commands** (Node ≥ 22, no `npm install`):

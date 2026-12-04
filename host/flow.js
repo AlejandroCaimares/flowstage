@@ -18,7 +18,7 @@ export function actionsOf(step) {
 export function mountFlow(root, ctx, route) {
   const m = ctx.manifest;
   const flows = m.flows || [];
-  const stageWrap = h('div', { class: 'stage flow-stage' });
+  const stageWrap = h('div', { class: 'stage flow-stage', 'data-mp-key': 'stage' });
   const stageRow = h('div', { class: 'stage-row' });
   const caption = h('div', { class: 'caption' });
   stageWrap.append(stageRow, caption);
@@ -68,7 +68,16 @@ export function mountFlow(root, ctx, route) {
       ctx.live.add(f);
       f.surfaceId = s.id;
       f.labelEl = h('div', { class: 'frame-label' });
-      f.box = scaled(f, 1);
+      f.box = scaled(f, 1, () => ctx.comments.rescale());
+      // Comment pins belong to this flow, after this many steps, on this device. Shown while the flow rests there.
+      const still = () => !playing && busy < 0 && !busyUI;
+      f.screen.append(ctx.comments.layer({ w: d.w, h: d.h, device: d.id, key: 'flow:' + s.id,
+        epoch: () => `${flow.id}:${done}:${f.bridge ? 1 : 0}`,
+        resolve: (t) => (f.bridge ? f.rpc('rect', { target: t, timeout: 1500 }).then((r) => r && { x: r.x + r.w / 2, y: r.y + r.h / 2 }) : null),
+        inspect: (x, y) => (f.bridge ? f.rpc('inspect', { x, y }, 1500) : null),
+        where: 'Pause the flow to comment on a step.',
+        anchor: () => (still() ? { view: 'flow', flow: flow.id, step: done, surface: s.id } : null),
+        match: (c) => still() && c.anchor.view === 'flow' && !c.anchor.scope && c.anchor.flow === flow.id && (c.anchor.step || 0) === done && (c.anchor.surface || surfaces[0].id) === s.id }));
       f.wrap = h('div', { class: 'surface' }, f.labelEl, f.box);
       stageRow.append(f.wrap);
       return f;
@@ -291,7 +300,7 @@ export function mountFlow(root, ctx, route) {
 
   // ---------- UI ----------
   let busyUI = false;
-  function setBusyUI(v) { busyUI = v; side.classList.toggle('busy', v); }
+  function setBusyUI(v) { busyUI = v; side.classList.toggle('busy', v); ctx.comments.paint(); }
 
   function syncHash() {
     const q = new URLSearchParams();
@@ -299,7 +308,7 @@ export function mountFlow(root, ctx, route) {
     ctx.setHash(`#/flow/${encodeURIComponent(flow.id)}${q.toString() ? '?' + q : ''}`);
   }
 
-  function paint() { paintSide(); paintCaption(); paintLabels(); syncHash(); }
+  function paint() { paintSide(); paintCaption(); paintLabels(); syncHash(); ctx.comments.paint(); }
 
   function paintCaption() {
     const i = busy >= 0 ? busy : done - 1;
@@ -314,6 +323,16 @@ export function mountFlow(root, ctx, route) {
       h('div', { class: 'cap-top' }, h('span', { class: 'num' }, `${i + 1}/${flow.steps.length}`), st.who ? h('span', { class: 'chip' }, st.who) : null, h('b', null, st.title || '')),
       st.say ? h('p', { html: md(st.say) }) : null));
   }
+
+  // A comment button on a flow (the whole flow) or a step: opens its comments and a composer beside it.
+  function noteBtn(anchor, context, count, tasks, label) {
+    const b = h('button', { class: 'cm-note' + (count ? ' has' : '') + (tasks ? ' task' : ''), 'data-cm-scope': anchor.scope === 'flow' ? `flow:${anchor.flow}` : `step:${anchor.flow}:${anchor.step}`, title: label, 'aria-label': label,
+      html: ctx.comments.icon + (count ? `<b>${count}</b>` : '') });
+    b.addEventListener('click', (e) => { e.stopPropagation(); ctx.comments.note(b, anchor, context); });
+    return b;
+  }
+  const flowContext = (f) => ({ kind: 'flow', flow: f.title || f.id, steps: f.steps.map((st, i) => `${i + 1}. ${st.title || '(untitled)'}`) });
+  const stepContext = (f, st, i) => ({ kind: 'step', flow: f.title || f.id, step: i + 1, title: st.title || null, who: st.who || null, on: st.on || null, say: st.say || null, actions: actionsOf(st) });
 
   function paintSide() {
     side.innerHTML = '';
@@ -348,6 +367,8 @@ export function mountFlow(root, ctx, route) {
         item.append(h('div', { class: 'flow-head' },
           h('button', { class: 'flow-title', onclick: () => (active ? (open.has(f.id) ? open.delete(f.id) : open.add(f.id), paintSide()) : select(f)) },
             h('span', null, f.title || f.id), h('span', { class: 'muted' }, `${f.steps.length}`)),
+          noteBtn({ view: 'flow', flow: f.id, scope: 'flow' }, flowContext(f),
+            ctx.comments.countScope(`flow:${f.id}`), ctx.comments.tasksWhere((a) => a.scope === 'flow' && a.flow === f.id), `Comment on the whole flow “${f.title || f.id}”`),
           h('button', { class: 'flow-play' + (running ? ' on' : ''), title: running ? 'Pause' : active && done > 0 && done < f.steps.length ? 'Resume' : 'Play this flow', 'aria-label': (running ? 'Pause ' : 'Play ') + (f.title || f.id),
             onclick: () => (active ? (playing ? pause() : play()) : select(f, { autoplay: true })), html: icon })));
         if (active && open.has(f.id)) {
@@ -360,7 +381,10 @@ export function mountFlow(root, ctx, route) {
               h('span', { class: 'n' }, String(i + 1)),
               h('div', null,
                 h('div', { class: 'st-top' }, st.who ? h('span', { class: 'chip' }, st.who) : null, h('span', null, st.title || '(untitled)')),
-                cur && st.say ? h('p', { html: md(st.say) }) : null)));
+                cur && st.say ? h('p', { html: md(st.say) }) : null),
+              noteBtn({ view: 'flow', flow: f.id, step: i + 1, scope: 'step' }, stepContext(f, st, i),
+                ctx.comments.countWhere((a) => a.view === 'flow' && a.flow === f.id && a.scope !== 'flow' && (a.step || 0) === i + 1),
+                ctx.comments.tasksWhere((a) => a.view === 'flow' && a.flow === f.id && a.scope !== 'flow' && (a.step || 0) === i + 1), `Comment on step ${i + 1}`)));
           });
           item.append(ol);
         }
@@ -392,6 +416,15 @@ export function mountFlow(root, ctx, route) {
       else if (e.key === 'ArrowLeft') jumpTo(done - 1);
       else if (e.key === 'Home') jumpTo(0);
     },
-    onParams(q) { const s = Number(q.get('step') || 0); if (s !== done && !busyUI) jumpTo(s); },
+    // One step ahead (someone you follow pressed next, or is playing): play that step, with the finger. Further: jump.
+    onParams(q) { const s = Number(q.get('step') || 0); if (s === done + 1 && busy < 0 && !busyUI) next(); else if (s !== done && !busyUI) jumpTo(s); else ctx.comments.paint(); },
+    onCommentMode(on) { if (on && playing) pause(); },
+    onComments() { paintSide(); },
+    /** A comment on a step or the whole flow is being opened: show the Flows panel with that flow open. */
+    reveal(a) {
+      if (collapsed) setCollapsed(false);
+      const f = flows.find((x) => x.id === a.flow);
+      if (f && !open.has(f.id)) { open.add(f.id); paintSide(); }
+    },
   };
 }

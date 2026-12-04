@@ -1,0 +1,8 @@
+{
+  "name": "flowstage",
+  "owner": { "name": "Alejandro Caimares" },
+  "description": "Flowstage: Prototype · Canvas · Flow for any app that runs in a browser.",
+  "plugins": [
+    { "name": "flowstage", "source": "./", "description": "Prototype · Canvas · Flow workspace for any app or idea, with comments, sharing and multiplayer." }
+  ]
+}

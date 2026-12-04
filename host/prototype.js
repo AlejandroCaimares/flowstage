@@ -7,7 +7,7 @@ export function mountPrototype(root, ctx, route) {
   const m = ctx.manifest;
   const screens = m.screens || [];
   const side = h('aside', { class: 'side left' });
-  const stage = h('div', { class: 'stage' });
+  const stage = h('div', { class: 'stage', 'data-mp-key': 'stage' });
   root.append(side, stage);
 
   // Surfaces: one device by default; prototype.surfaces shows several apps side by side (e.g. web + phone).
@@ -88,7 +88,35 @@ export function mountPrototype(root, ctx, route) {
     return sel;
   }
 
+  // ---------- where a frame is now (for comment pins) ----------
+  /** The URL the app is on now: read live when same-origin (the app moves on as people click), else the last one loaded. */
+  function hrefOf(f) {
+    try { const u = f.iframe.contentWindow.location.href; if (u && u !== 'about:blank') return u; } catch {}
+    return f.url || '';
+  }
+  const norm = (u) => { try { const x = new URL(u, location.href); return x.origin + x.pathname.replace(/\/index\.html$/, '/') + x.search + (x.hash === '#' ? '' : x.hash); } catch { return u; } };
+  /** The listed screen a frame shows, if its URL is one (the selected screen wins a tie: variants can share a URL). */
+  function screenOf(f) {
+    const now = norm(hrefOf(f));
+    const hit = (sc) => sc && norm(ctx.url(sc.path, f.device, sc.tweaks)) === now;
+    const sel = screens.find((x) => x.id === selected);
+    if (hit(sel) && appOf(sel) === f.surface) return sel;
+    return screens.find((sc) => appOf(sc) === f.surface && hit(sc)) || null;
+  }
+  /** The frame's state as a path ctx.url turns back into the same URL. */
+  function pathOf(f) {
+    const href = hrefOf(f), root = ctx.url('/', f.device).replace(/\/$/, '');
+    return href.startsWith(root) ? href.slice(root.length) : href;
+  }
+  // Apps move between states on their own; pins follow.
+  let lastHrefs = '';
+  const watch = setInterval(() => {
+    const now = frames.map(hrefOf).join('|');
+    if (now !== lastHrefs) { lastHrefs = now; ctx.comments.paint(); }
+  }, 700);
+
   function onEvent(f, msg) {
+    if (msg.event === 'ready') ctx.comments.paint();
     if (msg.event === 'ready') {
       paintLabels();
       if (recording) f.rpc('record', { on: true }).catch(() => {});
@@ -115,7 +143,14 @@ export function mountPrototype(root, ctx, route) {
       ctx.live.add(f);
       f.surface = s;
       f.surfaceId = s.id;
-      const box = scaled(f, 1);
+      const box = scaled(f, 1, () => ctx.comments.rescale());
+      // Comment pins on the screen: a listed screen's pins wherever it shows, else this app's own state.
+      f.screen.append(ctx.comments.layer({ w: d.w, h: d.h, device: d.id, key: 'app:' + s.id,
+        shows: () => screenOf(f)?.id, epoch: () => hrefOf(f) + (f.bridge ? '|b' : ''),
+        resolve: (t) => (f.bridge ? f.rpc('rect', { target: t, timeout: 1500 }).then((r) => r && { x: r.x + r.w / 2, y: r.y + r.h / 2 }) : null),
+        inspect: (x, y) => (f.bridge ? f.rpc('inspect', { x, y }, 1500) : null),
+        anchor: () => { const sc2 = screenOf(f); return sc2 ? { view: 'prototype', screen: sc2.id, surface: s.id } : { view: 'prototype', surface: s.id, path: pathOf(f) }; },
+        match: (c) => { const a = c.anchor; if (a.view === 'flow') return false; const sc2 = screenOf(f); return sc2 ? a.screen === sc2.id : !a.screen && a.surface === s.id && a.path === pathOf(f); } }));
       const label = h('div', { class: 'frame-label' });
       f.labelEl = label;
       row.append(h('div', { class: 'surface' }, label, box));
@@ -216,7 +251,7 @@ export function mountPrototype(root, ctx, route) {
     if (collapsed) return;
     side.append(h('div', { class: 'side-head' }, h('b', null, 'States'),
       h('div', { class: 'grow' }),
-      h('button', { class: 'btn rec', title: 'Click through the prototype; each tap becomes a flow step', onclick: startRec }, h('i'), 'Record'),
+      ctx.static || ctx.guest ? null : h('button', { class: 'btn rec', title: 'Click through the prototype; each tap becomes a flow step', onclick: startRec }, h('i'), 'Record'),
       h('button', { class: 'btn icon ghost', title: 'Close (S)', onclick: () => setCollapsed(true), html: '&times;' })));
     if (!screens.length) {
       side.append(h('p', { class: 'empty' }, 'No screens yet. Add "screens" to flowstage.json: each one is a state of the app the URL can open.'));
@@ -236,6 +271,7 @@ export function mountPrototype(root, ctx, route) {
         ul.append(h('li', { class: id === selected ? 'on' : '', onclick: () => openScreen(sc) },
           h('span', { class: 'n' }, String(screens.indexOf(sc) + 1)),
           h('span', null, sc.title || sc.id),
+          ctx.comments.badge(ctx.comments.countWhere((a) => a.view !== 'flow' && a.screen === sc.id)),
           multi() ? h('span', { class: 'chip' }, appOf(sc).label || appOf(sc).id) : null));
       });
       side.append(ul);
@@ -314,7 +350,7 @@ export function mountPrototype(root, ctx, route) {
       surfaces: r.start.map((s) => ({ id: s.id, path: s.path, device: s.device })),
       steps: [{ title: 'Starts here', say: '', hold: 1200 }, ...r.steps.map((s) => ({ ...s, say: '' }))],
     };
-    const res = await fetch('/__fs/flows', { method: 'POST', body: JSON.stringify({ flow }) });
+    const res = await fetch('__fs/flows', { method: 'POST', body: JSON.stringify({ flow }) });
     const out = await res.json().catch(() => ({}));
     if (!res.ok || !out.ok) return ctx.toast('Could not save the flow', 'error');
     recording = null;
@@ -331,7 +367,14 @@ export function mountPrototype(root, ctx, route) {
     else if (want && want !== 'auto' && surfaces.some((x) => x.id === want)) shownIds = [want];
     ctx.prefs.protoShown = shownIds; ctx.savePrefs();
     const sc = screens.find((x) => x.id === p.get('screen'));
+    const at = p.get('app') && surfaces.find((x) => x.id === p.get('app'));
     if (sc) { openScreen(sc, { focus: want === 'auto' }); if (!frames.length) build(); }
+    else if (at && p.has('path')) {
+      // ?app=<surface>&path=<path>: that app, in any state (comments left on a state that is not a listed screen).
+      selected = null; at.current = p.get('path'); at.tweaks = null;
+      shownIds = [at.id]; ctx.prefs.protoShown = shownIds; ctx.savePrefs();
+      build(); paintSide();
+    }
     else { syncHash(); build(); paintSide(); }
   }
 
@@ -340,7 +383,7 @@ export function mountPrototype(root, ctx, route) {
   applyParams(route.params);
 
   return {
-    unmount() { ro.disconnect(); frames.forEach((f) => f.destroy()); },
+    unmount() { ro.disconnect(); clearInterval(watch); frames.forEach((f) => f.destroy()); },
     reload() { frames.forEach(loadFrame); },
     onTheme(theme) {
       frames.forEach((f) => {
@@ -357,6 +400,18 @@ export function mountPrototype(root, ctx, route) {
       }));
     },
     onParams(p) { applyParams(p); },
+    onComments() { if (!recording) paintSide(); },
+    // Multiplayer: the apps on stage and the state each one is in (apps move on as people click).
+    mpState: () => ({ shown: shownIds, paths: Object.fromEntries(frames.map((f) => [f.surfaceId, pathOf(f)])) }),
+    mpApply(s) {
+      if (!s) return;
+      const want = ids(s.shown || []);
+      if (want.length && want.join() !== shownIds.join()) { shownIds = want; ctx.prefs.protoShown = want; ctx.savePrefs(); build(); paintSide(); }
+      for (const f of frames) {
+        const pth = s.paths?.[f.surfaceId];
+        if (pth != null && pth !== pathOf(f)) { f.surface.current = pth; f.navigate(ctx.url(pth, f.device, f.surface.tweaks)); }
+      }
+    },
     onKey(e) { if (e.key === 's' || e.key === 'S') setCollapsed(!collapsed); },
     sidebar: () => ({ name: 'States', open: !collapsed }),
     toggleSidebar: () => setCollapsed(!collapsed),

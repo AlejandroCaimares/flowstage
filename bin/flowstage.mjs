@@ -8,12 +8,19 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
+import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
+import { publishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
+import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, TASK_LABEL } from '../host/comments-core.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOST_DIR = path.join(ROOT, 'host');
 const BRIDGE = path.join(ROOT, 'bridge', 'flowstage-bridge.js');
+const LAUNCHER_DIR = path.join(ROOT, 'launcher');
 const MANIFEST = 'flowstage.json';
+const COMMENTS = 'comments.json';
+const EXPORT_MARK = '.flowstage-export';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -42,6 +49,7 @@ function parseArgs(argv) {
 const c = {
   dim: (s) => `\x1b[2m${s}\x1b[0m`, bold: (s) => `\x1b[1m${s}\x1b[0m`, green: (s) => `\x1b[32m${s}\x1b[0m`,
   red: (s) => `\x1b[31m${s}\x1b[0m`, yellow: (s) => `\x1b[33m${s}\x1b[0m`, cyan: (s) => `\x1b[36m${s}\x1b[0m`,
+  magenta: (s) => `\x1b[35m${s}\x1b[0m`,
 };
 
 // ---------- manifest ----------
@@ -90,9 +98,9 @@ function checkManifest(m) {
 }
 
 // ---------- static files ----------
-function injectBridge(html) {
+function injectBridge(html, src = '/__fs/bridge.js') {
   if (/flowstage-bridge|__fs\/bridge/.test(html)) return html;
-  const tag = '<script src="/__fs/bridge.js"></script>';
+  const tag = `<script src="${src}"></script>`;
   if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (h) => `${h}\n${tag}`);
   return tag + html;
 }
@@ -126,6 +134,35 @@ async function serveDir(res, dir, rel, opts) {
   }
 }
 
+// ---------- comments (comments.json next to flowstage.json) ----------
+async function readComments(dir) {
+  const file = path.join(dir, COMMENTS);
+  let text;
+  try { text = await fsp.readFile(file, 'utf8'); } catch { return emptyStore(); }
+  try { return readStore(text); } catch (e) { throw new Error(`${file} is not valid JSON: ${e.message}`); }
+}
+async function writeComments(dir, store) {
+  await fsp.writeFile(path.join(dir, COMMENTS), JSON.stringify(store, null, 2) + '\n');
+}
+function gitName(dir) {
+  try { return execFileSync('git', ['config', 'user.name'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null; } catch { return null; }
+}
+const readBody = (req) => new Promise((r, j) => { let s = ''; req.on('data', (d) => (s += d)); req.on('end', () => r(s)); req.on('error', j); });
+
+// ---------- hosting: other people on the network (or a tunnel) open the dev server ----------
+/** A request from this machine, not forwarded by a tunnel or proxy (those arrive on loopback too). */
+function isLocal(req) {
+  const a = req.socket.remoteAddress || '';
+  const loop = a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+  const fwd = req.headers['x-forwarded-for'] || req.headers['forwarded'] || req.headers['cf-connecting-ip'] || req.headers['x-real-ip'];
+  return loop && !fwd;
+}
+const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).find((x) => x.startsWith(name + '=')) || '').slice(name.length + 1);
+function lanAddresses() {
+  return Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
+}
+const sameKey = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
 // ---------- dev ----------
 async function waitForUrl(url, ms = 90000) {
   const until = Date.now() + ms;
@@ -136,13 +173,13 @@ async function waitForUrl(url, ms = 90000) {
   return false;
 }
 
-function listen(server, port) {
+function listen(server, port, address = '127.0.0.1') {
   return new Promise((resolve, reject) => {
     const tryPort = (p, left) => {
       server.once('error', (e) => {
         if (e.code === 'EADDRINUSE' && left > 0) tryPort(p + 1, left - 1); else reject(e);
       });
-      server.listen(p, '127.0.0.1', () => resolve(p));
+      server.listen(p, address, () => resolve(p));
     };
     tryPort(port, 20);
   });
@@ -179,7 +216,14 @@ async function dev(args) {
 
   // Manifest edits reload the host; static app edits reload the frames.
   let t1, t2;
+  let commentsWrote = 0, t3;
   fs.watch(dir, (ev, name) => {
+    // comments.json edited by hand or by an agent (resolving what it fixed): the host reloads its comments.
+    if (name === COMMENTS) {
+      if (Date.now() - commentsWrote < 500) return;
+      clearTimeout(t3); t3 = setTimeout(() => broadcast('comments'), 150);
+      return;
+    }
     if (name !== MANIFEST) return;
     clearTimeout(t1);
     t1 = setTimeout(async () => {
@@ -199,19 +243,113 @@ async function dev(args) {
     } catch {}
   }
   const assetsDir = path.join(dir, '.flowstage');
+  let commentsQueue = Promise.resolve();
+  let me = null; // the default comment author: git user.name
+  let exporting = null, lastExport = null; // the Share button's export
+  const jobs = {}; // the Share panel's publish and login runs, by host
+  // --host: listen on the network; guests need the access code once (a cookie keeps it). This machine never does.
+  const hosting = !!args.host;
+  const key = hosting && !args['no-key'] ? String(args.key && args.key !== true ? args.key : crypto.randomBytes(6).toString('base64url')) : null;
+  // Presence: who has the host open, where, and their cursor. In memory only.
+  const peers = new Map(); // session id -> { id, name, color, ... , seen }
+  const exportInfo = (r) => ({ out: r.out, rel: path.relative(dir, r.out) || '.', size: r.size, zipSize: r.zipSize, comments: r.comments, pictures: r.pictures, at: new Date().toISOString() });
   let shooter = null; // canvas pictures (canvas.render "image"), made once the host has a URL
 
   const server = http.createServer(async (req, res) => {
     try {
       const u = new URL(req.url, 'http://x');
       const p = u.pathname;
+      const local = isLocal(req);
+      if (!local) {
+        if (!hosting) { res.writeHead(403); return res.end('Forbidden'); }
+        if (key) {
+          const given = u.searchParams.get('key');
+          if (given && sameKey(given, key)) {
+            // The link's code becomes a cookie, and the address bar loses it.
+            u.searchParams.delete('key');
+            res.writeHead(302, { 'Set-Cookie': `fs_key=${key}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`, Location: u.pathname + (u.search || '') });
+            return res.end();
+          }
+          if (!sameKey(cookieOf(req, 'fs_key'), key)) {
+            res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
+            return res.end('<!doctype html><meta charset="utf-8"><title>Flowstage</title><body style="font:15px system-ui;display:grid;place-items:center;height:90vh;color:#444"><div><b>This Flowstage needs its access code.</b><p>Ask the person sharing it for the full link (it ends in <code>?key=…</code>).</p></div>');
+          }
+        }
+        // Guests look and comment; only this machine writes the project.
+        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/shots/clear', '/__fs/export'].includes(p)) {
+          res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
+        }
+      }
+      if (p === '/__fs/session') {
+        res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ local, hosting, name: local ? (me ?? (me = gitName(dir) || '')) : null, dir: local ? dir : undefined }));
+      }
+      if (p === '/__fs/presence' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify([...peers.values()]));
+      }
+      if (p === '/__fs/presence' && req.method === 'POST') {
+        const b = JSON.parse((await readBody(req)) || '{}');
+        if (!b.id || typeof b.id !== 'string' || b.id.length > 64) { res.writeHead(400); return res.end(); }
+        if (b.leave) { if (peers.delete(b.id)) broadcast('leave', { id: b.id }); }
+        else {
+          const prev = peers.get(b.id) || {};
+          const pick = (k, max) => (typeof b[k] === 'string' ? b[k].slice(0, max) : prev[k]);
+          const next = { ...prev, id: b.id, name: pick('name', 60) || 'Guest', color: pick('color', 20), hash: pick('hash', 2000), view: pick('view', 200),
+            cursor: 'cursor' in b ? b.cursor : prev.cursor, state: 'state' in b ? b.state : prev.state, following: 'following' in b ? b.following : prev.following, guest: !local, seen: Date.now(),
+            // An agent (flowstage who/go/point/watch, from this machine) stays 10 minutes after its last word; people need a heartbeat.
+            kind: local && b.kind === 'agent' ? 'agent' : prev.kind };
+          peers.set(b.id, next);
+          broadcast('presence', next);
+        }
+        res.writeHead(204); return res.end();
+      }
       if (p === '/__fs/manifest') {
         const m = await readManifest(dir).catch((e) => ({ __error: e.message }));
-        if (!m.__error) { m.__check = checkManifest(m); if (m.app && appUrl) m.app.url = appUrl; }
+        if (!m.__error) {
+          m.__check = checkManifest(m);
+          if (m.app && appUrl) m.app.url = appUrl;
+          // A guest's browser can't reach this machine's "localhost": point it at the address it used to reach the host.
+          if (!local && m.app?.url) {
+            try { const a2 = new URL(m.app.url); if (/^(localhost|127\.0\.0\.1)$/.test(a2.hostname)) { a2.hostname = (req.headers.host || '').replace(/:\d+$/, '') || a2.hostname; m.app.url = a2.href.replace(/\/$/, m.app.url.endsWith('/') ? '/' : ''); } } catch {}
+          }
+        }
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(m));
       }
       if (p === '/__fs/bridge.js') return sendFile(res, BRIDGE);
+      if (p === '/__fs/comments') {
+        if (req.method === 'POST') {
+          const { ops } = JSON.parse((await readBody(req)) || '{}');
+          // Guests delete only what they wrote (by name: there are no accounts).
+          if (!local) for (const op of ops || []) if (op && op.op === 'delete') {
+            const cur = await readComments(dir);
+            const c0 = cur.comments.find((x) => x.id === (op.parent || op.id));
+            const t = op.parent ? c0?.replies.find((r) => r.id === op.id) : c0;
+            if (t && t.author !== op.by) { res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'You can delete only your own comments.' })); }
+          }
+          // One write at a time, each on the file as it is now (an agent may have edited it).
+          const run = commentsQueue.then(async () => {
+            const store = await readComments(dir);
+            if (applyOps(store, ops)) { commentsWrote = Date.now(); await writeComments(dir, store); }
+            return store;
+          });
+          commentsQueue = run.catch(() => {});
+          try {
+            const store = await run;
+            broadcast('comments');
+            res.writeHead(200, { 'Content-Type': MIME['.json'] });
+            return res.end(JSON.stringify({ ok: true, store }));
+          } catch (e) {
+            res.writeHead(400, { 'Content-Type': MIME['.json'] });
+            return res.end(JSON.stringify({ ok: false, error: e.message }));
+          }
+        }
+        const store = await readComments(dir);
+        res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        // Guests name themselves; the host's git name is only for the host.
+        return res.end(JSON.stringify({ store, me: local ? me ?? (me = gitName(dir) || '') : '' }));
+      }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
       if (req.method === 'POST' && (p === '/__fs/tweak-defaults' || p === '/__fs/flows')) {
         const body = JSON.parse(await new Promise((r) => { let s = ''; req.on('data', (d) => (s += d)); req.on('end', () => r(s || '{}')); }));
@@ -238,9 +376,113 @@ async function dev(args) {
       if (p === '/__fs/events') {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
         res.write('retry: 1000\n\n');
+        res.write(`event: roster\ndata: ${JSON.stringify([...peers.values()])}\n\n`);
         clients.add(res);
         req.on('close', () => clients.delete(res));
         return;
+      }
+      // Share panel › Publish: run flowstage publish (or the host's login) in the background; the panel follows the log.
+      if (p === '/__fs/publish') {
+        const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+        if (!local) return json(403, { ok: false, error: 'Only the owner can publish.' });
+        if (req.method === 'POST') {
+          const body = JSON.parse((await readBody(req)) || '{}');
+          const to = String(body.to || '');
+          if (!HOSTS.includes(to)) return json(400, { ok: false, error: 'Unknown host.' });
+          if (body.action === 'cancel') {
+            const j = jobs[to];
+            if (j?.running) { j.cancelled = true; try { process.kill(-j.pid, 'SIGTERM'); } catch { try { process.kill(j.pid, 'SIGTERM'); } catch {} } }
+            return json(200, { ok: true });
+          }
+          if (Object.values(jobs).some((j) => j.running)) return json(409, { ok: false, error: 'Something is publishing already.' });
+          let cmd, argv;
+          try {
+            if (body.action === 'login') [cmd, argv] = loginCmd(to);
+            else {
+              cmd = process.execPath;
+              argv = [path.join(ROOT, 'bin', 'flowstage.mjs'), 'publish', dir, '--to', to];
+              if (body.open || to === 'github') argv.push('--open');
+              if (body.newCode) argv.push('--new-code');
+              if (body.repo) argv.push('--repo', String(body.repo));
+              if (body.app) argv.push('--app', path.resolve(dir, String(body.app)));
+              if (body.pictures) argv.push('--pictures');
+            }
+          } catch (e) { return json(400, { ok: false, error: e.message }); }
+          const job = jobs[to] = { to, kind: body.action === 'login' ? 'login' : 'publish', running: true, log: [], at: Date.now() };
+          const child = spawn(cmd, argv, { cwd: dir, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1', CI: job.kind === 'login' ? '' : process.env.CI || '' } });
+          const take = (d) => {
+            for (const line of String(d).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').split(/\r?\n/)) {
+              if (!line.trim()) continue;
+              if (line.startsWith(LOGIN_MARK)) { job.needsLogin = true; continue; }
+              if (/<claude-code-hint|^>\s*$/.test(line.trim())) continue; // CLI noise
+              // A login that needs a code typed or approved on a page (device flow): the panel shows both.
+              const u = line.match(/https:\/\/\S+/);
+              if (u && job.kind === 'login' && !job.loginUrl) job.loginUrl = u[0].replace(/[).,]+$/, '');
+              const code = line.match(/user_code=([A-Z0-9-]{4,})|\bcode[:\s]+([A-Z0-9]{4}-[A-Z0-9]{4})\b/i);
+              if (code && job.kind === 'login') job.loginCode = code[1] || code[2];
+              job.log.push(line.slice(0, 400));
+            }
+            if (job.log.length > 80) job.log.splice(0, job.log.length - 80);
+          };
+          child.stdout.on('data', take); child.stderr.on('data', take);
+          child.on('error', (e) => { job.running = false; job.error = e.message; broadcast('publish'); });
+          job.pid = child.pid;
+          // A login nobody finishes stops after 10 minutes.
+          const limit = job.kind === 'login' ? setTimeout(() => { if (job.running) { job.timedOut = true; try { process.kill(-child.pid, 'SIGTERM'); } catch {} } }, 600000) : null;
+          child.on('close', (code) => {
+            clearTimeout(limit);
+            job.running = false; job.ok = code === 0 && !job.cancelled; job.done = Date.now();
+            if (job.cancelled) job.error = 'Cancelled.';
+            else if (job.timedOut) job.error = 'The login timed out. Try again.';
+            else if (code !== 0) job.error = [...job.log].reverse().find((l) => /error|failed|log in/i.test(l)) || `exit ${code}`;
+            broadcast('publish');
+          });
+          broadcast('publish');
+          return json(200, { ok: true });
+        }
+        const rec = await readPublished(dir);
+        let origin = null;
+        try { origin = execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
+        return json(200, {
+          jobs,
+          sites: Object.fromEntries(Object.entries(rec.sites || {}).map(([to, x]) => [to, { url: x.url || null, code: x.code || null, live: !!x.live, comments: x.comments ?? null, answering: x.answering ?? null, at: x.at, repo: x.repo || null }])),
+          githubRepo: rec.sites?.github?.repo || origin,
+        });
+      }
+      // Share button: export from the host, download the zip, preview the copy.
+      if (p === '/__fs/export') {
+        const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+        if (req.method === 'POST') {
+          if (exporting) return json(409, { ok: false, error: 'An export is already running.' });
+          const body = JSON.parse((await readBody(req)) || '{}');
+          exporting = exportProject(dir, { app: body.app || null, pictures: !!body.pictures, comments: body.comments !== false, zip: true });
+          try { lastExport = await exporting; return json(200, { ok: true, ...exportInfo(lastExport) }); }
+          catch (e) { return json(400, { ok: false, error: e.message, code: e.code || null }); }
+          finally { exporting = null; }
+        }
+        const m = await readManifest(dir);
+        const a = m.app || {};
+        const store = await readComments(dir).catch(() => emptyStore());
+        return json(200, {
+          needsBuild: !a.serve && !a.build && !a.watch,
+          pictures: m.canvas?.render === 'image', chrome: !!findChrome(),
+          comments: store.comments.length, running: !!exporting,
+          last: lastExport ? exportInfo(lastExport) : null,
+          // Links made with flowstage publish (this machine only: they carry the access code).
+          published: local ? Object.entries((await readPublished(dir)).sites || {}).filter(([, x]) => x.url).map(([to, x]) => ({ to, url: x.url, code: x.code || null, live: !!x.live, at: x.at })) : [],
+        });
+      }
+      if (p === '/__fs/export/download') {
+        if (!lastExport?.zip || !fs.existsSync(lastExport.zip)) { res.writeHead(404); return res.end('Export first.'); }
+        const name = `${copyTitle(lastExport.name)}.zip`;   // unzips to a folder of the same name
+        const ascii = name.replace(/[^\x20-\x7e]/g, '_');
+        res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`, 'Cache-Control': 'no-store' });
+        return fs.createReadStream(lastExport.zip).pipe(res);
+      }
+      if (p === '/__fs/export/site' || p.startsWith('/__fs/export/site/')) {
+        if (!lastExport) { res.writeHead(404); return res.end('Export first.'); }
+        if (p === '/__fs/export/site') { res.writeHead(302, { Location: '/__fs/export/site/' }); return res.end(); }
+        return serveDir(res, lastExport.out, p.slice('/__fs/export/site/'.length) || 'index.html');
       }
       if (p.startsWith('/__fs/logo/')) return serveDir(res, dir, p.slice('/__fs/logo/'.length)); // flowstage.json "logo": a file next to it
       if (p.startsWith('/__fs/assets/')) return serveDir(res, assetsDir, p.slice('/__fs/assets/'.length));
@@ -271,9 +513,35 @@ async function dev(args) {
     }
   });
   setInterval(() => broadcast('ping'), 25000).unref();
+  // Tabs that stopped answering (closed, asleep) leave after 15 s.
+  setInterval(() => { for (const [id, x] of peers) if (Date.now() - x.seen > (x.kind === 'agent' ? 600000 : 15000)) { peers.delete(id); broadcast('leave', { id }); } }, 5000).unref();
 
-  const port = await listen(server, Number(args.port || process.env.FLOWSTAGE_PORT || 4400));
+  const port = await listen(server, Number(args.port || process.env.FLOWSTAGE_PORT || 4400), hosting ? '0.0.0.0' : '127.0.0.1');
   const hostUrl = `http://localhost:${port}`;
+  // Agents' commands (flowstage who/go/point/comment/watch) find this server here.
+  const serverFile = path.join(assetsDir, 'server.json');
+  try { fs.mkdirSync(assetsDir, { recursive: true }); fs.writeFileSync(serverFile, JSON.stringify({ url: hostUrl, port, pid: process.pid, hosting }) + '\n'); } catch {}
+  process.on('exit', () => { try { if (JSON.parse(fs.readFileSync(serverFile, 'utf8')).pid === process.pid) fs.unlinkSync(serverFile); } catch {} });
+  // Published links with comments saved on the host: bring new ones in every 2 minutes (hosts' free tiers count reads).
+  // (published.json is read each time, so a link published while this runs is picked up too.)
+  let syncing = false;
+  const syncNow = async () => {
+    if (syncing) return;
+    syncing = true;
+    try {
+      const rec = await readPublished(dir).catch(() => ({ sites: {} }));
+      if (!Object.values(rec.sites || {}).some((x) => x.live && x.url)) return;
+      const run = commentsQueue.then(() => syncComments(dir, { readComments, writeComments, quiet: true }));
+      commentsQueue = run.catch(() => {});
+      if (await run.catch(() => 0)) broadcast('comments');
+    } finally { syncing = false; }
+  };
+  readPublished(dir).then((rec) => {
+    const live = Object.entries(rec.sites || {}).filter(([, x]) => x.live && x.url).map(([k]) => k);
+    if (live.length) console.log(c.dim(`  comments from your published links come in every 2 min (${live.join(', ')})`));
+  }).catch(() => {});
+  syncNow();
+  setInterval(syncNow, 120000).unref();
   const chromePath = findChrome();
   if (chromePath) {
     shooter = createShooter({ chrome: chromePath, hostUrl: () => hostUrl, cacheDir: path.join(assetsDir, 'shots'), concurrency: manifest.canvas?.concurrency || 3 });
@@ -310,6 +578,17 @@ async function dev(args) {
   console.log(c.dim(`  Prototype ${hostUrl}/#/prototype · Canvas ${hostUrl}/#/canvas · Flow ${hostUrl}/#/flow`));
   if (staticDir) console.log(c.dim(`  serving ${path.relative(process.cwd(), staticDir) || '.'} at ${hostUrl}/app/ (bridge injected)`));
   console.log('');
+  if (hosting) {
+    const q = key ? `/?key=${key}` : '/';
+    const lan = lanAddresses();
+    console.log(`  ${c.bold('Hosting')}  people on your network open:`);
+    for (const ip of lan.length ? lan : ['<this machine>']) console.log(`    ${c.cyan(`http://${ip}:${port}${q}`)}`);
+    console.log(c.dim(`  Anywhere else: a tunnel to http://localhost:${port} (cloudflared tunnel --url http://localhost:${port}), then add ${q} to its link.`));
+    if (!key) console.log(c.yellow('  No access code (--no-key): anyone who can reach this machine can open it.'));
+    else console.log(c.dim(`  Access code ${key} (a new one each start; --key <code> to keep one). Guests can look and comment, not change the project.`));
+    if (appUrl && !staticDir) console.log(c.yellow(`  The app runs at ${appUrl}: guests load it from this machine's address, so start its dev server on the network too (e.g. vite --host).`));
+    console.log('');
+  }
   if (args.open) { try { execFileSync('open', [hostUrl]); } catch {} }
 
   const stop = () => { if (child) child.kill('SIGTERM'); process.exit(0); };
@@ -366,24 +645,66 @@ async function init(args) {
 }
 
 // ---------- install-skill ----------
-/** Link skill/ into ~/.claude/skills/flowstage so Claude Code finds it; the skill locates this repo through that link. */
+const SKILL_SRC = path.join(ROOT, 'skills', 'flowstage');
+/** Where each agent harness reads user-level skills (all use the same SKILL.md format), and how to tell it is installed. */
+const HARNESSES = {
+  claude: { name: 'Claude Code', dir: '.claude/skills', has: '.claude' },
+  codex: { name: 'Codex (and other agents that read ~/.agents/skills)', dir: '.agents/skills', has: '.codex' },
+  opencode: { name: 'OpenCode', dir: '.config/opencode/skills', has: '.config/opencode' },
+  cursor: { name: 'Cursor', dir: '.cursor/skills', has: '.cursor' },
+  gemini: { name: 'Gemini CLI', dir: '.gemini/skills', has: '.gemini' },
+  copilot: { name: 'GitHub Copilot', dir: '.copilot/skills', has: '.copilot' },
+  windsurf: { name: 'Windsurf', dir: '.codeium/windsurf/skills', has: '.codeium/windsurf' },
+};
+/**
+ * Put the skill where agents find it: a link to this checkout (so it updates with it), or a copy when this
+ * copy of Flowstage is temporary (npx). A copied skill finds the CLI on the PATH or through npx.
+ */
 async function installSkill(args) {
   const home = process.env.HOME || process.env.USERPROFILE;
-  const skills = path.resolve(args.dir || path.join(home, '.claude', 'skills'));
-  const link = path.join(skills, 'flowstage');
-  const target = path.join(ROOT, 'skill');
-  await fsp.mkdir(skills, { recursive: true });
-  let cur = null;
-  try { cur = await fsp.lstat(link); } catch {}
-  if (cur) {
-    if (cur.isSymbolicLink() && path.resolve(skills, await fsp.readlink(link)) === target) { console.log(c.green('  ok  ') + `${link} already points here`); return; }
-    if (!args.force) throw new Error(`${link} exists and points elsewhere. Re-run with --force to replace it.`);
-    await fsp.rm(link, { recursive: true, force: true });
+  const temporary = /[\\/]_npx[\\/]/.test(ROOT);
+  const copy = !!args.copy || temporary;
+  let targets;
+  if (args.dir) targets = [{ name: String(args.dir), dir: path.resolve(String(args.dir)) }];
+  else {
+    const want = typeof args.agent === 'string' ? args.agent.split(',').map((x) => x.trim().toLowerCase()) : null;
+    const bad = (want || []).filter((x) => x !== 'all' && !HARNESSES[x]);
+    if (bad.length) throw new Error(`Unknown agent ${bad.join(', ')}. Choose from: ${Object.keys(HARNESSES).join(', ')}, all`);
+    const keys = want ? (want.includes('all') ? Object.keys(HARNESSES) : want)
+      : Object.keys(HARNESSES).filter((k) => fs.existsSync(path.join(home, HARNESSES[k].has)));
+    targets = (keys.length ? keys : ['claude', 'codex']).map((k) => ({ name: HARNESSES[k].name, dir: path.join(home, HARNESSES[k].dir) }));
   }
-  await fsp.symlink(target, link, 'dir');
-  console.log(c.green('  link ') + `${link} -> ${target}`);
-  console.log(c.dim('\nStart a new Claude Code session to load the skill.'));
+  let failed = 0;
+  for (const t of targets) {
+    const dest = path.join(t.dir, 'flowstage');
+    try {
+      let cur = null;
+      try { cur = await fsp.lstat(dest); } catch {}
+      const linkTo = cur?.isSymbolicLink() ? path.resolve(t.dir, await fsp.readlink(dest)) : null;
+      const linkedHere = linkTo === SKILL_SRC;
+      // Ours too: a copy of this skill, or a link into this checkout (an older layout).
+      const ours = cur && (linkTo ? !path.relative(ROOT, linkTo).startsWith('..') : /^name:\s*flowstage\s*$/m.test(await fsp.readFile(path.join(dest, 'SKILL.md'), 'utf8').catch(() => '')));
+      if (args.remove) {
+        if (linkedHere || ours) { await fsp.rm(dest, { recursive: true, force: true }); console.log(c.green('  removed ') + dest); }
+        else console.log(c.dim(`  skip    ${dest} (not installed from here)`));
+        continue;
+      }
+      if (linkedHere && !copy) { console.log(c.green('  ok      ') + `${t.name}: ${dest} already points here`); continue; }
+      if (cur && !linkedHere && !ours && !args.force) { console.log(c.yellow('  skip    ') + `${t.name}: ${dest} exists and is not Flowstage's (--force replaces it)`); failed++; continue; }
+      if (cur) await fsp.rm(dest, { recursive: true, force: true });
+      await fsp.mkdir(t.dir, { recursive: true });
+      if (copy) { await fsp.cp(SKILL_SRC, dest, { recursive: true }); console.log(c.green('  copy    ') + `${t.name}: ${dest}`); }
+      else { await fsp.symlink(SKILL_SRC, dest, 'dir'); console.log(c.green('  link    ') + `${t.name}: ${dest} -> ${SKILL_SRC}`); }
+    } catch (e) { console.log(c.red('  failed  ') + `${t.name}: ${e.message}`); failed++; }
+  }
+  if (args.remove) return;
+  if (temporary) console.log(c.dim('\nThis Flowstage came from npx, so the skill was copied; it runs Flowstage through npx (or a `flowstage` on your PATH).'));
+  console.log(c.dim('Start a new agent session to load the skill.' + (args.agent || args.dir ? '' : ' Other agents: --agent ' + Object.keys(HARNESSES).join('|') + '|all')));
+  if (failed) process.exitCode = 1;
 }
+
+/** The folder this Flowstage runs from: docs/, examples/ and templates/ are inside it. */
+async function whereCmd() { console.log(ROOT); }
 
 // ---------- check ----------
 async function check(args) {
@@ -480,23 +801,679 @@ async function shot(args) {
   } finally { kill(); }
 }
 
+// ---------- export: a shared copy as plain files ----------
+const SKIP = new Set(['node_modules', '.git', '.DS_Store', '.flowstage', EXPORT_MARK]);
+
+/** Copy a folder; HTML files go through `html(text, relPath)`. Returns the number of files. */
+async function copyTree(from, to, html) {
+  let n = 0;
+  await fsp.mkdir(to, { recursive: true });
+  for (const e of await fsp.readdir(from, { withFileTypes: true })) {
+    if (SKIP.has(e.name)) continue;
+    const s = path.join(from, e.name), d = path.join(to, e.name);
+    if (e.isDirectory()) n += await copyTree(s, d, html && ((t, rel) => html(t, path.join(e.name, rel))));
+    else if (e.isFile()) {
+      if (html && /\.html?$/i.test(e.name)) await fsp.writeFile(d, html(await fsp.readFile(s, 'utf8'), e.name));
+      else await fsp.copyFile(s, d);
+      n++;
+    }
+  }
+  return n;
+}
+
+async function dirSize(d) {
+  let total = 0;
+  for (const e of await fsp.readdir(d, { withFileTypes: true })) {
+    const p = path.join(d, e.name);
+    total += e.isDirectory() ? await dirSize(p) : (await fsp.stat(p)).size;
+  }
+  return total;
+}
+const mb = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+
+/** The tweak values a fresh browser starts with (as the host computes them). */
+function tweakDefaults(m) {
+  const first = (t) => { const o = t.options && t.options[0]; return o && typeof o === 'object' ? o.value : o; };
+  return Object.fromEntries((m.tweaks || []).filter((t) => t.key && t.type !== 'button').map((t) => [t.key,
+    t.default ?? (t.type === 'toggle' ? false : t.options && t.options.length ? first(t) : t.type === 'number' || t.type === 'range' ? t.min ?? 0 : '')]));
+}
+const shotName = (id, theme) => `${String(id).replace(/[^\w-]/g, '_')}.${String(theme).replace(/[^\w-]/g, '_')}`;
+
+/** A static file server (flowstage serve, and the pictures an export takes). Unknown paths fall back to the nearest index.html. */
+function staticServer(root) {
+  return http.createServer(async (req, res) => {
+    try {
+      const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '');
+      const file = path.join(root, rel);
+      if (!file.startsWith(root)) { res.writeHead(403); return res.end('Forbidden'); }
+      let st = await fsp.stat(file).catch(() => null);
+      if (st && st.isDirectory()) {
+        if (!req.url.split('?')[0].endsWith('/')) { res.writeHead(302, { Location: req.url.replace(/^([^?]*)/, '$1/') }); return res.end(); }
+        return sendFile(res, path.join(file, 'index.html'));
+      }
+      if (st) return sendFile(res, file);
+      if (!path.extname(rel)) {
+        for (let d = path.dirname(file); d.startsWith(root); d = path.dirname(d)) {
+          if (fs.existsSync(path.join(d, 'index.html'))) return sendFile(res, path.join(d, 'index.html'));
+          if (d === root) break;
+        }
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('Not found: ' + rel);
+    } catch (e) { res.writeHead(500); res.end(String(e)); }
+  });
+}
+
+/** The folder an export goes to by default: flowstage-export/ next to the manifest, or beside the project when the app is the project folder. */
+function defaultOut(dir, appSrc) {
+  const d = path.join(dir, 'flowstage-export');
+  return appSrc && insideDir(d, appSrc) ? `${dir}-export` : d;
+}
+const insideDir = (x, y) => { const r = path.relative(y, x); return r === '' || (!r.startsWith('..') && !path.isAbsolute(r)); };
+
+// Opened from a file (a double-clicked index.html), the host can't load: say what to do instead of a blank page.
+const FILE_NOTICE = `<script>if (location.protocol === 'file:') addEventListener('DOMContentLoaded', function () {
+  document.body.innerHTML = '<div style="font:15px/1.5 system-ui,sans-serif;max-width:520px;margin:12vh auto;padding:0 24px;color:#222">'
+    + '<h2 style="margin:0 0 12px">Open the prototype another way</h2>'
+    + '<p>Browsers can\\'t run this page from a file. Go back to the folder this came in and double-click:</p>'
+    + '<p><b>Open on Mac</b> &nbsp;or&nbsp; <b>Open on Windows</b></p>'
+    + '<p style="color:#666">How to open.txt, in the same place, has the details.</p></div>';
+});</script>`;
+
+/** What people see after they unzip: "<Name> prototype" holding the launchers, How to open.txt, and files/. */
+const copyTitle = (name) => `${String(name || '').replace(/[\x00-\x1f/\\:*?"<>|%$`&^]/g, '').trim() || 'Flowstage'} prototype`;
+const LAUNCHERS = ['How to open.txt', 'Open on Mac.command', 'Open on Windows.bat'];
+
+/**
+ * The zip someone opens with a double-click: the launchers at the top and the copy itself in files/.
+ * The port is fixed per project, so comments saved in the browser are still there next time.
+ */
+async function zipCopy(out, zipped, name) {
+  const stage = await fsp.mkdtemp(path.join(os.tmpdir(), 'flowstage-zip-'));
+  try {
+    let port = 0;
+    for (const ch of String(name)) port = (port * 31 + ch.codePointAt(0)) % 900;
+    const fill = (t) => t.replaceAll('{{NAME}}', copyTitle(name)).replaceAll('{{PORT}}', String(4500 + port));
+    for (const rel of LAUNCHERS) {
+      let text = fill(await fsp.readFile(path.join(LAUNCHER_DIR, rel), 'utf8'));
+      if (/\.(bat|txt)$/.test(rel)) text = text.replace(/\r?\n/g, '\r\n');   // Windows files keep Windows line endings
+      await fsp.writeFile(path.join(stage, rel), text);
+      if (rel.endsWith('.command')) await fsp.chmod(path.join(stage, rel), 0o755);
+    }
+    await fsp.cp(out, path.join(stage, 'files'), { recursive: true, filter: (f) => path.basename(f) !== EXPORT_MARK });
+    for (const f of ['serve.mjs', 'serve.pl', 'serve.ps1']) {
+      let text = await fsp.readFile(path.join(LAUNCHER_DIR, '__fs', f), 'utf8');
+      if (f.endsWith('.ps1')) text = text.replace(/\r?\n/g, '\r\n');
+      await fsp.writeFile(path.join(stage, 'files', '__fs', f), text);
+    }
+    await fsp.rm(zipped, { force: true });
+    execFileSync('zip', ['-rqX', zipped, ...LAUNCHERS, 'files'], { cwd: stage });
+  } finally { await fsp.rm(stage, { recursive: true, force: true }); }
+}
+
+/**
+ * Write a shared copy of a project. opts: { out, app (absolute build folder), pictures, zip (true | file), comments (default true), force }.
+ * Used by `flowstage export` and by the host's Share button. Returns what it wrote.
+ */
+async function exportProject(dir, opts = {}) {
+  if (!fs.existsSync(path.join(dir, MANIFEST))) throw new Error(`No ${MANIFEST} in ${dir}.`);
+  const m = await readManifest(dir);
+  const { errs } = checkManifest(m);
+  if (errs.length) throw new Error(`Fix ${MANIFEST} first:\n  ${errs.join('\n  ')}`);
+
+  // The app's files: app.serve, or the static build of an app that runs from a dev server.
+  const a = m.app || {};
+  let appSrc, entry = a.entry || '';
+  if (a.serve) appSrc = path.resolve(dir, a.serve);
+  else {
+    const build = opts.app ? path.resolve(dir, opts.app) : a.build ? path.resolve(dir, a.build) : a.watch ? path.resolve(dir, a.watch) : null;
+    if (!build) { const e = new Error(`The app runs from a dev server (app.url), so the copy needs its static build. Build the app, then give its output folder (--app dist, or "app.build" in ${MANIFEST}).`); e.code = 'NEEDS_BUILD'; throw e; }
+    appSrc = build;
+    try { entry = entry || new URL(String(a.url).replaceAll('{port}', '1')).pathname.replace(/^\/+/, ''); } catch {}
+  }
+  const inside = insideDir;
+  const out = path.resolve(opts.out || defaultOut(dir, appSrc));
+  if (!fs.existsSync(appSrc)) throw new Error(`The app folder ${appSrc} does not exist${a.serve ? '' : ' (build the app first)'}.`);
+  if (inside(appSrc, out) || inside(dir, out) || inside(out, appSrc)) throw new Error(`--out ${out} overlaps the project or the app; pick another folder.`);
+  if (fs.existsSync(out) && (await fsp.readdir(out)).length && !fs.existsSync(path.join(out, EXPORT_MARK)) && !opts.force) {
+    throw new Error(`${out} is not empty and was not made by flowstage export. Pick another --out, or add --force to replace it.`);
+  }
+  await fsp.rm(out, { recursive: true, force: true });
+  await fsp.mkdir(path.join(out, '__fs'), { recursive: true });
+
+  // Host: the same files as dev, marked static.
+  let hostFiles = await copyTree(HOST_DIR, out);
+  const indexFile = path.join(out, 'index.html');
+  const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+  await fsp.writeFile(indexFile, (await fsp.readFile(indexFile, 'utf8'))
+    .replace(/<head>/i, '<head>\n<meta name="flowstage-static" content="1">' + (opts.live ? '\n<meta name="flowstage-live-comments" content="1">' : '') + (opts.room ? '\n<meta name="flowstage-live-room" content="1">' : '') + '\n' + FILE_NOTICE)
+    .replace(/<title>[^<]*<\/title>/i, `<title>${esc(m.name || 'Flowstage')} · Flowstage</title>`));
+  await fsp.copyFile(BRIDGE, path.join(out, '__fs', 'bridge.js'));
+  if (typeof m.logo === 'string' && /\.(svg|png|jpe?g|webp|gif|ico)$/i.test(m.logo) && !/^(https?:|data:)/i.test(m.logo)) {
+    const dest = path.join(out, '__fs', 'logo', m.logo);
+    await fsp.mkdir(path.dirname(dest), { recursive: true });
+    await fsp.copyFile(path.resolve(dir, m.logo), dest).catch(() => console.log(c.yellow('  warn ') + `logo ${m.logo} not found`));
+  }
+
+  // App: every HTML page loads the bridge from the copy (relative, so any folder on any host works).
+  const appFiles = await copyTree(appSrc, path.join(out, 'app'), (text, rel) => {
+    const up = '../'.repeat(rel.split(path.sep).length) + '__fs/bridge.js';
+    text = text.replace(/(["'])(?:https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)?\/__fs\/bridge\.js\1/g, `$1${up}$1`);
+    return injectBridge(text, up);
+  });
+
+  // Manifest: the app is now the copy in app/.
+  const em = JSON.parse(JSON.stringify(m));
+  em.app = { serve: 'app', start: a.start, entry: entry || undefined, readyTimeout: a.readyTimeout, waitForPaint: a.waitForPaint };
+  const pictures = !!opts.pictures || m.canvas?.render === 'image';
+  if (opts.pictures) em.canvas = { ...(em.canvas || {}), render: 'image' };
+  em.__static = true;
+  em.__exported = new Date().toISOString();
+  em.__check = checkManifest(em);
+  await fsp.writeFile(path.join(out, '__fs', 'manifest.json'), JSON.stringify(em));
+
+  // Comments: the ones so far, for viewers to read and answer (--no-comments leaves them out).
+  let nComments = 0;
+  if (opts.comments !== false) {
+    const store = await readComments(dir);
+    nComments = store.comments.length;
+    await fsp.writeFile(path.join(out, '__fs', 'comments.json'), JSON.stringify(store));
+  }
+  await fsp.writeFile(path.join(out, EXPORT_MARK), JSON.stringify({ project: m.name || null, from: dir, at: em.__exported }, null, 2) + '\n');
+
+  console.log(`${c.green('✓')} host ${hostFiles} files · app ${appFiles} files${entry ? ` (entry ${entry})` : ''} · ${nComments} comment${nComments === 1 ? '' : 's'}`);
+
+  const shots = pictures ? await takePictures(out, em, opts) : null;
+
+  let zipped = null;
+  if (opts.zip) {
+    zipped = typeof opts.zip === 'string' ? path.resolve(opts.zip) : out.replace(/\/?$/, '') + '.zip';
+    await fsp.rm(zipped, { force: true });
+    try { await zipCopy(out, zipped, m.name || path.basename(dir)); }
+    catch (e) { throw new Error(`zip failed (${e.message.split('\n')[0]}). The folder is ready; zip it by hand.`); }
+  }
+
+  return { out, zip: zipped, size: await dirSize(out), zipSize: zipped ? (await fsp.stat(zipped)).size : 0, hostFiles, appFiles, comments: nComments, pictures: shots, name: m.name || null };
+}
+
+async function exportCmd(args) {
+  const dir = path.resolve(args._[1] || '.');
+  const r = await exportProject(dir, { out: args.out, app: args.app ? path.resolve(args.app) : null, pictures: !!args.pictures, zip: args.zip, comments: !args['no-comments'], force: !!args.force });
+  const { out, zip: zipped } = r;
+  console.log(`\n  ${c.bold('Shared copy')}  ${out}  ${c.dim(mb(r.size))}${zipped ? `\n  ${c.bold('Zip')}          ${zipped}  ${c.dim(mb(r.zipSize))}` : ''}`);
+  const shown = path.relative(process.cwd(), out);
+  console.log(c.dim(`  Look at it:  flowstage serve ${shown.startsWith('..') ? out : shown || '.'} --open`));
+  console.log(c.dim('  Share it:    send the zip (people unzip it and double-click "Open on Mac" or "Open on Windows"),'));
+  console.log(c.dim('               or upload the folder to any static host. Viewers comment in their browser'));
+  console.log(c.dim('               and send back the file "Download my comments" saves: flowstage comments import <file>\n'));
+}
+
+/** Canvas pictures for the copy: one per screen and theme, with the default tweaks. */
+async function takePictures(out, em, opts = {}) {
+  const chrome = findChrome();
+  if (!chrome) {
+    console.log(c.yellow('  warn ') + 'No Chrome found for canvas pictures (set CHROME_PATH); the copy shows live screens on the canvas instead.');
+    if (em.canvas) { delete em.canvas.render; await fsp.writeFile(path.join(out, '__fs', 'manifest.json'), JSON.stringify(em)); }
+    return { done: 0, total: 0, failed: 0, noChrome: true };
+  }
+  const server = staticServer(out);
+  const port = await listen(server, Number(opts.shotPort || 4700));
+  const tmp = await fsp.mkdtemp(path.join((await import('node:os')).tmpdir(), 'flowstage-export-'));
+  const shooter = createShooter({ chrome, hostUrl: () => `http://localhost:${port}`, cacheDir: tmp, concurrency: em.canvas?.concurrency || 3 });
+  const themes = em.themes && em.themes.length ? em.themes : ['light'];
+  const tw = tweakDefaults(em);
+  const dest = path.join(out, '__fs', 'shots');
+  await fsp.mkdir(dest, { recursive: true });
+  const jobs = [];
+  let done = 0, failed = 0;
+  const total = (em.screens || []).length * themes.length;
+  for (const sc of em.screens || []) for (const theme of themes) {
+    jobs.push(shooter.get(sc, theme, tw).then(async (file) => {
+      await fsp.copyFile(file, path.join(dest, shotName(sc.id, theme) + '.png'));
+      await fsp.copyFile(file.replace(/\.png$/, '.json'), path.join(dest, shotName(sc.id, theme) + '.json'));
+      done++;
+      if (process.stdout.isTTY) process.stdout.write(c.dim(`\r  pictures ${done}/${total}`));
+    }, (e) => { failed++; console.log(`\n${c.yellow('  warn ')}${sc.id} (${theme}): ${e.message}`); }));
+  }
+  try { await Promise.all(jobs); }
+  finally { shooter.stop(); server.close(); fs.rm(tmp, { recursive: true, force: true }, () => {}); }
+  console.log(`${process.stdout.isTTY ? '\r' : ''}${failed ? c.yellow('!') : c.green('✓')} pictures ${done}/${total}${failed ? ` (${failed} failed)` : ''}      `);
+  return { done, total, failed };
+}
+
+async function serveCmd(args) {
+  const root = path.resolve(args._[1] || '.');
+  if (!fs.existsSync(path.join(root, 'index.html'))) throw new Error(`No index.html in ${root}.`);
+  const port = await listen(staticServer(root), Number(args.port || 4500));
+  const url = `http://localhost:${port}`;
+  console.log(`\n  ${c.bold('Flowstage copy')}  ${c.cyan(url)}   ${c.dim(root)}\n`);
+  if (args.open) { try { execFileSync('open', [url]); } catch {} }
+}
+
+// ---------- comments: list them, merge files sent back from shared copies ----------
+async function commentsCmd(args) {
+  if (args._[1] === 'pull') {
+    const dir = path.resolve(args.dir || args._[2] || '.');
+    const rec = await readPublished(dir);
+    if (!Object.values(rec.sites || {}).some((x) => x.live)) { console.log(c.dim('Nothing published with saved comments yet (flowstage publish --to cloudflare|netlify|vercel).')); return; }
+    const n = await syncComments(dir, { readComments, writeComments });
+    console.log(`${c.green('✓')} ${n} change${n === 1 ? '' : 's'} into ${path.join(dir, COMMENTS)}`);
+    return;
+  }
+  if (args._[1] === 'import') {
+    const dir = path.resolve(args.dir || '.');
+    const files = args._.slice(2);
+    if (!files.length) throw new Error('flowstage comments import <file.json …> [--dir project]');
+    if (!fs.existsSync(path.join(dir, MANIFEST))) throw new Error(`No ${MANIFEST} in ${dir} (use --dir).`);
+    const store = await readComments(dir);
+    let changed = 0, ops = 0;
+    for (const f of files) {
+      const o = JSON.parse(await fsp.readFile(path.resolve(f), 'utf8'));
+      if (o.flowstage !== 'comments' || !Array.isArray(o.ops)) throw new Error(`${f} is not a Flowstage comments file`);
+      ops += o.ops.length;
+      const n = applyOps(store, o.ops);
+      changed += n;
+      console.log(`${c.green('  merge ')}${path.basename(f)}${o.author ? c.dim(` from ${o.author}`) : ''}: ${n} of ${o.ops.length} change${o.ops.length === 1 ? '' : 's'} new`);
+    }
+    if (changed) await writeComments(dir, store);
+    console.log(`${c.green('✓')} ${changed} change${changed === 1 ? '' : 's'} into ${path.join(dir, COMMENTS)}${ops - changed ? c.dim(` (${ops - changed} already there)`) : ''}`);
+    return;
+  }
+  const dir = path.resolve(args._[1] || '.');
+  const store = await readComments(dir);
+  const list = store.comments.filter((x) => args.all || !x.resolved);
+  if (args.json) { console.log(JSON.stringify({ ...store, comments: list }, null, 2)); return; }
+  const m = await readManifest(dir).catch(() => ({}));
+  if (!list.length) { console.log(c.dim(store.comments.length ? 'No open comments (--all shows resolved ones).' : `No comments yet (${COMMENTS}).`)); return; }
+  for (const x of list) {
+    const a = x.anchor || {};
+    const n = store.comments.indexOf(x) + 1;
+    console.log(`${c.bold('#' + n)} ${x.resolved ? c.green('resolved') : c.yellow('open')}${x.task ? c.magenta(` ✦ ${x.resolved ? 'accepted' : TASK_LABEL[x.task.status]}`) : ''}  ${placeOf(a, m)}  ${c.dim(`${a.screen ? 'screen ' + a.screen + ' · ' : ''}${a.path ? 'path ' + a.path + ' · ' : ''}${a.surface ? 'app ' + a.surface + ' · ' : ''}${a.scope === 'flow' ? 'the whole flow' : a.scope === 'step' ? 'the whole step' : a.target ? 'on ' + a.target : `at ${a.x},${a.y}`}${a.flow && a.scope !== 'flow' ? ' · step ' + (a.step || 0) : ''}${x.device ? ' on ' + x.device : ''}${x.theme ? ' · ' + x.theme : ''}`)}`);
+    console.log(`   ${c.cyan(x.author || 'Someone')}: ${x.text.replace(/\n/g, '\n   ')}`);
+    for (const r of x.replies || []) console.log(`   ${c.dim('↳')} ${c.cyan(r.author || 'Someone')}: ${r.text.replace(/\n/g, '\n     ')}`);
+    console.log(c.dim(`   id ${x.id}`));
+  }
+}
+
+// ---------- agents: join the room like a person (who, go, point, comment, reply, resolve, watch) ----------
+// They talk to the running dev server (found through .flowstage/server.json, or --url / --port) and show up
+// with an avatar and a cursor; people can follow them. Comments fall back to comments.json when no server runs.
+
+async function serverFor(dir, args, { required = true } = {}) {
+  const tries = [];
+  const asked = args.url ? String(args.url).replace(/\/$/, '') : args.port ? `http://localhost:${args.port}` : null;
+  if (asked) tries.push(asked);
+  else {
+    try { tries.push(JSON.parse(fs.readFileSync(path.join(dir, '.flowstage', 'server.json'), 'utf8')).url); } catch {}
+    tries.push('http://localhost:4400');
+  }
+  for (const u of [...new Set(tries)]) {
+    try {
+      const r = await fetch(u + '/__fs/session', { signal: AbortSignal.timeout(1500) });
+      if (!r.ok) continue;
+      // A guessed server must be serving this project, not another one that happens to be on the port.
+      const o = await r.json().catch(() => ({}));
+      if (u !== asked && o.dir && path.resolve(o.dir) !== path.resolve(dir)) continue;
+      return u;
+    } catch {}
+  }
+  if (required) throw new Error(`No Flowstage dev server for ${dir}. Start it: flowstage dev ${path.relative(process.cwd(), dir) || '.'}  (or pass --url / --port)`);
+  return null;
+}
+
+/** The name an agent shows as: --as, FLOWSTAGE_AGENT_NAME, or the harness it runs in. */
+const agentName = (args) => (typeof args.as === 'string' && args.as.trim()) || process.env.FLOWSTAGE_AGENT_NAME
+  || (process.env.CLAUDECODE ? 'Claude' : Object.keys(process.env).some((k) => k.startsWith('CODEX_')) ? 'Codex' : process.env.OPENCODE ? 'OpenCode' : 'Agent');
+const agentId = (args) => 'agent-' + agentName(args).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+const AGENT_COLOR = '#6e56cf';
+/** "#/flow/x?step=3" -> "flow/x" (the host's view key). */
+function hashView(hash) {
+  const [p] = String(hash || '').replace(/^#\/?/, '').split('?');
+  const parts = p.split('/').filter(Boolean);
+  const name = ['prototype', 'canvas', 'flow'].includes(parts[0]) ? parts[0] : 'prototype';
+  return `${name}/${parts.slice(1).join('/')}`;
+}
+async function presence(url, args, body) {
+  const r = await fetch(url + '/__fs/presence', { method: 'POST', body: JSON.stringify({ id: agentId(args), name: agentName(args), color: AGENT_COLOR, kind: 'agent', ...body }) });
+  if (!r.ok) throw new Error(`presence failed (${r.status})`);
+}
+async function roster(url) { return (await fetch(url + '/__fs/presence')).json(); }
+const projectDir = (args, i = 1) => path.resolve(args.dir || (args._[i] && fs.existsSync(path.join(args._[i], MANIFEST)) ? args._[i] : '.'));
+
+/** The names on a screen an agent can point at or pin to (data-fs elements and registered targets), from a headless picture. */
+async function targetsCmd(args) {
+  const dir = projectDir(args, 99);
+  const id = args._[1];
+  const m = await readManifest(dir);
+  const sc = (m.screens || []).find((x) => x.id === id);
+  if (!sc) throw new Error(`flowstage targets <screen>  (screens: ${(m.screens || []).map((x) => x.id).join(', ')})`);
+  const chrome = findChrome();
+  if (!chrome) throw new Error('flowstage targets needs Chrome (set CHROME_PATH).');
+  const url = await serverFor(dir, args);
+  const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'flowstage-targets-'));
+  const shooter = createShooter({ chrome, hostUrl: () => url, cacheDir: tmp, concurrency: 1 });
+  try {
+    const file = await shooter.get(sc, args.theme || (m.themes || ['light'])[0], tweakDefaults(m));
+    const info = JSON.parse(await fsp.readFile(file.replace(/\.png$/, '.json'), 'utf8'));
+    if (!info.targets) throw new Error('No targets: the app has no bridge, or an old copy of flowstage-bridge.js (copy the new one in).');
+    if (args.json) { console.log(JSON.stringify(info.targets, null, 2)); return; }
+    console.log(c.dim(`${sc.title || sc.id} · ${info.targets.length} names · device px of the screen`));
+    for (const t of info.targets) console.log(`  ${c.bold(t.name.padEnd(22))} ${c.dim(`${t.x},${t.y}`.padEnd(10))} ${t.text}`);
+    console.log(c.dim('\nAlso works: "text=Place order" (by its text), any CSS selector, or x,y.'));
+  } finally { shooter.stop(); fs.rm(tmp, { recursive: true, force: true }, () => {}); }
+}
+
+/** Who is here, where they are, what their cursor is over. */
+async function whoCmd(args) {
+  const dir = projectDir(args);
+  const url = await serverFor(dir, args);
+  const list = await roster(url);
+  if (args.json) { console.log(JSON.stringify(list.map(({ seen, ...p }) => ({ ...p, idleSeconds: Math.round((Date.now() - seen) / 1000) })), null, 2)); return; }
+  if (!list.length) { console.log(c.dim('Nobody has the workspace open (people appear once they move the mouse).')); return; }
+  for (const p of list) {
+    const cur = p.cursor ? (p.cursor.at ? `pointing at ${p.cursor.at}${p.cursor.target ? ' › ' + p.cursor.target : ''}` : `cursor on ${p.cursor.key} at ${Math.round(p.cursor.x)},${Math.round(p.cursor.y)}`) : 'no cursor';
+    console.log(`${c.bold(p.name)}${p.kind === 'agent' ? c.dim(' (agent)') : p.guest ? c.dim(' (guest)') : ''}  ${c.cyan(p.hash || '#/')}  ${c.dim(cur)}${p.following ? c.dim(` · following ${(list.find((x) => x.id === p.following) || {}).name || p.following}`) : ''}`);
+  }
+  console.log(c.dim(`\nSee what someone sees: flowstage shot '${url}/<their hash>'`));
+}
+
+/** Go somewhere; anyone following the agent goes too. */
+async function goCmd(args) {
+  const hash = args._.find((x, i) => i > 0 && x.startsWith('#'));
+  if (!hash) throw new Error("flowstage go '#/flow/<id>?step=3' [--as Claude]");
+  const dir = projectDir(args, 2);
+  const url = await serverFor(dir, args);
+  await presence(url, args, { hash, view: hashView(hash), cursor: null, state: null });
+  console.log(`${c.green('✓')} ${agentName(args)} is on ${hash}`);
+}
+
+/** Point at an element (data-fs target) or x,y on a screen or app, with an optional caption. */
+async function pointCmd(args) {
+  const [, at, where, ...say] = args._;
+  if (!at) throw new Error('flowstage point <screen|app> [<target>|x,y] ["caption"] [--as Claude]   (flowstage point --clear hides the cursor)');
+  const dir = projectDir(args, 99);
+  const url = await serverFor(dir, args);
+  const me = (await roster(url)).find((p) => p.id === agentId(args));
+  if (args.clear || at === '--clear') { await presence(url, args, { cursor: null }); console.log(c.green('✓') + ' cursor hidden'); return; }
+  const hash = me?.hash || '#/canvas';
+  const xy = where && /^\d+(\.\d+)?,\d+(\.\d+)?$/.test(where) ? where.split(',').map(Number) : null;
+  const cursor = { view: hashView(hash), at, target: xy ? undefined : where || undefined, x: xy ? xy[0] : undefined, y: xy ? xy[1] : undefined, say: say.join(' ') || undefined };
+  await presence(url, args, { hash, view: hashView(hash), cursor });
+  console.log(`${c.green('✓')} ${agentName(args)} points at ${at}${where ? ' › ' + where : ''} on ${hash}${me ? '' : c.dim(' (go somewhere first to choose the tab; using the canvas)')}`);
+}
+
+/** Comment ops through the server (live for everyone), or straight into comments.json when none runs. */
+async function sendOps(dir, args, ops) {
+  const url = await serverFor(dir, args, { required: false });
+  if (url) {
+    const r = await (await fetch(url + '/__fs/comments', { method: 'POST', body: JSON.stringify({ ops }) })).json();
+    if (!r.ok) throw new Error(r.error);
+    return readStore(r.store);
+  }
+  const store = await readComments(dir);
+  applyOps(store, ops);
+  await writeComments(dir, store);
+  return store;
+}
+async function findComment(dir, ref) {
+  const store = await readComments(dir);
+  const c0 = /^#?\d+$/.test(ref || '') ? store.comments[Number(String(ref).replace('#', '')) - 1] : store.comments.find((x) => x.id === ref);
+  if (!c0) throw new Error(`No comment ${ref} (flowstage comments lists them, #number or id)`);
+  return c0;
+}
+const newOpId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+/** Leave a comment pinned to an element (or x,y) of a screen, or of a flow step. */
+async function commentCmd(args) {
+  const dir = projectDir(args, 99);
+  const pos = args._.slice(1);
+  let anchor, text;
+  if (args.flow && pos.length === 1) {
+    // Just the text: a note on step n as a whole (--step), or on the whole flow.
+    const m = await readManifest(dir);
+    if (!(m.flows || []).some((f) => f.id === args.flow)) throw new Error(`No flow "${args.flow}" in ${MANIFEST}.`);
+    text = pos[0];
+    anchor = args.step != null ? { view: 'flow', flow: args.flow, step: Number(args.step), scope: 'step' } : { view: 'flow', flow: args.flow, scope: 'flow' };
+  } else if (args.flow) {
+    const [where, ...t] = pos; text = t.join(' ');
+    anchor = { view: 'flow', flow: args.flow, step: Number(args.step || 0), surface: typeof args.on === 'string' ? args.on : undefined };
+    const xy = /^\d+(\.\d+)?,\d+(\.\d+)?$/.test(where || '') ? where.split(',').map(Number) : null;
+    if (xy) { anchor.x = xy[0]; anchor.y = xy[1]; } else anchor.target = where;
+  } else {
+    const [screen, where, ...t] = pos; text = t.join(' ');
+    const m = await readManifest(dir);
+    if (!(m.screens || []).some((x) => x.id === screen)) throw new Error(`No screen "${screen}" in ${MANIFEST}. flowstage comment <screen> <target|x,y> "text"  or  --flow <id> --step <n> [--on <app>] <target|x,y> "text"`);
+    anchor = { view: 'canvas', screen };
+    const xy = /^\d+(\.\d+)?,\d+(\.\d+)?$/.test(where || '') ? where.split(',').map(Number) : null;
+    if (xy) { anchor.x = xy[0]; anchor.y = xy[1]; } else anchor.target = where;
+  }
+  if (!text || (!anchor.scope && !anchor.target && anchor.x == null)) throw new Error('flowstage comment <screen> <target|x,y> "text"  (or --flow <id> --step <n> [--on <app>] <target|x,y> "text")');
+  const comment = { id: newOpId('c'), anchor, text, author: agentName(args), kind: 'agent', created: new Date().toISOString() };
+  const store = await sendOps(dir, args, [{ op: 'add', comment }]);
+  console.log(`${c.green('✓')} #${store.comments.findIndex((x) => x.id === comment.id) + 1} ${placeOf(anchor, await readManifest(dir))} ${c.dim(comment.id)}`);
+}
+async function replyCmd(args) {
+  const dir = projectDir(args, 99);
+  const [, ref, ...t] = args._;
+  if (!ref || !t.length) throw new Error('flowstage reply <#n|id> "text" [--as Claude]');
+  const c0 = await findComment(dir, ref);
+  await sendOps(dir, args, [{ op: 'reply', parent: c0.id, reply: { id: newOpId('r'), text: t.join(' '), author: agentName(args), kind: 'agent', created: new Date().toISOString() } }]);
+  console.log(`${c.green('✓')} replied to ${ref}`);
+}
+async function resolveCmd(args) {
+  const dir = projectDir(args, 99);
+  const [, ref] = args._;
+  if (!ref) throw new Error('flowstage resolve <#n|id> [--reopen]');
+  const c0 = await findComment(dir, ref);
+  await sendOps(dir, args, [{ op: 'resolve', id: c0.id, resolved: !args.reopen, by: agentName(args), at: new Date().toISOString() }]);
+  console.log(`${c.green('✓')} ${args.reopen ? 'reopened' : 'resolved'} ${ref}`);
+}
+
+// ---------- tasks: comments people left for the agent ("make this orange") ----------
+const OPEN_TASK = (x) => x.task && !x.resolved && x.task.status !== 'done';
+function describeContext(x) {
+  const k = x.context;
+  if (!k) return [];
+  const lines = [];
+  if (k.kind === 'flow') return [['flow', `the whole flow “${k.flow}”: ${k.steps.join(' · ')}`]];
+  if (k.kind === 'step') {
+    lines.push(['step', `${k.step}. ${k.title || '(untitled)'}${k.who ? c.dim(' · ' + k.who) : ''}${k.on ? c.dim(' on ' + k.on) : ''}`]);
+    if (k.say) lines.push(['caption', k.say]);
+    if (k.actions?.length) lines.push(['does', k.actions.map((a) => JSON.stringify(a)).join(' then ')]);
+    return lines;
+  }
+  const label = k.target ? `[data-fs="${k.target}"]` : k.id ? '#' + k.id : '';
+  lines.push(['element', `<${k.tag}>${k.text ? ` “${k.text.slice(0, 70)}”` : ''}${label ? '  ' + label : ''}${k.within?.length ? c.dim('  in ' + k.within.join(' › ')) : ''}`]);
+  if (k.selector) lines.push(['selector', k.selector]);
+  if (k.styles && Object.keys(k.styles).length) lines.push(['styles', Object.entries(k.styles).map(([a, b]) => `${a.replace(/[A-Z]/g, (ch) => '-' + ch.toLowerCase())}: ${b}`).join(' · ')]);
+  if (k.source) lines.push(['source', `${k.source.framework}${k.source.components?.length ? ' · ' + k.source.components.map((n) => `<${n}>`).join(' in ') : ''}${k.source.file ? ' · ' + k.source.file : ''}`]);
+  if (k.rect) lines.push(['box', `${Math.round(k.rect.x)},${Math.round(k.rect.y)} ${Math.round(k.rect.w)}×${Math.round(k.rect.h)} device px${k.path ? ' · app at ' + k.path : ''}`]);
+  return lines;
+}
+
+/** The agent's to-do list: comments addressed to it, with what was under each pin. */
+async function tasksCmd(args) {
+  const dir = projectDir(args, 1);
+  const store = await readComments(dir);
+  const m = await readManifest(dir).catch(() => ({}));
+  const me = args.mine ? agentName(args) : null;
+  const list = store.comments.filter((x) => taskFor(x, me) && (args.all || OPEN_TASK(x)));
+  if (args.json) {
+    console.log(JSON.stringify(list.map((x) => ({ number: store.comments.indexOf(x) + 1, place: placeOf(x.anchor, m), hash: hashOf(x.anchor), ...x })), null, 2));
+    return;
+  }
+  if (!list.length) {
+    const done = store.comments.filter((x) => x.task && x.task.status === 'done' && !x.resolved).length;
+    console.log(c.dim(`No tasks for the agent${done ? ` (${done} done, waiting for review)` : ''}. People make one with “Ask agent” on a comment, or by starting it with @agent.`));
+    return;
+  }
+  for (const x of list) {
+    const n = store.comments.indexOf(x) + 1;
+    const st = x.resolved ? 'accepted' : x.task.status;
+    const tone = st === 'question' ? c.yellow : st === 'done' || st === 'accepted' ? c.green : c.magenta;
+    console.log(`${c.bold('#' + n)} ${tone('✦ ' + (TASK_LABEL[st] || st))}  ${placeOf(x.anchor, m)}${x.task.to !== 'agent' ? c.dim(' · for ' + x.task.to) : ''}${x.device ? c.dim(` · ${x.device}${x.theme ? ' · ' + x.theme : ''}`) : ''}`);
+    console.log(`   ${c.cyan(x.author || 'Someone')}: ${x.text.replace(/\n/g, '\n   ')}`);
+    for (const r of x.replies || []) console.log(`   ${c.dim('↳')} ${c.cyan(r.author || 'Someone')}: ${r.text.replace(/\n/g, '\n     ')}`);
+    for (const [k, v] of describeContext(x)) console.log(`   ${c.dim(k.padEnd(8))} ${v}`);
+    if (!x.context && !x.anchor.scope) console.log(`   ${c.dim('at'.padEnd(8))} ${x.anchor.target ? 'on ' + x.anchor.target : `${x.anchor.x},${x.anchor.y}`} ${c.dim('(no element info: the app had no bridge, or a picture)')}`);
+    if (x.tweaks && Object.keys(x.tweaks).length) console.log(`   ${c.dim('tweaks'.padEnd(8))} ${Object.entries(x.tweaks).map(([a, b]) => `${a}=${JSON.stringify(b)}`).join(' ')}`);
+    console.log(`   ${c.dim('see'.padEnd(8))} flowstage shot '${hashOf(x.anchor)}' --out <scratch>/task-${n}.png`);
+    console.log(c.dim(`   id ${x.id}`));
+  }
+  console.log(c.dim(`\nFor each: flowstage task start #n → change the code → check it → flowstage task done #n "what changed"   (unclear? flowstage task ask #n "question")`));
+}
+
+/** Move a task along: start (people see the agent on it), ask (a question back), done (with what changed), reopen. */
+async function taskCmd(args) {
+  const dir = projectDir(args, 99);
+  const [, verb, ref, ...t] = args._;
+  const verbs = { start: 'working', ask: 'question', done: 'done', reopen: 'open' };
+  if (!verbs[verb] || !ref) throw new Error('flowstage task start|ask|done|reopen <#n|id> ["text"]   (ask and done need the text)');
+  const text = t.join(' ').trim();
+  if ((verb === 'ask' || verb === 'done') && !text) throw new Error(verb === 'ask' ? 'flowstage task ask <#n> "your question"' : 'flowstage task done <#n> "what you changed"');
+  const c0 = await findComment(dir, ref);
+  const at = new Date().toISOString(), by = agentName(args);
+  const ops = [];
+  if (text) ops.push({ op: 'reply', parent: c0.id, reply: { id: newOpId('r'), text, author: by, kind: 'agent', created: at } });
+  if (c0.task) ops.push({ op: 'task', id: c0.id, status: verbs[verb], by, at });
+  else if (verb === 'done') ops.push({ op: 'resolve', id: c0.id, resolved: true, by, at });
+  if (verb === 'reopen' && c0.resolved) ops.push({ op: 'resolve', id: c0.id, resolved: false, by, at });
+  const store = await sendOps(dir, args, ops);
+  const n = store.comments.findIndex((x) => x.id === c0.id) + 1;
+  // Live: show the agent's cursor on the thing it is working on, and take it away when it is done.
+  const url = await serverFor(dir, args, { required: false });
+  if (url) {
+    const a = c0.anchor, hash = hashOf(a);
+    const at2 = a.view === 'flow' ? a.surface : a.screen || a.surface;
+    const cursor = verb === 'start' && at2 ? { view: hashView(hash), at: at2, target: a.target || undefined, x: a.target ? undefined : a.x, y: a.target ? undefined : a.y, say: `Working on #${n}` } : null;
+    await presence(url, args, verb === 'start' ? { hash, view: hashView(hash), cursor } : { cursor: null }).catch(() => {});
+  }
+  const word = { start: 'working on', ask: 'asked about', done: 'done with', reopen: 'reopened' }[verb];
+  console.log(`${c.green('✓')} ${word} #${n}${c0.task ? '' : c.dim(' (a plain comment, not a task)')}${verb === 'done' ? c.dim(' · the person reviews it: “Looks good” accepts it, a reply sends it back') : ''}`);
+}
+
+/** A live stream of what happens: comments, replies, resolutions, people arriving and leaving. One line each (--json: JSON lines). */
+async function watchCmd(args) {
+  const dir = projectDir(args);
+  const url = await serverFor(dir, args);
+  const m = await readManifest(dir).catch(() => ({}));
+  const present = !args.quiet;
+  const out = (o, human) => console.log(args.json ? JSON.stringify({ at: new Date().toISOString(), ...o }) : human);
+  const byId = (st) => new Map(st.comments.map((x) => [x.id, x]));
+  let last = byId((await (await fetch(url + '/__fs/comments')).json()).store);
+  const sayTimers = new Map();
+  const known = new Map((await roster(url)).map((p) => [p.id, p]));
+  if (present) {
+    await presence(url, args, { hash: '#/canvas', view: 'canvas/', cursor: null });
+    setInterval(() => presence(url, args, {}).catch(() => {}), 60000).unref();
+    const leave = () => fetch(url + '/__fs/presence', { method: 'POST', body: JSON.stringify({ id: agentId(args), leave: true }) }).catch(() => {}).finally(() => process.exit(0));
+    process.on('SIGINT', leave); process.on('SIGTERM', leave);
+  }
+  out({ event: 'watching', url, as: present ? agentName(args) : null, comments: last.size, people: [...known.values()].map((p) => p.name) },
+    c.dim(`watching ${url}${present ? ` as ${agentName(args)}` : ''} · ${last.size} comments · ${known.size} here · Ctrl+C to stop`));
+  const ctl = new AbortController();
+  const res = await fetch(url + '/__fs/events', { signal: ctl.signal });
+  const dec = new TextDecoder();
+  let buf = '';
+  const onComments = async () => {
+    const now = byId((await (await fetch(url + '/__fs/comments')).json()).store);
+    const n = [...now.keys()];
+    for (const [id, x] of now) {
+      const before = last.get(id);
+      const num = n.indexOf(id) + 1;
+      const where = placeOf(x.anchor, m);
+      if (!before && x.task) out({ event: 'task', id, number: num, author: x.author, text: x.text, to: x.task.to, anchor: x.anchor, context: x.context || null, place: where, hash: hashOf(x.anchor) }, `${c.magenta('task')}    #${num} ${c.bold(x.author || 'Someone')} on ${where}: ${x.text}${x.context?.target ? c.dim(' · on ' + x.context.target) : ''}`);
+      else if (!before) out({ event: 'comment', id, number: num, author: x.author, text: x.text, anchor: x.anchor, place: where }, `${c.yellow('comment')} #${num} ${c.bold(x.author || 'Someone')} on ${where}: ${x.text}`);
+      else {
+        for (const r of x.replies || []) if (!(before.replies || []).some((y) => y.id === r.id)) out({ event: 'reply', id, number: num, author: r.author, text: r.text, place: where }, `${c.yellow('reply')}   #${num} ${c.bold(r.author || 'Someone')}: ${r.text}`);
+        if (!!before.resolved !== !!x.resolved) out({ event: x.resolved ? 'resolved' : 'reopened', id, number: num, by: x.resolvedBy || null, place: where }, `${c.green(x.resolved ? 'resolved' : 'reopened')} #${num}${x.resolvedBy ? ' by ' + x.resolvedBy : ''}`);
+        if (x.task && before.task && before.task.status !== x.task.status) out({ event: 'task-status', id, number: num, status: x.task.status, by: x.task.by || null, place: where }, `${c.magenta('task')}    #${num} → ${TASK_LABEL[x.task.status]}${x.task.by ? c.dim(' by ' + x.task.by) : ''}`);
+        if (before.text !== x.text) out({ event: 'edited', id, number: num, text: x.text }, `${c.dim('edited')}  #${num}: ${x.text}`);
+      }
+    }
+    for (const id of last.keys()) if (!now.has(id)) out({ event: 'deleted', id }, `${c.dim('deleted')} ${id}`);
+    last = now;
+  };
+  for await (const chunk of res.body) {
+    buf += dec.decode(chunk, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, i); buf = buf.slice(i + 2);
+      const ev = (block.match(/^event: (.*)$/m) || [])[1];
+      const data = (block.match(/^data: (.*)$/m) || [])[1];
+      if (ev === 'comments') await onComments().catch(() => {});
+      else if (ev === 'presence') {
+        const p = JSON.parse(data);
+        if (p.id === agentId(args) && present) continue;
+        const prev = known.get(p.id);
+        known.set(p.id, p);
+        if (!prev) out({ event: 'join', id: p.id, name: p.name, kind: p.kind || (p.guest ? 'guest' : 'person'), hash: p.hash }, `${c.cyan('join')}    ${p.name}${p.kind === 'agent' ? ' (agent)' : ''} on ${p.hash || '#/'}`);
+        else if (prev.hash !== p.hash && p.hash) out({ event: 'moved', id: p.id, name: p.name, hash: p.hash }, c.dim(`moved   ${p.name} → ${p.hash}`));
+        // Cursor chat (press / in the browser): reported once they stop typing, with what the cursor is on.
+        const said = p.cursor?.say || '';
+        if (said && said !== (prev?.cursor?.say || '') && p.kind !== 'agent') {
+          clearTimeout(sayTimers.get(p.id));
+          sayTimers.set(p.id, setTimeout(() => {
+            const cur = known.get(p.id)?.cursor;
+            if (!cur?.say) return;
+            const on = cur.key ? `${cur.key} at ${Math.round(cur.x)},${Math.round(cur.y)}` : '';
+            out({ event: 'say', id: p.id, name: p.name, text: cur.say, view: cur.view, on: cur.key || null, x: cur.x, y: cur.y }, `${c.bold('says')}    ${p.name}: "${cur.say}"${on ? c.dim(' · ' + on) : ''}`);
+          }, 1200));
+        }
+      } else if (ev === 'leave') {
+        const id = JSON.parse(data).id;
+        const p = known.get(id); known.delete(id);
+        if (p) out({ event: 'leave', id, name: p.name }, c.dim(`leave   ${p.name}`));
+      } else if (ev === 'manifest') out({ event: 'manifest' }, c.dim('flowstage.json changed'));
+    }
+  }
+}
+
 // ---------- main ----------
 const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app that runs in a browser
 
-  flowstage dev [dir] [--port 4400] [--open] [--no-app]
+  flowstage dev [dir] [--port 4400] [--open] [--no-app] [--host [--key code | --no-key]]
       Serve the host for <dir>/flowstage.json; start app.command if it is set.
+      --host lets people on your network (or a tunnel) join, with live cursors, presence and follow.
   flowstage init [dir] [--stack html|react|<other>] [--name "My app"]
       Scaffold a project (html and react have templates; other stacks get a manifest only).
   flowstage check [dir]
       Validate flowstage.json.
-  flowstage install-skill [--force]
-      Link the Claude Code skill into ~/.claude/skills/flowstage (re-run after moving this folder).
+  flowstage install-skill [--agent claude,codex,opencode,cursor,gemini,copilot,windsurf|all] [--copy] [--force] [--remove]
+      Put the agent skill where your agents find it (default: every agent installed here). Links to this folder; copies from npx.
+  flowstage where · flowstage --version
+      The folder this Flowstage runs from (docs/manifest.md, examples/ are in it) · its version.
   flowstage shot [#/canvas | #/flow/<id>?step=3 | url] [--out file.png] [--size 1600x1000] [--wait 5000] [--clicks x,y;x,y] [--hover selector] [--eval js]
       Screenshot the running host in headless Chrome (real time) and list console errors.
+  flowstage export [dir] [--out folder] [--app <build folder>] [--pictures] [--zip [file.zip]] [--no-comments] [--force]
+      Write a shared copy: plain files for any static host (Prototype, Canvas, Flow, comments).
+  flowstage serve [folder] [--port 4500] [--open]
+      Serve a shared copy locally, to look at it before sharing.
+  flowstage publish [dir] --to cloudflare|netlify|vercel|github [--code <code> | --open | --new-code] [--name <site>] [--pictures] [--app <build>]
+      Put the shared copy online and print its link and access code. Comments people leave there save on the host
+      (cloudflare, netlify, vercel); github is an open static link. Uses the host's own CLI (npx) with your login.
+  flowstage comments pull [dir]
+      Bring the comments left on your published links into comments.json (and send your replies back). flowstage dev does it every 2 minutes.
+  flowstage comments [dir] [--all] [--json]
+      List the comments on a project (open ones; --all includes resolved).
+  flowstage comments import <file.json …> [--dir project]
+      Merge comments sent back from a shared copy into comments.json.
+
+  For agents (talk to the running dev server; --as <name> (default: the agent harness's name), --dir <project>, --url/--port):
+  flowstage who [--json]                                   who is here, where, what their cursor is on
+  flowstage go '#/flow/<id>?step=3'                        go there (people following you come along)
+  flowstage targets <screen> [--json]                      the element names on a screen (to point at or pin to)
+  flowstage point <screen|app> [<target>|x,y] ["caption"]  point at an element with a caption (--clear hides it)
+  flowstage comment <screen> <target|x,y> "text"           comment on a screen (--flow <id> --step <n> [--on <app>] for a step)
+  flowstage reply <#n|id> "text" · flowstage resolve <#n|id> [--reopen]
+  flowstage comment --flow <id> [--step <n>] "text"       a note on a whole step, or the whole flow (no pin)
+  flowstage tasks [dir] [--all] [--json]                   comments people left for the agent, with the element under each pin
+  flowstage task start|ask|done|reopen <#n> ["text"]       move a task along (done "what changed", ask "question")
+  flowstage watch [--json] [--quiet]                       stream comments, replies and people as they happen
 `;
 
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
-const run = { dev, init, check, shot, 'install-skill': installSkill }[cmd];
+if (cmd === 'version' || (!cmd && (args.version || args.v))) { console.log(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version); process.exit(0); }
+const run = { where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), tasks: tasksCmd, task: taskCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(1); });

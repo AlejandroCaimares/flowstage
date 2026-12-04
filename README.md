@@ -8,6 +8,11 @@
   Phones and tablets get realistic device frames: iPhone (Dynamic Island or home button), Pixel and Galaxy (punch-hole, gesture or 3-button nav), iPad and Pixel Tablet, each with its own status bar.
 - **Canvas**: every state of the app as a frozen live screen on a pan/zoom board, with notes under each and arrows from the exact element you tap, like a Figma board.
 - **Flow**: press play and watch a finger drive the real app step by step, with captions, 0.5–2× speed, jump to any step, and several devices in one flow (customer phone + staff laptop).
+- **Comments**: press `C` and click anywhere on a screen to pin a comment, on a canvas screen, a prototype state or a flow step. In the Flows panel, the comment button on a step or a flow leaves a note on that whole step or the whole flow. Threads, replies and Resolve. They're saved in `comments.json` next to the manifest, where an agent can read them (`flowstage comments`).
+- **Ask the agent**: click **For agent** on a comment, or start it with `@agent`, and it becomes a task: "make this orange", "make this button larger", "change this component". Flowstage records what's under the pin (the element, its styles, and the component and source file where the framework exposes them). Then tell your agent **"go through my comments"**: it works through them one at a time (`flowstage tasks`, `flowstage task start|ask|done`), and you see its cursor on each one. Each task ends with a note on what changed, which you accept with **Looks good** or reply to send back.
+- **Together**: `flowstage dev my-idea --host` lets people on your network (or through a tunnel) open your workspace with an access code. Everyone sees who's here, each other's cursors on the screens, and comments as they're posted; click someone's avatar to follow them through screens and flow steps.
+- **Publish**: press **Share** › **Publish** on Cloudflare, Netlify, Vercel or GitHub Pages (or run `flowstage publish --to cloudflare`). It puts the shared copy online and prints a link and an access code. People open the link, type the code (or use the link with the code in it), and comment; their comments save on the host and come back into your `comments.json` (`flowstage comments pull`, or on their own while `flowstage dev` runs). It uses the host's own CLI through `npx` with your login; the first time, the card shows a **Log in** button that opens the host's login page. GitHub Pages can't check a code or save comments, so it's an open link (`--open`) and comments come back as files. On **Cloudflare** the link is also live: people who open it see each other (avatars, cursors, follow, `/` cursor chat) and new comments appear at once, through a small room (a Durable Object) that comes with the publish.
+- **Share**: `flowstage export` writes a shared copy as plain files for any static host. People open a link and get Prototype, Canvas, Flow and the comments so far; they comment in their browser and send back a file that you merge in with `flowstage comments import`.
 
 The app can be anything that renders in a browser: plain HTML/CSS, React, Vue, Svelte, Next, Expo web, KMP Compose/wasm, Flutter web.
 Flowstage loads it in iframes and talks to it through a small bridge script. All of it is described in one file, `flowstage.json`.
@@ -17,6 +22,8 @@ flowstage init my-idea --stack html     # or react; any other stack gets a manif
 flowstage dev my-idea --open            # http://localhost:4400
 flowstage check my-idea                 # validate flowstage.json
 flowstage shot '#/flow/<id>?step=3'     # headless screenshot + console errors (for agents)
+flowstage export my-idea --zip          # a shared copy: plain files for any static host
+flowstage comments my-idea              # the open comments, for you or an agent
 ```
 
 Try the example: `node bin/flowstage.mjs dev examples/barista --open` (a coffee app: phone ordering + barista queue on a laptop + iPad kiosk, 13 screens, 4 flows, 7 tweaks).
@@ -39,44 +46,125 @@ What the app has to do:
 
 Without the bridge, the canvas and URL-only flows (`goto`, finger at `{x,y}`) still work.
 
-## Use it with your agent
+## Share a copy
 
-Flowstage is built to be driven by a coding agent: you describe the app, the agent builds it and writes `flowstage.json`, `check` validates it, `shot` lets the agent look at its own result.
+Click **Share** in the header: **Export**, then **Download zip** (or **Open the copy** to look at it first). The same from a terminal:
 
-| Agent | Setup |
-|---|---|
-| **Claude Code** | `node bin/flowstage.mjs install-skill`, then start a new session and ask: *"prototype a coffee ordering app with flowstage"*. |
-| **Codex, Cursor, Gemini CLI, Copilot, Aider, anything else** | Open the cloned repo (or point the agent at it). [`AGENTS.md`](AGENTS.md) tells it where to start; [`skill/SKILL.md`](skill/SKILL.md) is the full workflow in plain Markdown, so you can also paste or attach it as a rule/instruction file. |
+```
+flowstage export my-idea                     # → my-idea/flowstage-export/  (--out <folder>, --zip for one file to upload)
+flowstage serve my-idea/flowstage-export     # look at it locally first
+```
 
-Prompt ideas: *"Mock up a habit tracker, phone only, with an empty state and a streak-lost flow."* · *"Storyboard how our agent asks for approval, as a flow with a tweak for approve/reject."*
+The copy is the host, the app's files with the bridge already in them, the manifest and the comments so far. Every path in it is relative, so it works from any folder on any static host (GitHub Pages, Netlify, Vercel, an S3 bucket, an internal static host).
+
+**Send the zip as is.** It downloads as `<Name> prototype.zip` and unzips to a folder of the same name:
+
+```
+Brew prototype/
+  Open on Mac.command
+  Open on Windows.bat
+  How to open.txt
+  files/              ← the copy (the same as the export folder) and the small servers the launchers use
+```
+
+Whoever gets it double-clicks **Open on Mac** or **Open on Windows**. That starts a small server on their machine and opens the prototype in their browser, with nothing to install: it uses Node if there is one, otherwise Perl (built into macOS) or PowerShell (built into Windows). Each project always opens on the same port, so comments saved in the browser are still there next time. Opening `index.html` straight from the folder can't work (browsers don't run modules from `file://`), so that page points back to the launchers. The first time on a Mac, macOS asks the viewer to allow the downloaded launcher (System Settings → Privacy & Security → Open Anyway). The export folder itself stays a plain website for hosting; only the zip has the launchers.
+
+- **The app needs static files.** `app.serve` projects already have them. For an app that runs from a dev server (`app.url`), build it first and point the export at the build: `--app dist` (or `"app": { "build": "dist" }`, or `app.watch`).
+- **Canvas pictures**: `--pictures` (or `canvas.render: "image"`) takes one picture per screen and theme at export time, so the canvas stays light for viewers. It needs Chrome.
+- **Viewers can play and explore, but not edit.** They use Prototype, Canvas, Flow, themes and tweaks; Record, Save as defaults and Retake are hidden.
+- **Comments in a copy** are saved in the viewer's browser. **Download my comments** in the Comments panel saves a file; send it back and run `flowstage comments import <file> --dir my-idea`. Importing the same file twice changes nothing. `--no-comments` leaves your comments out of the copy.
+
+## Work on it together
+
+```
+flowstage dev my-idea --host            # prints http://<your-ip>:4400/?key=<code>; send that link
+```
+
+- **Who's here**: avatars in the header. **Cursors**: everyone's pointer with their name, on the same spot of the same screen whatever their window size or zoom. **Follow**: click an avatar and you go where they go: the same tab, screen, canvas view, app state and flow step (one step ahead plays with the finger). Take the mouse or press a key to stop.
+- **Cursor chat**: press `/` and type; your words ride on your cursor for everyone, live as you type. `Enter` leaves them up for a few seconds, `Esc` clears them. Agents running `flowstage watch` hear it too.
+- **Access code**: a new one each start, in the link (`--key <code>` keeps one; `--no-key` turns it off). The link sets a cookie and drops the code from the address bar. Your own machine never needs it.
+- **Guests look and comment.** Record, Save as defaults, Share and Retake stay with you, and the server refuses them from anyone else. Guests name themselves when they join; they can delete only their own comments.
+- **Outside your network**: run a tunnel to `http://localhost:4400` (for example `cloudflared tunnel --url http://localhost:4400`) and add `/?key=<code>` to its link. Requests through a tunnel count as guests.
+- **Apps on their own dev server** (`app.url`): guests load the app from your machine's address, so start that dev server on the network too (`vite --host`). Through a tunnel, prefer `app.serve` or an export.
+
+People stay connected only while your dev server runs. For a copy that works without your machine, export one (below).
+
+### Agents in the room
+
+An agent (Claude Code, Codex, any agent that runs commands, or a script) joins the same workspace from the terminal on your machine. It shows up as **✦ Claude**, **✦ Codex** (named after the agent it runs in; `--as` or `FLOWSTAGE_AGENT_NAME` to change it) in the avatars, with a purple cursor and pins, and you can follow it like anyone else. The commands find the running dev server themselves (`--port` or `--url` to choose one; `--as <name>` for another name).
+
+```
+flowstage who                                   # who is here, where, what their cursor is over
+flowstage go '#/flow/order-latte?step=3'        # take everyone following it there
+flowstage targets cart                          # the element names on a screen
+flowstage point cart place "This one?"          # point at an element with a caption (--clear hides it)
+flowstage comment cart place "Say the price"    # a pin on an element (or x,y), on a screen…
+flowstage comment --flow order-latte --step 3 --on phone size-L "Lags a frame"   # …or on a flow step
+flowstage reply '#2' "Fixed: the button reads the price now"
+flowstage resolve '#2'                          # --reopen undoes it
+flowstage tasks                                 # comments left "For agent", with the element under each pin
+flowstage task start '#3'                       # …then done '#3' "what changed", or ask '#3' "which orange?"
+flowstage watch [--json]                        # a live feed of comments, replies, joins and moves
+```
+
+Points and pins on an element are found by each browser on its own screen, so they land on the button at any size. An element is a `data-fs` name, a registered target, `text=Place order` or a CSS selector; a pin whose element is gone shows dashed in the middle of its screen. Only this machine can join as an agent; agents stay for 10 minutes after their last command (`watch` keeps one present).
+
+## Comments
+
+Press `C` (or **Comments** in the header) and click anywhere on a screen to leave a comment. A pin goes on that spot of that state:
+
+- **Canvas** and **Prototype**: the pin belongs to the screen, so it shows wherever that screen is on stage. A prototype state that isn't a listed screen keeps its own URL.
+- **Flow**: the pin belongs to the flow, after that step, on that device. It shows while the flow rests there.
+
+The panel lists them (Open · Resolved · All); clicking one goes to its screen or step and opens the thread. Names come from `git config user.name` locally, or are asked once in a copy.
+`comments.json` is plain JSON that people and agents can edit by hand (the host reloads it). `flowstage comments [dir] [--all] [--json]` prints them with their screen, coordinates and device, so you can say "fix the open comments" to an agent; with the dev server running, it can answer with `reply` and `resolve` (above).
 
 ## Keys
 
-`1` `2` `3` switch tabs · `T` Tweaks · `R` reload frames · Flow: `Space` play/pause, `←` `→` step, `Home` restart · Canvas: `F` fit, `+` `-` zoom, drag to pan, double-click a screen to open it in Prototype.
+`1` `2` `3` switch tabs · `C` Comments · `T` Tweaks · `/` cursor chat · `R` reload frames · Flow: `Space` play/pause, `←` `→` step, `Home` restart · Canvas: `F` fit, `+` `-` zoom, drag to pan, double-click a screen to open it in Prototype.
 
 ## Deep links
 
-`#/prototype?screen=cart` · `#/prototype?screen=cart&solo=auto` (only that app) · `?solo=all` · `#/canvas?focus=cart` · `#/canvas?z=0.5&x=0&y=0` · `#/flow/order-latte?step=8` · `#/flow/order-latte?play=1&speed=2`
+`#/prototype?screen=cart` · `#/prototype?screen=cart&solo=auto` (only that app) · `?solo=all` · `#/canvas?focus=cart` · `#/canvas?z=0.5&x=0&y=0` · `#/flow/order-latte?step=8` · `#/flow/order-latte?play=1&speed=2` · `#/prototype?app=phone&path=%23%2Fcart` (one app at any path)
 
-Reference: [docs/manifest.md](docs/manifest.md). Agent skill: [skill/SKILL.md](skill/SKILL.md).
+Reference: [docs/manifest.md](docs/manifest.md). Agent skill: [skills/flowstage/SKILL.md](skills/flowstage/SKILL.md).
 
 ## Install
 
-Needs Node ≥ 22 (and Google Chrome for `flowstage shot`). No `npm install`.
+Needs Node ≥ 22, nothing else (Google Chrome for `shot`, `targets` and canvas pictures). Flowstage works in any agent that reads skills (the open `SKILL.md` format) and can run shell commands.
+
+**Claude Code, as a plugin**: the skill plus a `flowstage` command on Claude's PATH.
+
+```
+/plugin marketplace add AlejandroCaimares/flowstage
+/plugin install flowstage@flowstage
+```
+
+**Codex, Cursor, OpenCode, Gemini CLI, Copilot, Windsurf (or Claude Code without the plugin)**: put the skill where your agents read skills.
 
 ```bash
-git clone https://github.com/AlejandroCaimares/flowstage && cd flowstage
-node bin/flowstage.mjs install-skill      # links the Claude Code skill into ~/.claude/skills (new session to load it)
+npx -y flowstage install-skill                 # every agent installed on this machine
+npx -y flowstage install-skill --agent codex   # or some: claude, codex, opencode, cursor, gemini, copilot, windsurf, all
+npx skills add AlejandroCaimares/flowstage -g -a codex   # or with the open skills installer
+```
+
+Codex reads `~/.agents/skills`. A copied skill runs Flowstage through `npx`, or through `flowstage` on your PATH after `npm i -g flowstage`. `install-skill --remove` takes it out again.
+
+**From a clone**: the skill is linked, so `git pull` updates it.
+
+```bash
+git clone https://github.com/AlejandroCaimares/flowstage flowstage && cd flowstage
+node bin/flowstage.mjs install-skill      # links skills/flowstage into every agent installed here
 npm run example                           # or: node bin/flowstage.mjs dev examples/barista --open
 ```
 
-Open http://localhost:4400. Start your own project with `node bin/flowstage.mjs init my-app --stack html` (or `react`, or any name for a manifest only), then `flowstage dev my-app`. If you move the folder, run `install-skill --force` again. Optional: `npm link` puts `flowstage` on your PATH.
+Open http://localhost:4400. Start your own project with `flowstage init my-app --stack html` (or `react`, or any name for a manifest only), then `flowstage dev my-app`. If you move the folder, run `install-skill` again. `npm link` puts `flowstage` on your PATH.
 
-`npm test` boots the host on the example and checks the manifest, the served modules, the bridge, the logo, `init`/`check` for every stack, and `install-skill`.
+`npm test` boots the host on the example and checks the manifest, the served modules, the bridge, the logo, `init`/`check` for every stack, `install-skill` for each agent, the skill's format and the plugin manifests, comments, export, hosting and the agent commands. `claude plugin validate .` checks the plugin.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Stack recipes, device frames and examples are the easiest way in.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
 
 ## License
 

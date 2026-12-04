@@ -1,0 +1,28 @@
+{{NAME}}
+
+HOW TO OPEN
+
+  Mac:      double-click "Open on Mac"
+  Windows:  double-click "Open on Windows"
+
+The prototype opens in your browser. A small window stays open while you look;
+close it when you're done. Nothing to install.
+
+  Windows: unzip first (right-click the zip > Extract All).
+
+  Mac, the first time: if macOS says it can't check the file, click Done, then open
+  System Settings > Privacy & Security, scroll down and click "Open Anyway".
+
+
+HOW TO COMMENT
+
+Click Comments at the top, then click anywhere on a screen. When you're done, click
+"Download my comments" in the Comments panel and send that file back to whoever
+shared this prototype.
+
+
+THE FILES FOLDER
+
+That's the prototype itself; you don't need to open it. To put the prototype online
+instead, upload the files folder to any static host (Netlify, Cloudflare Pages,
+GitHub Pages) and share the link.

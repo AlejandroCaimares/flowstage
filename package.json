@@ -1,7 +1,7 @@
 {
   "name": "flowstage",
   "version": "0.1.0",
-  "description": "Prototype \u00b7 Canvas \u00b7 Flow for any app that runs in a browser. Zero dependencies.",
+  "description": "Prototype · Canvas · Flow for any app that runs in a browser. Zero dependencies.",
   "type": "module",
   "bin": {
     "flowstage": "bin/flowstage.mjs"
@@ -10,11 +10,15 @@
     "bin",
     "host",
     "bridge",
+    "launcher",
     "templates",
     "docs",
-    "skill",
-    "examples",
+    "skills",
     "LICENSE",
+    "examples/barista/app",
+    "examples/barista/flowstage.json",
+    "examples/barista/logo.svg",
+    ".claude-plugin",
     "AGENTS.md"
   ],
   "engines": {
@@ -26,8 +30,20 @@
     "install-skill": "node bin/flowstage.mjs install-skill"
   },
   "license": "MIT",
+  "keywords": [
+    "prototype",
+    "canvas",
+    "flow",
+    "storyboard",
+    "demo",
+    "agent-skill",
+    "claude-code",
+    "codex"
+  ],
   "author": "Alejandro Caimares",
-  "repository": { "type": "git", "url": "git+https://github.com/AlejandroCaimares/flowstage.git" },
-  "homepage": "https://github.com/AlejandroCaimares/flowstage#readme",
-  "keywords": ["prototype", "storyboard", "design", "agent", "skill", "claude-code", "mcp", "flows"]
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AlejandroCaimares/flowstage.git"
+  },
+  "homepage": "https://github.com/AlejandroCaimares/flowstage#readme"
 }

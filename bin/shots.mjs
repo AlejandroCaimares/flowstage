@@ -71,7 +71,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       if (cap.error) throw new Error(cap.error);
       const s = await send('Page.captureScreenshot', { format: 'png', clip: { x: cap.rect.x, y: cap.rect.y, width: cap.rect.w, height: cap.rect.h, scale: 1 } });
       await fsp.mkdir(path.dirname(file), { recursive: true });
-      await fsp.writeFile(file.replace(/\.png$/, '.json'), JSON.stringify({ rects: cap.rects || {}, w: cap.rect.w, h: cap.rect.h }));
+      await fsp.writeFile(file.replace(/\.png$/, '.json'), JSON.stringify({ rects: cap.rects || {}, targets: cap.targets || null, w: cap.rect.w, h: cap.rect.h }));
       await fsp.writeFile(file, Buffer.from(s.result.data, 'base64'));
     } finally {
       try { ws.close(); } catch {}
@@ -91,7 +91,8 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
 
   /** The PNG for a screen (taken now if it isn't cached). */
   function get(screen, theme, tweaks) {
-    const key = crypto.createHash('sha1').update(JSON.stringify({ screen, theme, tweaks })).digest('hex').slice(0, 20);
+    // v: what a picture's .json holds (2: it lists the screen's element names too).
+    const key = crypto.createHash('sha1').update(JSON.stringify({ v: 2, screen, theme, tweaks })).digest('hex').slice(0, 20);
     const file = path.join(cacheDir, `${screen.id.replace(/[^\w-]/g, '_')}-${key}.png`);
     if (fs.existsSync(file)) return Promise.resolve(file);
     if (jobs.has(key)) return jobs.get(key);

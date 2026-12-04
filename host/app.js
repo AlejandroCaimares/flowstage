@@ -6,6 +6,10 @@ import { mountCanvas } from './canvas.js';
 import { mountFlow } from './flow.js';
 import { mountCapture } from './capture.js';
 import { tweaksPanel } from './tweaks.js';
+import { createComments } from './comments.js';
+import { connectRoom } from './room.js';
+import { createShare, SHARE_ICON } from './share.js';
+import { createMultiplayer } from './multiplayer.js';
 
 const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture };
 const $ = (s) => document.querySelector(s);
@@ -16,6 +20,10 @@ const ctx = {
   prefs: {},
   live: new Set(), // frames in the current view, for env/tweak broadcasts
   view: null,
+  // A shared copy made by `flowstage export`: plain files, no server behind it.
+  static: !!document.querySelector('meta[name="flowstage-static"]'),
+  liveComments: !!document.querySelector('meta[name="flowstage-live-comments"]'), // a published link whose host saves comments
+  liveRoom: !!document.querySelector('meta[name="flowstage-live-room"]'), // …and has a live room (Cloudflare): cursors, presence
 };
 
 // ---------- URLs ----------
@@ -30,10 +38,12 @@ ctx.url = (p, device, tweaks) => {
   const vars = { theme: ctx.prefs.theme, device: d.id, kind: d.kind, ...ctx.prefs.tweaks, ...(tweaks || {}) };
   const path = fill(p == null ? (m.app.start ?? '') : p, vars);
   if (/^https?:\/\//.test(path)) return path;
-  const entry = new URL(m.app.serve ? '/app/' : m.app.url, location.href);
+  // Relative to the host page, so a shared copy works in any folder of any static host.
+  const appRoot = new URL('app/', document.baseURI).href;
+  const entry = new URL(m.app.serve ? appRoot + (m.app.entry || '') : m.app.url, location.href);
   if (path.startsWith('#')) { entry.hash = path; return entry.href; }
   if (path.startsWith('?')) { const [q, hash] = path.split('#'); entry.search = q; entry.hash = hash ? '#' + hash : ''; return entry.href; }
-  if (path.startsWith('/')) return (m.app.serve ? location.origin + '/app' : entry.origin) + path;
+  if (path.startsWith('/')) return (m.app.serve ? appRoot.slice(0, -1) : entry.origin) + path;
   return new URL(path, entry).href;
 };
 
@@ -72,6 +82,7 @@ function loadPrefs() {
     appDevice: saved.appDevice || {},
     allSizes: saved.allSizes || {},
     tweaksOpen: saved.tweaksOpen ?? false,
+    askAgent: saved.askAgent ?? false, // new comments start as tasks for the agent
   };
 }
 function defaultFor(t) {
@@ -146,6 +157,7 @@ function onRoute() {
 
 function mountView(r) {
   ctx.view?.unmount?.();
+  ctx.comments?.reset();
   ctx.live.clear();
   const host = $('#view');
   host.innerHTML = '';
@@ -176,25 +188,60 @@ function renderTopbar() {
   const panelBtn = side ? h('button', { class: 'btn ghost panel-btn' + (side.open ? ' on' : ''), title: `${side.open ? 'Hide' : 'Show'} ${side.name.toLowerCase()} (S)`, onclick: () => ctx.view.toggleSidebar(),
     html: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="2.2"/><path d="M10 2.5v11"/></svg><span>${side.name}</span>` }) : null;
   const themeSeg = themes.length > 1 ? h('div', { class: 'seg' }, ...themes.map((t) => h('button', { class: t === ctx.prefs.theme ? 'on' : '', onclick: () => ctx.setTheme(t) }, cap(t)))) : null;
+  const nComments = ctx.comments ? ctx.comments.count() : 0;
+  const commentsOn = ctx.comments?.isOpen();
   const controls = [
+    ctx.comments && name !== 'capture' ? h('button', { class: 'btn ghost cm-btn' + (commentsOn ? ' on' : ''), onclick: () => ctx.comments.toggle(), title: 'Comments (C)',
+      html: `${ctx.comments.icon}<span>Comments</span>${nComments ? `<span class="cm-count">${nComments}</span>` : ''}` }) : null,
     hasTweaks ? h('button', { class: 'btn ghost' + (tweaksOpen ? ' on' : ''), onclick: toggleTweaks, title: 'Tweaks (T)' }, 'Tweaks') : null,
+    // Share: export a copy for other people (only where there is a dev server to write it).
+    ctx.share && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost sh-btn' + (ctx.share.isOpen() ? ' on' : ''), title: 'Share a copy', onclick: (e) => { ctx.share.toggle(e.currentTarget); renderTopbar(); },
+      html: `${SHARE_ICON}<span>Share</span>` }) : null,
     h('button', { class: 'btn icon ghost', title: 'Reload frames (R)', onclick: () => ctx.view?.reload?.(), html: '&#8635;' }),
   ].filter(Boolean);
+  const people = ctx.mp && name !== 'capture' ? ctx.mp.pill() : null;
   bar.append(...[
     panelBtn ? h('div', { class: 'float panel-pill' }, panelBtn) : null,
     h('nav', { class: 'float tabs' }, tab('prototype', 'Prototype'), tab('canvas', 'Canvas'), tab('flow', 'Flow')),
     h('div', { class: 'float brand' }, logoEl(m.logo), h('b', null, m.name || 'Flowstage')),
     h('div', { class: 'grow' }),
+    people,
     themeSeg ? h('div', { class: 'float theme-pill' }, themeSeg) : null,
     h('div', { class: 'float controls' }, ...controls),
   ].filter(Boolean));
   
   updateDock();
+  fitBrand();
 }
+/** The logo sits centered over the stage; when panels and avatars crowd the header it slides into the free gap, then drops its name, then hides. */
+function fitBrand() {
+  const run = () => {
+    const b = $('#topbar .brand');
+    if (!b) return;
+    b.classList.remove('compact', 'gone');
+    b.style.setProperty('--brand-dx', '0px');
+    const others = [...b.parentElement.children].filter((x) => x !== b && !x.classList.contains('grow') && x.offsetWidth).map((x) => x.getBoundingClientRect());
+    const fit = () => {
+      const r = b.getBoundingClientRect(), mid = (r.left + r.right) / 2;
+      const lo = Math.max(0, ...others.filter((o) => (o.left + o.right) / 2 < mid).map((o) => o.right)) + 10;
+      const hi = Math.min(innerWidth, ...others.filter((o) => (o.left + o.right) / 2 >= mid).map((o) => o.left)) - 10;
+      if (hi - lo < r.width) return false;
+      const dx = Math.min(Math.max(r.left, lo), hi - r.width) - r.left;
+      b.style.setProperty('--brand-dx', `${Math.round(dx)}px`);
+      return true;
+    };
+    if (fit()) return;
+    b.classList.add('compact');
+    if (!fit()) b.classList.add('gone');
+  };
+  requestAnimationFrame(run);
+  clearTimeout(fitBrand.t); fitBrand.t = setTimeout(run, 360); // after the logo slides with the panels
+}
+addEventListener('resize', () => fitBrand());
 /** The stage makes room for whatever is floating on the right. */
 function updateDock() {
   const left = $('#dock-left > .side');
-  document.documentElement.style.setProperty('--dock-w', tweaksOpen ? '352px' : '0px');
+  document.documentElement.style.setProperty('--dock-w', tweaksOpen || ctx.comments?.isOpen() ? '352px' : '0px');
   document.documentElement.style.setProperty('--dock-l', left && !left.classList.contains('gone') ? '352px' : '0px');
 }
 /** The project mark: "logo" in flowstage.json is an image path (next to the manifest), a URL / data URL, inline <svg>, or a short emoji/letter. */
@@ -203,7 +250,7 @@ function logoSrc(v) {
   v = v.trim();
   if (/^<svg[\s>]/i.test(v)) return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(v);
   if (/^(https?:|data:)/i.test(v)) return v;
-  if (/\.(svg|png|jpe?g|webp|gif|ico)$/i.test(v)) return '/__fs/logo/' + v.split('/').map(encodeURIComponent).join('/');
+  if (/\.(svg|png|jpe?g|webp|gif|ico)$/i.test(v)) return '__fs/logo/' + v.split('/').map(encodeURIComponent).join('/');
   return null;
 }
 function logoEl(v) {
@@ -222,6 +269,7 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 let tweaksOpen = false;
 function setTweaksOpen(open) {
   tweaksOpen = open && (ctx.manifest.tweaks || []).length > 0;
+  if (tweaksOpen) ctx.comments?.setOpen(false); // one panel on the right at a time
   $('#tweaks').classList.toggle('open', tweaksOpen);
   ctx.prefs.tweaksOpen = tweaksOpen; ctx.savePrefs();
   if (tweaksOpen) tweaks.refresh();
@@ -240,7 +288,7 @@ function renderErrors() {
 
 // ---------- boot ----------
 async function loadManifest() {
-  const m = await (await fetch('/__fs/manifest', { cache: 'no-store' })).json();
+  const m = await (await fetch(ctx.static ? '__fs/manifest.json' : '__fs/manifest', { cache: 'no-store' })).json();
   if (m.__error) { ctx.manifest = { name: 'Flowstage', app: {}, __error: m.__error }; renderErrors(); return false; }
   ctx.manifest = m;
   ctx.devices = deviceTable(m);
@@ -256,11 +304,57 @@ async function boot() {
   if (!(await loadManifest())) return;
   tweaks = tweaksPanel(ctx, () => toggleTweaks());
   $('#tweaks').append(tweaks.el);
+  ctx.comments = createComments(ctx);
+  $('#comments').append(ctx.comments.panel);
+  ctx.onCommentsOpen = (open) => {
+    $('#comments').classList.toggle('open', open);
+    if (open && tweaksOpen) setTweaksOpen(false);
+    renderTopbar();
+  };
+  ctx.comments.load();
+  if (!ctx.static) ctx.share = createShare(ctx);
+  // Multiplayer needs the dev server, or a published link with a live room; the capture page (canvas pictures) never joins.
+  if (ctx.static && ctx.liveRoom && route().name !== 'capture') {
+    ctx.room = connectRoom({
+      onOpen: () => ctx.mp?.resend(),
+      onMessage: (m) => {
+        if (m.t === 'roster') ctx.mp?.onRoster(m.list || []);
+        else if (m.t === 'presence') { ctx.mp?.upsert(m.p); peopleChanged(); }
+        else if (m.t === 'leave') { ctx.mp?.remove(m.id); peopleChanged(); }
+        else if (m.t === 'comments') ctx.comments.reload();
+      },
+    });
+  }
+  if ((!ctx.static || ctx.room) && route().name !== 'capture') ctx.mp = createMultiplayer(ctx);
+  // A guest on a hosted server: hide what writes the project (Record, Save as defaults, Share, Retake).
+  ctx.onGuest = () => { tweaks.rebuild(); mountView(route()); };
   window.addEventListener('hashchange', onRoute);
   onRoute();
   if (ctx.prefs.tweaksOpen) setTweaksOpen(true);
 
-  const es = new EventSource('/__fs/events');
+  if (!ctx.static) listen();
+  window.addEventListener('keydown', (e) => {
+    if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || e.metaKey || e.ctrlKey) return;
+    if (e.key === 't' || e.key === 'T') toggleTweaks();
+    else if (e.key === 'c' || e.key === 'C') ctx.comments.toggle();
+    else if (e.key === 'r' || e.key === 'R') ctx.view?.reload?.();
+    else if (e.key === '1') ctx.go('#/prototype');
+    else if (e.key === '2') ctx.go('#/canvas');
+    else if (e.key === '3') ctx.go('#/flow');
+    else ctx.view?.onKey?.(e);
+  });
+}
+
+// The header lists people; repaint it when someone arrives, leaves, renames or moves tab (not on every cursor move).
+let peopleKey = '';
+function peopleChanged() {
+  const k = ctx.mp ? ctx.mp.key() : '';
+  if (k !== peopleKey) { peopleKey = k; renderTopbar(); }
+}
+
+/** Live reload from the dev server: manifest, app files, canvas pictures, comments, people. */
+function listen() {
+  const es = new EventSource('__fs/events');
   es.addEventListener('manifest', async () => {
     if (!(await loadManifest())) return;
     tweaks.rebuild();
@@ -269,17 +363,12 @@ async function boot() {
   });
   es.addEventListener('app', () => ctx.view?.reload?.({ soft: true }));
   es.addEventListener('shots', () => ctx.view?.onShots?.());
+  es.addEventListener('comments', () => ctx.comments.reload());
+  es.addEventListener('publish', () => ctx.share?.onPublish?.());
+  es.addEventListener('roster', (e) => ctx.mp?.onRoster(JSON.parse(e.data)));
+  es.addEventListener('presence', (e) => { ctx.mp?.upsert(JSON.parse(e.data)); peopleChanged(); });
+  es.addEventListener('leave', (e) => { ctx.mp?.remove(JSON.parse(e.data).id); peopleChanged(); });
   es.addEventListener('error', (e) => { try { const d = JSON.parse(e.data); toast(d.message, 'error', 6000); } catch {} });
-
-  window.addEventListener('keydown', (e) => {
-    if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || e.metaKey || e.ctrlKey) return;
-    if (e.key === 't' || e.key === 'T') toggleTweaks();
-    else if (e.key === 'r' || e.key === 'R') ctx.view?.reload?.();
-    else if (e.key === '1') ctx.go('#/prototype');
-    else if (e.key === '2') ctx.go('#/canvas');
-    else if (e.key === '3') ctx.go('#/flow');
-    else ctx.view?.onKey?.(e);
-  });
 }
 
 boot();

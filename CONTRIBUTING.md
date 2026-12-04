@@ -13,14 +13,14 @@ npm run example          # http://localhost:4400
 ## Guidelines
 
 - No runtime dependencies. If you think you need one, open an issue first.
-- Anything that changes `flowstage.json` fields must update `docs/manifest.md` and `skill/SKILL.md` in the same PR.
+- Anything that changes `flowstage.json` fields must update `docs/manifest.md` and `skills/flowstage/SKILL.md` in the same PR.
 - Add or extend a test in `scripts/smoke.test.mjs` for new CLI commands or host routes.
 - Keep examples generic (no private products, data or brand marks).
 - Run `node bin/flowstage.mjs check examples/barista` before opening a PR.
 
 ## Good first contributions
 
-- Stack recipes in `skill/references/stacks.md` (Angular, Solid, Astro, SwiftUI-web, …).
+- Stack recipes in `skills/flowstage/references/stacks.md` (Angular, Solid, Astro, SwiftUI-web, …).
 - New device frames.
 - More examples (a SaaS dashboard, an agentic chat product, a marketing site).
 - Install paths for other agents (Cursor rules, Codex, Gemini CLI, Copilot).

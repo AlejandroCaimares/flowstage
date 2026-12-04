@@ -1,0 +1,9 @@
+{
+  "name": "flowstage",
+  "displayName": "Flowstage",
+  "version": "0.1.0",
+  "description": "Prototype · Canvas · Flow for any app that runs in a browser: clickable device frames, a canvas of every screen, playable flows, comments, sharing and live multiplayer. Zero dependencies.",
+  "author": { "name": "Alejandro Caimares" },
+  "license": "MIT",
+  "keywords": ["prototype", "canvas", "flow", "storyboard", "demo", "design"]
+}
