@@ -126,7 +126,7 @@ The panel lists them (Open · Resolved · All); clicking one goes to its screen 
 
 Press `D`. **Layers** opens on the left (the selected screen's layer tree, like Figma's: frames, stacks, text, images, buttons, inputs) and **Design** on the right. Select a layer by clicking it on a screen in Prototype, on Canvas (live screens), or in Flow (while it's paused), or by clicking its row in Layers. `Esc` selects the parent, `Enter` the first child, the eye on a row hides or shows it. Wheel over a screen scrolls the app.
 
-- **Zoom**: pinch (or `⌘`-scroll), `+` / `−`, or the zoom control at the bottom left zooms into the stage in Prototype and Flow; drag the empty stage to pan, `0` or **Fit** goes back. On Canvas it uses the canvas zoom. In Design mode a click or double-click on Canvas selects a layer instead of opening the screen in Prototype.
+- **Zoom**: always on, with or without Design mode. Pinch (or `⌘`-scroll), `+` / `−`, or the zoom control at the bottom left zooms into the stage in Prototype and Flow; drag the empty stage to pan, `0` or **Fit** goes back. On Canvas it uses the canvas zoom. In Design mode a click or double-click on Canvas selects a layer instead of opening the screen in Prototype.
 - **Fields** work like Figma's: drag a field's label or icon sideways to scrub the number (`Shift` for ×10), arrow keys nudge, `Alt`-click the label to undo that change.
 - **Tokens**: the token button in a field lists the app's CSS custom properties of the right kind (colors for colors, lengths for sizes), the ones that already match first. A value set by a token shows as its name; the link button detaches it to a plain value. Values typed by hand are allowed; the changes list marks them `custom`.
 - **Preview, not code**: design changes are kept in `.flowstage/edits.json` and laid over the app by the bridge (a stylesheet, and text swaps). Every screen that shows the changed layer gets them, and a badge on the screen says how many changes there are that aren't in the code. `⌘Z` / `⇧⌘Z` undo and redo. Nothing in your source changes until an agent writes it.
@@ -135,7 +135,7 @@ Press `D`. **Layers** opens on the left (the selected screen's layer tree, like 
 
 ## Keys
 
-`1` `2` `3` switch tabs · `D` Design (`+` `-` `0` zoom while designing) · `C` Comments · `T` Tweaks · `/` cursor chat · `R` reload frames · Flow: `Space` play/pause, `←` `→` step, `Home` restart · Canvas: `F` fit, `+` `-` zoom, drag to pan, double-click a screen to open it in Prototype.
+`1` `2` `3` switch tabs · `D` Design · `+` `-` `0` zoom (Prototype and Flow) · `C` Comments · `T` Tweaks · `/` cursor chat · `R` reload frames · Flow: `Space` play/pause, `←` `→` step, `Home` restart · Canvas: `F` fit, `+` `-` zoom, drag to pan, double-click a screen to open it in Prototype.
 
 ## Deep links
 

@@ -939,7 +939,7 @@ export function createDesign(ctx) {
 
   // ---------- zoom (Prototype and Flow; Canvas has its own) ----------
   // Pinch or ⌘-scroll zooms at the pointer, − / + / Fit in the corner, - = 0 on the keyboard. Scrolling over a screen
-  // still scrolls the app; scrolling beside it, or dragging the empty stage, pans. Leaving Design puts it back.
+  // still scrolls the app; scrolling beside it, or dragging the empty stage, pans. Always on, Design mode or not.
   const zm = { z: 1, tx: 0, ty: 0, row: null };
   const zoomLabel = h('span', { class: 'zl', title: 'Fit (0)' });
   const zoomEl = h('div', { class: 'ds-zoom', hidden: true },
@@ -979,13 +979,11 @@ export function createDesign(ctx) {
   function zoomReset() { zm.z = 1; zm.tx = zm.ty = 0; zoomApply(); }
   function zoomShow() {
     const st = stageEl();
-    zoomEl.hidden = !open || !st;
+    zoomEl.hidden = !st;
     if (st && zoomEl.parentElement !== st.parentElement) st.parentElement?.append(zoomEl);
     zoomRow(); zoomLabel.textContent = Math.round(zm.z * 100) + '%';
   }
-  function zoomOff() { if (zm.row) zm.row.style.transform = ''; zm.row = null; zm.z = 1; zm.tx = zm.ty = 0; zoomEl.hidden = true; ctx.comments?.rescale?.(); }
   document.addEventListener('wheel', (e) => {
-    if (!open) return;
     const st = stageEl();
     if (!st || !st.contains(e.target)) return;
     if (e.ctrlKey || e.metaKey) { e.preventDefault(); e.stopPropagation(); zoomBy(Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY); return; }
@@ -996,7 +994,8 @@ export function createDesign(ctx) {
   }, { capture: true, passive: false });
   let pan = null;
   document.addEventListener('pointerdown', (e) => {
-    if (!open || e.button !== 0 && e.button !== 1) return;
+    if (e.button !== 0 && e.button !== 1) return;
+    if (!open && zm.z === 1 && !zm.tx && !zm.ty) return; // not designing: only pan once zoomed in
     const st = stageEl();
     if (!st || !st.contains(e.target) || e.target.closest('.ds-layer.on, .frame-label, button, select, input, .ds-zoom')) return;
     pan = { x: e.clientX, y: e.clientY, tx: zm.tx, ty: zm.ty, moved: false };
@@ -1021,7 +1020,8 @@ export function createDesign(ctx) {
     if (!open) { closeTokens(); if (sel?.L.f.bridge) sel.L.f.rpc('editClear').catch(() => {}); sel = null; }
     for (const L of overlays) { syncOverlay(L); if (L.f.bridge) L.f.rpc('editMode', { on: open }).catch(() => {}); }
     paintPanel();
-    if (open) { paintLayers(); loadTree(); zoomShow(); live().forEach(checkBridge); } else zoomOff();
+    if (open) { paintLayers(); loadTree(); live().forEach(checkBridge); }
+    zoomShow();
     ctx.onDesignOpen?.(open);
   }
   function paint() {
@@ -1031,7 +1031,15 @@ export function createDesign(ctx) {
   }
 
   window.addEventListener('keydown', (e) => {
-    if (!open) return;
+    if (!open) {
+      // Zoom keys work without Design mode too (Prototype and Flow; Canvas has its own).
+      const t = /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
+      if (t || e.metaKey || e.ctrlKey || e.altKey || !stageEl()) return;
+      if (e.key === '=' || e.key === '+') { e.preventDefault(); e.stopImmediatePropagation(); zoomBy(1.25); }
+      else if (e.key === '-') { e.preventDefault(); e.stopImmediatePropagation(); zoomBy(1 / 1.25); }
+      else if (e.key === '0') { e.preventDefault(); e.stopImmediatePropagation(); zoomReset(); }
+      return;
+    }
     const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
     if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z') && !typing) { e.preventDefault(); e.stopImmediatePropagation(); if (e.shiftKey) redo(); else undo(); return; }
     if ((e.metaKey || e.ctrlKey) && stageEl() && ['=', '+', '-', '0'].includes(e.key)) { e.preventDefault(); e.stopImmediatePropagation(); if (e.key === '0') zoomReset(); else zoomBy(e.key === '-' ? 1 / 1.25 : 1.25); return; }
@@ -1058,7 +1066,7 @@ export function createDesign(ctx) {
     count: () => nProps(drafts()),
     icon: I.design, onComments, onServer, enabled,
     /** A view is mounting: its old overlays go. */
-    reset() { closeTokens(); sel = null; overlays.clear(); tree.L = null; tree.data = null; zm.row = null; zm.z = 1; zm.tx = zm.ty = 0; if (open) { paintPanel(); paintLayers(); setTimeout(zoomShow, 0); } },
+    reset() { closeTokens(); sel = null; overlays.clear(); tree.L = null; tree.data = null; zm.row = null; zm.z = 1; zm.tx = zm.ty = 0; if (open) { paintPanel(); paintLayers(); } setTimeout(zoomShow, 0); },
     /** Zoom changed: keep boxes and badges crisp. */
     rescale() { for (const L of overlays) paintBadge(L); },
     onTheme() { tokenCache = new Map(); if (sel) refresh(); },
