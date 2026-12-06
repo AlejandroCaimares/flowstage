@@ -10,6 +10,7 @@ import { createComments } from './comments.js';
 import { connectRoom } from './room.js';
 import { createShare, SHARE_ICON } from './share.js';
 import { createMultiplayer } from './multiplayer.js';
+import { createDesign } from './design.js';
 
 const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture };
 const $ = (s) => document.querySelector(s);
@@ -83,6 +84,7 @@ function loadPrefs() {
     allSizes: saved.allSizes || {},
     tweaksOpen: saved.tweaksOpen ?? false,
     askAgent: saved.askAgent ?? false, // new comments start as tasks for the agent
+    hideComments: saved.hideComments ?? false, // Shift+C: no comment pins on the screens
   };
 }
 function defaultFor(t) {
@@ -101,6 +103,7 @@ ctx.setTheme = (theme) => {
   document.documentElement.dataset.appTheme = theme;
   renderTopbar();
   ctx.view?.onTheme?.(theme);
+  ctx.design?.onTheme();
 };
 
 /** A tweak changed (from the panel, a flow step or a flow's start). */
@@ -158,6 +161,7 @@ function onRoute() {
 function mountView(r) {
   ctx.view?.unmount?.();
   ctx.comments?.reset();
+  ctx.design?.reset();
   ctx.live.clear();
   const host = $('#view');
   host.innerHTML = '';
@@ -190,9 +194,13 @@ function renderTopbar() {
   const themeSeg = themes.length > 1 ? h('div', { class: 'seg' }, ...themes.map((t) => h('button', { class: t === ctx.prefs.theme ? 'on' : '', onclick: () => ctx.setTheme(t) }, cap(t)))) : null;
   const nComments = ctx.comments ? ctx.comments.count() : 0;
   const commentsOn = ctx.comments?.isOpen();
+  const nDesign = ctx.design ? ctx.design.count() : 0;
+  const designOn = ctx.design?.isOpen();
   const controls = [
-    ctx.comments && name !== 'capture' ? h('button', { class: 'btn ghost cm-btn' + (commentsOn ? ' on' : ''), onclick: () => ctx.comments.toggle(), title: 'Comments (C)',
-      html: `${ctx.comments.icon}<span>Comments</span>${nComments ? `<span class="cm-count">${nComments}</span>` : ''}` }) : null,
+    ctx.design?.enabled() && name !== 'capture' ? h('button', { class: 'btn ghost ds-btn' + (designOn ? ' on' : ''), onclick: () => ctx.design.toggle(), title: 'Design (D): select any layer and change it. A preview until your agent codes it.',
+      html: `${ctx.design.icon}<span>Design</span>${nDesign ? `<span class="cm-count ds-count" title="${nDesign} design ${nDesign === 1 ? 'change' : 'changes'} not in your code yet">${nDesign}</span>` : ''}` }) : null,
+    ctx.comments && name !== 'capture' ? h('button', { class: 'btn ghost cm-btn' + (commentsOn ? ' on' : '') + (ctx.comments.hidden() ? ' pins-off' : ''), onclick: () => ctx.comments.toggle(), title: ctx.comments.hidden() ? 'Comments (C) · hidden on the screens (Shift+C shows them)' : 'Comments (C) · Shift+C hides them',
+      html: `${ctx.comments.hidden() ? ctx.comments.eyeOff : ctx.comments.icon}<span>Comments</span>${nComments ? `<span class="cm-count">${nComments}</span>` : ''}` }) : null,
     hasTweaks ? h('button', { class: 'btn ghost' + (tweaksOpen ? ' on' : ''), onclick: toggleTweaks, title: 'Tweaks (T)' }, 'Tweaks') : null,
     // Share: export a copy for other people (only where there is a dev server to write it).
     ctx.share && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost sh-btn' + (ctx.share.isOpen() ? ' on' : ''), title: 'Share a copy', onclick: (e) => { ctx.share.toggle(e.currentTarget); renderTopbar(); },
@@ -241,8 +249,10 @@ addEventListener('resize', () => fitBrand());
 /** The stage makes room for whatever is floating on the right. */
 function updateDock() {
   const left = $('#dock-left > .side');
-  document.documentElement.style.setProperty('--dock-w', tweaksOpen || ctx.comments?.isOpen() ? '352px' : '0px');
-  document.documentElement.style.setProperty('--dock-l', left && !left.classList.contains('gone') ? '352px' : '0px');
+  const designing = !!ctx.design?.isOpen();
+  document.documentElement.style.setProperty('--dock-w', tweaksOpen || ctx.comments?.isOpen() || designing ? '352px' : '0px');
+  // Designing, the Layers panel takes the left (States / Flows step aside).
+  document.documentElement.style.setProperty('--dock-l', designing || (left && !left.classList.contains('gone')) ? (designing ? '292px' : '352px') : '0px');
 }
 /** The project mark: "logo" in flowstage.json is an image path (next to the manifest), a URL / data URL, inline <svg>, or a short emoji/letter. */
 function logoSrc(v) {
@@ -269,7 +279,7 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 let tweaksOpen = false;
 function setTweaksOpen(open) {
   tweaksOpen = open && (ctx.manifest.tweaks || []).length > 0;
-  if (tweaksOpen) ctx.comments?.setOpen(false); // one panel on the right at a time
+  if (tweaksOpen) { ctx.comments?.setOpen(false); ctx.design?.setOpen(false); } // one panel on the right at a time
   $('#tweaks').classList.toggle('open', tweaksOpen);
   ctx.prefs.tweaksOpen = tweaksOpen; ctx.savePrefs();
   if (tweaksOpen) tweaks.refresh();
@@ -309,9 +319,22 @@ async function boot() {
   ctx.onCommentsOpen = (open) => {
     $('#comments').classList.toggle('open', open);
     if (open && tweaksOpen) setTweaksOpen(false);
+    if (open) ctx.design?.setOpen(false);
     renderTopbar();
   };
   ctx.comments.load();
+  // Design mode: select any layer of a live screen and change it; a preview until the agent writes it into the code.
+  ctx.design = createDesign(ctx);
+  $('#design').append(ctx.design.panel);
+  $('#layers').append(ctx.design.layersPanel);
+  ctx.onDesignOpen = (open) => {
+    $('#design').classList.toggle('open', open);
+    $('#layers').classList.toggle('open', open);
+    if (open && tweaksOpen) setTweaksOpen(false);
+    renderTopbar();
+    ctx.view?.onResize?.();
+  };
+  ctx.design.load();
   if (!ctx.static) ctx.share = createShare(ctx);
   // Multiplayer needs the dev server, or a published link with a live room; the capture page (canvas pictures) never joins.
   if (ctx.static && ctx.liveRoom && route().name !== 'capture') {
@@ -327,7 +350,7 @@ async function boot() {
   }
   if ((!ctx.static || ctx.room) && route().name !== 'capture') ctx.mp = createMultiplayer(ctx);
   // A guest on a hosted server: hide what writes the project (Record, Save as defaults, Share, Retake).
-  ctx.onGuest = () => { tweaks.rebuild(); mountView(route()); };
+  ctx.onGuest = () => { tweaks.rebuild(); ctx.design?.setOpen(false); ctx.comments.afterPop(() => mountView(route())); };
   window.addEventListener('hashchange', onRoute);
   onRoute();
   if (ctx.prefs.tweaksOpen) setTweaksOpen(true);
@@ -335,8 +358,12 @@ async function boot() {
   if (!ctx.static) listen();
   window.addEventListener('keydown', (e) => {
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || e.metaKey || e.ctrlKey) return;
+    // A comment popover is open: letters are for it, not shortcuts (C would close it, R reload the app).
+    if (document.querySelector('.cm-pop')) return;
     if (e.key === 't' || e.key === 'T') toggleTweaks();
+    else if ((e.key === 'c' || e.key === 'C') && e.shiftKey) ctx.comments.toggleHidden();
     else if (e.key === 'c' || e.key === 'C') ctx.comments.toggle();
+    else if ((e.key === 'd' || e.key === 'D') && ctx.design?.enabled() && route().name !== 'capture') ctx.design.toggle();
     else if (e.key === 'r' || e.key === 'R') ctx.view?.reload?.();
     else if (e.key === '1') ctx.go('#/prototype');
     else if (e.key === '2') ctx.go('#/canvas');
@@ -349,7 +376,7 @@ async function boot() {
 let peopleKey = '';
 function peopleChanged() {
   const k = ctx.mp ? ctx.mp.key() : '';
-  if (k !== peopleKey) { peopleKey = k; renderTopbar(); }
+  if (k !== peopleKey) { peopleKey = k; renderTopbar(); ctx.comments?.onPeople?.(); }
 }
 
 /** Live reload from the dev server: manifest, app files, canvas pictures, comments, people. */
@@ -358,12 +385,14 @@ function listen() {
   es.addEventListener('manifest', async () => {
     if (!(await loadManifest())) return;
     tweaks.rebuild();
-    toast('flowstage.json reloaded');
-    mountView(route());
+    // Mid-comment: the view (and the popover with it) waits until the comment is sent or closed.
+    if (ctx.comments.busy()) toast('flowstage.json changed. It reloads when you finish this comment.');
+    ctx.comments.afterPop(() => { mountView(route()); toast('flowstage.json reloaded'); });
   });
   es.addEventListener('app', () => ctx.view?.reload?.({ soft: true }));
   es.addEventListener('shots', () => ctx.view?.onShots?.());
   es.addEventListener('comments', () => ctx.comments.reload());
+  es.addEventListener('edits', (e) => { try { ctx.design?.onServer(JSON.parse(e.data)); } catch {} });
   es.addEventListener('publish', () => ctx.share?.onPublish?.());
   es.addEventListener('roster', (e) => ctx.mp?.onRoster(JSON.parse(e.data)));
   es.addEventListener('presence', (e) => { ctx.mp?.upsert(JSON.parse(e.data)); peopleChanged(); });

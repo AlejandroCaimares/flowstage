@@ -5,6 +5,12 @@ import { statusBar, cutout, navBar, deviceBody, keyboard } from './chrome.js';
 let seq = 0;
 const pending = new Map();
 const frames = new Set();
+const readyHooks = new Set();
+const eventHooks = new Set();
+/** Run fn(frame) whenever any frame's bridge says hello (the editor sends its preview edits). */
+export function onAnyReady(fn) { readyHooks.add(fn); return () => readyHooks.delete(fn); }
+/** Run fn(frame, msg) for every event from any frame's bridge. */
+export function onAnyEvent(fn) { eventHooks.add(fn); return () => eventHooks.delete(fn); }
 
 window.addEventListener('message', (ev) => {
   const m = ev.data;
@@ -100,12 +106,16 @@ export function createFrame(opts) {
       clearTimeout(fallback);
       readyResolve(true);
       f.sendEnv(f.env || {});
+      for (const fn of readyHooks) { try { fn(f); } catch (e) { console.error(e); } }
       opts.onEvent && opts.onEvent(f, m);
     } else {
+      for (const fn of eventHooks) { try { fn(f, m); } catch (e) { console.error(e); } }
       if (m.event === 'keyboard' && f.kb) { if (m.open) f.kb.show(); else f.kb.hide(); }
       if (m.event === 'keypress' && f.kb) f.kb.hit(m.key);
       if (m.event === 'statusbar') f.setStatusTone(m.tone || null);
       if (m.event === 'painted') f.painted = true;
+      // A shortcut pressed while the app had the keyboard: the host handles it as its own.
+      if (m.event === 'hostkey') window.dispatchEvent(new KeyboardEvent('keydown', { key: m.key, shiftKey: !!m.shift, bubbles: true }));
       if (m.event === 'state') f.state = m.label;
       opts.onEvent && opts.onEvent(f, m);
     }
@@ -117,7 +127,7 @@ export function createFrame(opts) {
     return new Promise((resolve, reject) => {
       const t = setTimeout(() => { pending.delete(id); reject(new Error(`${op} timed out`)); }, timeout);
       pending.set(id, { resolve, reject, t });
-      f.iframe.contentWindow.postMessage({ __fs: 1, id, op, ...payload }, '*');
+      f.iframe.contentWindow.postMessage({ __fs: 1, id, op, hostTyping: hostTyping(), ...payload }, '*');
     });
   };
 
@@ -199,6 +209,24 @@ export function createFrame(opts) {
   frames.add(f);
   return f;
 }
+
+/** The person has the caret in one of the host's own text fields (a comment, a tweak, cursor chat). */
+function hostTyping() {
+  const a = document.activeElement;
+  return !!a && (a.isContentEditable || a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !/^(button|submit|checkbox|radio|range|color|file)$/i.test(a.type)));
+}
+
+// Tell every app when the person starts or stops typing in the host, so the app leaves the caret where it is.
+let lastTyping = false;
+function syncHostTyping() {
+  const now = hostTyping();
+  if (now === lastTyping) return;
+  lastTyping = now;
+  for (const f of frames) if (f.bridge && f.iframe?.isConnected) f.rpc('hostFocus', {}, 2000).catch(() => {});
+}
+// Right away on focusin (before a focus trap in the app can take the caret back); after focusout, once focus has landed.
+document.addEventListener('focusin', syncHostTyping);
+document.addEventListener('focusout', () => setTimeout(syncHostTyping, 0));
 
 export function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 

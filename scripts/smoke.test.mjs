@@ -418,3 +418,16 @@ test('an agent joins, goes, points, comments, replies and resolves through the d
     assert.notEqual((all.peers || all).find((p) => p.id === 'x')?.kind, 'agent');
   } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('send to agent: a comment becomes a sent task, once; picking it up clears sent-ness', async () => {
+  const { applyOps, isSent } = await import('../host/comments-core.js');
+  const s = { comments: [{ id: 'c1', text: 'make this orange', anchor: { view: 'canvas', screen: 'a', x: 1, y: 1 }, resolved: false, replies: [] }] };
+  assert.equal(applyOps(s, [{ op: 'send', id: 'c1', by: 'Pat', at: '2026-12-04T00:00:00Z' }]), 1);
+  assert.equal(s.comments[0].task.to, 'agent');
+  assert.ok(isSent(s.comments[0]));
+  assert.equal(applyOps(s, [{ op: 'send', id: 'c1' }]), 0, 'already waiting: nothing to do');
+  applyOps(s, [{ op: 'task', id: 'c1', status: 'working' }]);
+  assert.ok(!isSent(s.comments[0]));
+  applyOps(s, [{ op: 'task', id: 'c1', status: 'question' }, { op: 'send', id: 'c1', at: '2026-12-04T01:00:00Z' }]);
+  assert.ok(isSent(s.comments[0]), 'an answer sends it back');
+});

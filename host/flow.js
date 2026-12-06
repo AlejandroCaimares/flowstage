@@ -68,7 +68,7 @@ export function mountFlow(root, ctx, route) {
       ctx.live.add(f);
       f.surfaceId = s.id;
       f.labelEl = h('div', { class: 'frame-label' });
-      f.box = scaled(f, 1, () => ctx.comments.rescale());
+      f.box = scaled(f, 1, () => { ctx.comments.rescale(); ctx.design.rescale(); });
       // Comment pins belong to this flow, after this many steps, on this device. Shown while the flow rests there.
       const still = () => !playing && busy < 0 && !busyUI;
       f.screen.append(ctx.comments.layer({ w: d.w, h: d.h, device: d.id, key: 'flow:' + s.id,
@@ -78,6 +78,8 @@ export function mountFlow(root, ctx, route) {
         where: 'Pause the flow to comment on a step.',
         anchor: () => (still() ? { view: 'flow', flow: flow.id, step: done, surface: s.id } : null),
         match: (c) => still() && c.anchor.view === 'flow' && !c.anchor.scope && c.anchor.flow === flow.id && (c.anchor.step || 0) === done && (c.anchor.surface || surfaces[0].id) === s.id }));
+      f.screen.append(ctx.design.layer(f, { wheel: true, enabled: still, why: 'Pause the flow to design this step.', name: () => `${s.label || s.id}${done ? ` · after step ${done}` : ""}`,
+        anchor: () => ({ view: 'flow', flow: flow.id, step: done, surface: s.id }) }));
       f.wrap = h('div', { class: 'surface' }, f.labelEl, f.box);
       stageRow.append(f.wrap);
       return f;

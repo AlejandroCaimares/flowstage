@@ -7,8 +7,6 @@ compatibility: Node.js 22+; Google Chrome for screenshots. Any agent that can ru
 
 # Flowstage
 
-Flowstage is a zero-dependency CLI (Node ≥ 22).
-
 ## 0. Find the CLI (once per session)
 
 Take the first that works, and write that command wherever this file says `flowstage` (shell variables don't last between commands in most agents):
@@ -41,7 +39,7 @@ Settle these before building. Take them from the request, the repo, and memory; 
 | **Product + goal**: what the prototype has to prove | from the request |
 | **Stack** | the repo's stack if there is one; otherwise `html` (no build, fastest). `react` when they want components. KMP or Flutter only when asked or when the repo is that. |
 | **Where it lives** | a new folder `~/Projects/<name>-flowstage`, or `flowstage/` inside an existing repo |
-| **Surfaces / devices** | phone app → `iphone-16` (or `iphone-16-pro`, `pixel-9`, `galaxy-s24` when Android matters; one surface per OS to compare them); web/SaaS → `laptop` or `desktop`; tablet → `ipad-11`. Declare **every product experience** as a `prototype.surfaces` entry with a human `label` (Customer app, Dispatch web, Kiosk), so each one is pickable in the Prototype switch (one app, any combination side by side, or all). Set `fits` (device kinds the app is made for) or `responsive: true` (websites) so its device picker lists the right sizes. Several actors (customer + staff, courier + dispatch, user + agent) → one surface each. |
+| **Surfaces / devices** | phone → `iphone-16` (`pixel-9`, `galaxy-s24` when Android matters); web → `laptop` or `desktop`; tablet → `ipad-11`. One `prototype.surfaces` entry per product experience or actor (customer + staff, courier + dispatch), with a human `label` and `fits` or `responsive: true`. |
 | **States (screens)** | every distinct state the story needs, edge cases included (empty, error, offline, loading, permission) |
 | **Flows** | the happy path first, then the edge cases, each a story of 5–15 steps |
 | **Tweaks** | the variables a reviewer will want to flip: data volume, feature flags, roles, version A/B, copy variants, brand color, agent outcome (success/fail) |
@@ -70,15 +68,8 @@ Seeded screens keep their state in memory, apart from the shared store (see the 
 
 ## 4. Write flowstage.json
 
-Follow `references/authoring.md`. In short:
-
-- **screens**: one per state, with a `title`, short `notes` (what to notice, **bold** the key thing) and `links` to the next screens, `target` = the element tapped. Per-screen `tweaks` show variants (empty, sold out, error) without separate code paths.
-- **canvas.sections**: one row per story or actor (the happy path, then the staff side, then edge cases), left to right in order.
-- **flows**: steps that read like a script. `title` is what the actor does ("Places the order"), `say` is what to notice. Use `who` for the actor and `on` for the surface. Give big moments a longer `hold`.
-- **tweaks**: each one useful to flip live, grouped; buttons for the commands a reviewer will want to fire by hand.
-
-The user can also **draw a flow by hand**: Prototype → **Record**, click through, then save. A flow with raw step titles and empty captions lands in `flowstage.json`. When they say "polish the recorded flow", rewrite the titles in the actor's voice, add `who`/`say`/`hold`, swap `point` targets for `data-fs` names where the app has them, and split or merge steps.
-The same goes for tweaks: they change them live in the panel and click **Save as defaults**, which writes the values back into the manifest. Read the manifest again before editing it.
+Follow `references/authoring.md`: screens (one per state, with notes and links), canvas sections (one row per story or actor), flows (steps that read like a script) and tweaks. "Polish the recorded flow" is in there too.
+The user also writes to the manifest from the UI (**Record**, tweaks' **Save as defaults**): read it again before editing it.
 
 ## 5. Run and verify (every time)
 
@@ -101,18 +92,18 @@ Leave the dev server running for them. Don't publish or upload anything unless t
 
 Read the reference before doing any of these:
 
-- **Comments and tasks** (`references/comments.md`): "fix the comments", **"go through my comments"** / "do my comments" / "make the changes I left" (comments marked **For agent** or starting with `@agent`/`@claude` are tasks: `flowstage tasks`, `task start|done|ask`, never resolve one yourself), and joining a running session as an agent (`who`, `go`, `targets`, `point`, `comment`, `watch`).
+- **Comments and tasks** (`references/comments.md`): "fix the comments", **"go through my comments"** (tasks, including **Design mode** changes to code), **"listen for my comments"**, and joining a running session as an agent.
 - **Sharing** (`references/sharing.md`): working together live (`dev --host`), publishing a link (`flowstage publish --to cloudflare|netlify|vercel|github`), or a shared copy (`flowstage export`, the **Share** zip that opens with a double-click). Only when the user asks.
 
 ## Gotchas
 
 - Port 5173 is often taken (another dev server may be running there). Always use `{port}` in `app.url`/`app.command`; an app that is "already running" at a fixed port may be someone else's.
-- React: effects must return a function or nothing. The bridge's `onTweak`/`onReset`/`command` return unsubscribers; `state()` returns nothing. Use `templates/react/src/flowstage.js`.
 - Flow jumps replay every earlier step instantly, so steps must be deterministic: fixed ids (`#101`), no random data, no real timers that a step depends on. Make timers commands instead (`{ "cmd": "expireOffer" }`).
 - Button tweaks run in ONE frame (the first that registered the command) unless `on`/`everywhere` is set. Commands that write shared state must not run twice.
 - Headless `shot` is real time. For animated playback, give `--wait` the length of the whole flow; for exact frames, use `?step=N`.
 - The frame draws the status bar, cutout and nav bar: never draw your own in the app. Pad with `--fs-safe-top/bottom`; over a dark header call `Flowstage.statusBar('light')`.
 - The on-screen keyboard is off by default (`"defaults": { "keyboard": true }` turns it on).
-- The user arranges devices (drag the label grip or ‹ ›) and opens States/Flows (floating panel on the left, button left of the tabs) and Tweaks (floating panel on the right) from the floating header. That order lives in browser prefs; write the manifest's surface order as the sensible default (actor who starts the story on the left).
+- Write surfaces in story order (the actor who starts on the left); the user can rearrange them, and that lives in browser prefs.
+- An app that loads its own copy of the bridge (`public/flowstage-bridge.js`) must copy it again after Flowstage updates; Design mode warns when it's stale.
 - Canvas renderers (Compose/wasm, Flutter web), heavy apps with more than ~10 screens, and apps with their own board of all screens: read `references/stacks.md` first (picture canvas, `waitForPaint`, the app-as-board canvas, the Compose recipe).
 - Native iOS/Android (SwiftUI, Jetpack Compose on Android) cannot be framed. Use their web targets (Compose MP wasm, Expo web, Flutter web) or say so.

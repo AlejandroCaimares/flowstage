@@ -12,7 +12,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
 import { publishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
-import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, TASK_LABEL } from '../host/comments-core.js';
+import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, isSent, TASK_LABEL } from '../host/comments-core.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOST_DIR = path.join(ROOT, 'host');
@@ -276,7 +276,7 @@ async function dev(args) {
           }
         }
         // Guests look and comment; only this machine writes the project.
-        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/shots/clear', '/__fs/export'].includes(p)) {
+        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/shots/clear', '/__fs/export', '/__fs/edits'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
         }
       }
@@ -296,6 +296,7 @@ async function dev(args) {
           const prev = peers.get(b.id) || {};
           const pick = (k, max) => (typeof b[k] === 'string' ? b[k].slice(0, max) : prev[k]);
           const next = { ...prev, id: b.id, name: pick('name', 60) || 'Guest', color: pick('color', 20), hash: pick('hash', 2000), view: pick('view', 200),
+            listening: local && 'listening' in b ? !!b.listening : prev.listening,
             cursor: 'cursor' in b ? b.cursor : prev.cursor, state: 'state' in b ? b.state : prev.state, following: 'following' in b ? b.following : prev.following, guest: !local, seen: Date.now(),
             // An agent (flowstage who/go/point/watch, from this machine) stays 10 minutes after its last word; people need a heartbeat.
             kind: local && b.kind === 'agent' ? 'agent' : prev.kind };
@@ -349,6 +350,25 @@ async function dev(args) {
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         // Guests name themselves; the host's git name is only for the host.
         return res.end(JSON.stringify({ store, me: local ? me ?? (me = gitName(dir) || '') : '' }));
+      }
+      // Design mode's changes: .flowstage/edits.json. A preview laid over the app, never the app's code.
+      if (p === '/__fs/edits') {
+        const file = path.join(assetsDir, 'edits.json');
+        if (req.method === 'POST') {
+          const body = JSON.parse((await readBody(req)) || '{}');
+          if (!Array.isArray(body.edits)) { res.writeHead(400, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'edits must be a list' })); }
+          await fsp.mkdir(assetsDir, { recursive: true });
+          const ig = path.join(assetsDir, '.gitignore');
+          if (!fs.existsSync(ig)) await fsp.writeFile(ig, '*\n'); // local state: previews, pictures, the server's address
+          await fsp.writeFile(file, JSON.stringify({ edits: body.edits }, null, 2) + '\n');
+          broadcast('edits', { from: body.from || null });
+          res.writeHead(200, { 'Content-Type': MIME['.json'] });
+          return res.end(JSON.stringify({ ok: true }));
+        }
+        let edits = [];
+        try { edits = JSON.parse(await fsp.readFile(file, 'utf8')).edits || []; } catch {}
+        res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ edits }));
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
       if (req.method === 'POST' && (p === '/__fs/tweak-defaults' || p === '/__fs/flows')) {
@@ -1275,6 +1295,17 @@ function describeContext(x) {
   if (!k) return [];
   const lines = [];
   if (k.kind === 'flow') return [['flow', `the whole flow “${k.flow}”: ${k.steps.join(' · ')}`]];
+  if (k.kind === 'design' || k.kind === 'edits') {
+    // Made in Design mode: a preview the person tuned over the app. Write each change into the code the app is built with.
+    lines.push(['design', c.yellow('Design changes, a preview not in the code yet. Write them into the source in its own language and styling') + c.dim(' (var(--x) = use that token; text = the copy)')]);
+    for (const e of k.edits || []) {
+      lines.push(['layer', `${e.layer && e.layer !== e.element ? e.layer + c.dim('  ') : ''}${e.element}${e.target ? `  [data-fs="${e.target}"]` : ''}${e.within?.length ? c.dim('  in ' + e.within.join(' › ')) : ''}${e.place ? c.dim('  · ' + e.place) : ''}`]);
+      lines.push(['selector', e.selector]);
+      if (e.source) lines.push(['source', `${e.source.framework}${e.source.components?.length ? ' · ' + e.source.components.map((n) => `<${n}>`).join(' in ') : ''}${e.source.file ? ' · ' + e.source.file : ''}`]);
+      for (const x of e.changes || []) lines.push(['  change', `${x.prop}: ${c.dim(String(x.from))} → ${c.bold(String(x.to))}${x.token ? c.dim(`  (token ${x.token})`) : ''}`]);
+    }
+    return lines;
+  }
   if (k.kind === 'step') {
     lines.push(['step', `${k.step}. ${k.title || '(untitled)'}${k.who ? c.dim(' · ' + k.who) : ''}${k.on ? c.dim(' on ' + k.on) : ''}`]);
     if (k.say) lines.push(['caption', k.say]);
@@ -1303,14 +1334,19 @@ async function tasksCmd(args) {
   }
   if (!list.length) {
     const done = store.comments.filter((x) => x.task && x.task.status === 'done' && !x.resolved).length;
-    console.log(c.dim(`No tasks for the agent${done ? ` (${done} done, waiting for review)` : ''}. People make one with “Ask agent” on a comment, or by starting it with @agent.`));
+    console.log(c.dim(`No tasks for the agent${done ? ` (${done} done, waiting for review)` : ''}. People make one with “Send to agent” on a comment, or by starting it with @agent.`));
     return;
   }
+  printTasks(store, list, m);
+}
+
+/** The tasks, one block each: where, who said what, what is under the pin, how to see it. */
+function printTasks(store, list, m) {
   for (const x of list) {
     const n = store.comments.indexOf(x) + 1;
-    const st = x.resolved ? 'accepted' : x.task.status;
+    const st = x.resolved ? 'accepted' : isSent(x) ? 'sent' : x.task.status;
     const tone = st === 'question' ? c.yellow : st === 'done' || st === 'accepted' ? c.green : c.magenta;
-    console.log(`${c.bold('#' + n)} ${tone('✦ ' + (TASK_LABEL[st] || st))}  ${placeOf(x.anchor, m)}${x.task.to !== 'agent' ? c.dim(' · for ' + x.task.to) : ''}${x.device ? c.dim(` · ${x.device}${x.theme ? ' · ' + x.theme : ''}`) : ''}`);
+    console.log(`${c.bold('#' + n)} ${tone('✦ ' + (st === 'sent' ? 'Sent · to do' : TASK_LABEL[st] || st))}  ${placeOf(x.anchor, m)}${x.task.to !== 'agent' ? c.dim(' · for ' + x.task.to) : ''}${x.device ? c.dim(` · ${x.device}${x.theme ? ' · ' + x.theme : ''}`) : ''}`);
     console.log(`   ${c.cyan(x.author || 'Someone')}: ${x.text.replace(/\n/g, '\n   ')}`);
     for (const r of x.replies || []) console.log(`   ${c.dim('↳')} ${c.cyan(r.author || 'Someone')}: ${r.text.replace(/\n/g, '\n     ')}`);
     for (const [k, v] of describeContext(x)) console.log(`   ${c.dim(k.padEnd(8))} ${v}`);
@@ -1320,6 +1356,54 @@ async function tasksCmd(args) {
     console.log(c.dim(`   id ${x.id}`));
   }
   console.log(c.dim(`\nFor each: flowstage task start #n → change the code → check it → flowstage task done #n "what changed"   (unclear? flowstage task ask #n "question")`));
+}
+
+/**
+ * Wait for the person to press "Send to agent" in the browser, then print what they sent and exit.
+ * An agent runs this in the background: its exit is the wake-up call. Already sent and not started: returns now.
+ * While it waits, people see the agent as listening, so Send says "sent" rather than "tell your agent".
+ */
+async function waitCmd(args) {
+  const dir = projectDir(args);
+  const url = await serverFor(dir, args);
+  const m = await readManifest(dir).catch(() => ({}));
+  const me = args.mine ? agentName(args) : null;
+  const load = async () => readStore((await (await fetch(url + '/__fs/comments', { cache: 'no-store' })).json()).store);
+  const ready = (st) => st.comments.filter((x) => isSent(x) && taskFor(x, me));
+  const finish = async (st, list) => {
+    await presence(url, args, { listening: false }).catch(() => {});
+    if (args.json) console.log(JSON.stringify(list.map((x) => ({ number: st.comments.indexOf(x) + 1, place: placeOf(x.anchor, m), hash: hashOf(x.anchor), ...x })), null, 2));
+    else {
+      console.log(`${c.magenta('✦')} ${list.length} sent to you${list.length > 1 ? ', oldest first' : ''}:\n`);
+      printTasks(st, list, m);
+      console.log(c.dim(`\nWhen they're done (or asked about): run flowstage wait again to keep listening.`));
+    }
+    process.exit(0);
+  };
+  let st = await load();
+  if (ready(st).length) return finish(st, ready(st));
+  await presence(url, args, { listening: true, cursor: null });
+  const beat = setInterval(() => presence(url, args, { listening: true }).catch(() => {}), 60000);
+  const stop = () => { clearInterval(beat); presence(url, args, { listening: false }).catch(() => {}).finally(() => process.exit(130)); };
+  process.on('SIGINT', stop); process.on('SIGTERM', stop);
+  const mins = Number(args.timeout) || 0;
+  if (mins > 0) setTimeout(async () => { clearInterval(beat); await presence(url, args, { listening: false }).catch(() => {}); console.log(c.dim(`Nothing sent in ${mins} min.`)); process.exit(2); }, mins * 60000);
+  if (!args.json) console.log(c.dim(`listening on ${url} as ${agentName(args)}: waiting for “Send to agent”…`));
+  const res = await fetch(url + '/__fs/events');
+  const dec = new TextDecoder();
+  let buf = '';
+  for await (const chunk of res.body) {
+    buf += dec.decode(chunk, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, i); buf = buf.slice(i + 2);
+      if (!/^event: comments$/m.test(block)) continue;
+      st = await load().catch(() => st);
+      const list = ready(st);
+      if (list.length) { clearInterval(beat); return finish(st, list); }
+    }
+  }
+  throw new Error('The dev server went away while waiting.');
 }
 
 /** Move a task along: start (people see the agent on it), ask (a question back), done (with what changed), reopen. */
@@ -1469,11 +1553,12 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
   flowstage tasks [dir] [--all] [--json]                   comments people left for the agent, with the element under each pin
   flowstage task start|ask|done|reopen <#n> ["text"]       move a task along (done "what changed", ask "question")
   flowstage watch [--json] [--quiet]                       stream comments, replies and people as they happen
+  flowstage wait [dir] [--json] [--timeout <min>]          wait for "Send to agent", print what was sent, exit
 `;
 
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
 if (cmd === 'version' || (!cmd && (args.version || args.v))) { console.log(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version); process.exit(0); }
-const run = { where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), tasks: tasksCmd, task: taskCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, 'install-skill': installSkill }[cmd];
+const run = { where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(1); });

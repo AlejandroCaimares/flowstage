@@ -2,9 +2,11 @@
 // Storage: the dev server writes comments.json next to flowstage.json; a shared (exported) copy shows the
 // comments it was exported with and keeps the viewer's own in the browser, to download and send back.
 import { h } from './util.js';
-import { applyOps, emptyStore, hashOf, mentionOf, newId, opsFile, placeOf, readStore, scopeKey, TASK_LABEL } from './comments-core.js';
+import { applyOps, emptyStore, hashOf, isSent, mentionOf, newId, opsFile, placeOf, readStore, scopeKey, TASK_LABEL } from './comments-core.js';
 
 const SPARK = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l1.5 4.1 4.1 1.5-4.1 1.5L8 12.7 6.5 8.6 2.4 7.1l4.1-1.5zM12.8 10.6l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>';
+const EYE = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>';
+const EYE_OFF = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.3 3.7A6.4 6.4 0 0 1 8 3.5c4.1 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.7 2.2M4.2 4.9A11.3 11.3 0 0 0 1.5 8S3.9 12.5 8 12.5a6.5 6.5 0 0 0 3.2-.8M6.6 6.6a2 2 0 0 0 2.8 2.8M2 2l12 12"/></svg>';
 const BUBBLE = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 3.8c0-.7.6-1.3 1.3-1.3h8.4c.7 0 1.3.6 1.3 1.3v6c0 .7-.6 1.3-1.3 1.3H7l-3 2.4v-2.4h-.2c-.7 0-1.3-.6-1.3-1.3z"/></svg>';
 
 // ---------- storage ----------
@@ -78,6 +80,7 @@ export function createComments(ctx) {
   let filter = 'open';  // open | resolved | all
   let pendingFocus = null; // a comment to open once its pin is on screen
   let pop = null;       // the floating composer / thread
+  let pinsHidden = !!ctx.prefs.hideComments; // Shift+C: no pins on the screens (the panel still lists everything)
   const layers = new Set();
 
   const author = () => localStorage.getItem('flowstage:author') || me || '';
@@ -85,8 +88,9 @@ export function createComments(ctx) {
   const numberOf = (c) => store.comments.indexOf(c) + 1;
   const visible = (c) => filter === 'all' || (filter === 'resolved' ? c.resolved : filter === 'agent' ? !!c.task && !c.resolved : !c.resolved);
 
+  let loadedOnce = false;
   async function load() {
-    try { const r = await backend.load(); store = r.store; me = r.me; }
+    try { const r = await backend.load(); store = r.store; me = r.me; loadedOnce = true; }
     catch (e) { ctx.toast(e.message, 'error'); }
     refresh();
   }
@@ -97,13 +101,35 @@ export function createComments(ctx) {
   }
 
   function refresh() {
-    paintAll(); paintPanel(); ctx.renderTopbar(); ctx.view?.onComments?.();
+    paintAll(); paintPanel(); ctx.renderTopbar(); ctx.view?.onComments?.(); ctx.design?.onComments();
     if (pop && pop.kind === 'thread') {
       const c = store.comments.find((x) => x.id === pop.id);
       const pin = c && anchorEl(c);
-      if (c && pin) showThread(c, pin); else closePop();
+      // Drawn again with the new replies, keeping what the person is typing (and where) so nothing is lost mid-reply.
+      const typing = fieldsOf(pop.el);
+      if (c && pin) { showThread(c, pin); restoreFields(pop.el, typing); }
+      else if (typing.some((f) => f.value.trim())) { /* deleted under them: keep the popover open so the text survives */ }
+      else closePop();
+    }
+    if (afterPop && !busy()) { const f = afterPop; afterPop = null; setTimeout(f, 0); } // e.g. the reply just went
+  }
+
+  // What is typed in a popover's fields (name, text), and which one has the caret.
+  function fieldsOf(el) {
+    return [...el.querySelectorAll('textarea, input')].map((f) => ({ cls: f.className, value: f.value, focus: document.activeElement === f, s: f.selectionStart, e: f.selectionEnd }));
+  }
+  function restoreFields(el, saved) {
+    const now = [...el.querySelectorAll('textarea, input')];
+    for (const f of saved) {
+      const t = now.find((x) => x.className === f.cls);
+      if (!t) continue;
+      if (f.value) { t.value = f.value; t.dispatchEvent(new Event('input')); }
+      if (f.focus) { t.focus({ preventScroll: true }); try { t.setSelectionRange(f.s, f.e); } catch {} }
     }
   }
+  /** Someone is writing in a popover (a new comment, or a reply with text): don't pull it out from under them. */
+  const busy = () => !!pop && (pop.kind === 'compose' || fieldsOf(pop.el).some((f) => f.value.trim()));
+  let afterPop = null; // something waiting for the popover to close (a manifest reload)
 
   // ---------- pin layers: one per screen on stage, sized in device px ----------
   /**
@@ -167,6 +193,8 @@ export function createComments(ctx) {
     el.querySelectorAll('.cm-pin:not(.draft)').forEach((p) => p.remove());
     for (const c of store.comments) {
       if (!visible(c) || !opts.match(c)) continue;
+      // Hidden pins: only the one whose thread is open (or being gone to) shows.
+      if (pinsHidden && !(pop && pop.id === c.id) && pendingFocus !== c.id) continue;
       const pt = pointIn(L, c.anchor);
       if (!pt) continue;
       const k = scaleOf(L), flip = (pt.y < 30 * k ? ' below' : '') + (pt.x > opts.w - 30 * k ? ' left' : '');
@@ -197,13 +225,16 @@ export function createComments(ctx) {
   }
 
   // ---------- popover: composer and thread ----------
-  function closePop() {
+  function closePop(swap) {
     if (!pop) return;
     pop.el.remove();
     pop.draft?.remove();
     pop.mark?.remove();
     document.querySelectorAll('.cm-pin.on').forEach((p) => p.classList.remove('on'));
+    const hadThread = pop.kind === 'thread';
     pop = null;
+    if (pinsHidden && hadThread && swap !== true) paintAll(); // its pin goes away with it
+    if (afterPop && swap !== true) { const f = afterPop; afterPop = null; setTimeout(f, 0); }
   }
 
   function placePop() {
@@ -222,14 +253,32 @@ export function createComments(ctx) {
   }
 
   function openPop(kind, el, extra) {
-    closePop();
+    closePop(true); // one popover for another: anything waiting for it to close waits on
+    // An app that focuses something on its own (a flow step, an autofocus after a reload) must not take the caret
+    // from the popover. The person clicking into the app is different: then the pointer is over that app's frame.
+    el.addEventListener('focusout', (e) => {
+      const f = e.target;
+      if (!/^(TEXTAREA|INPUT)$/.test(f.tagName)) return;
+      const s = f.selectionStart, en = f.selectionEnd;
+      setTimeout(() => {
+        const a = document.activeElement;
+        if (!pop || pop.el !== el || !f.isConnected || a?.tagName !== 'IFRAME' || pointerOver?.tagName === 'IFRAME') return;
+        f.focus({ preventScroll: true });
+        try { f.setSelectionRange(s, en); } catch {}
+      }, 0);
+    });
     pop = { kind, el, ...extra };
     document.body.append(el);
     placePop();
     requestAnimationFrame(placePop);
   }
 
-  const nameField = () => (author() ? null : h('input', { class: 'fs-input cm-name', placeholder: 'Your name', value: '' }));
+  const nameField = () => {
+    if (author()) return null;
+    const el = h('input', { class: 'fs-input cm-name', placeholder: 'Your name', value: '' });
+    el.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); el.parentElement?.querySelector('textarea')?.focus(); } });
+    return el;
+  };
 
   /** An outline around the element a pin sits on (layer px), so the person sees what "this" is. */
   function markEl(L, info) {
@@ -243,6 +292,28 @@ export function createComments(ctx) {
 
   const agentNames = () => [...new Set([...(ctx.mp?.agents?.() || []), 'Claude'])];
 
+  // ---------- send to agent ----------
+  /** Can this comment be sent (again)? Not when it's already waiting, being worked on, or closed. */
+  const sendable = (c) => !c.resolved && !isSent(c) && c.task?.status !== 'working';
+  const sendOp = (c, to) => ({ op: 'send', id: c.id, to: to || c.task?.to || 'agent', by: author() || null, at: new Date().toISOString() });
+  /** After sending: say whether an agent got it now, or how to get one listening. */
+  // Who's listening is read before sending: a waiting agent stops listening the moment it gets the task.
+  const listeners = () => (ctx.static ? [] : ctx.mp?.listening?.() || []);
+  function sentToast(n, label, on = listeners()) {
+    const here = ctx.static ? [] : ctx.mp?.agents?.() || [];
+    const what = label || (n === 1 ? 'Sent' : `${n} sent`);
+    if (on.length) ctx.toast(`${what} to ${on[0]}. It's on its way.`);
+    else if (here.length) ctx.toast(`${what}. ${here[0]} picks it up when it's free.`, 'info', 5000);
+    else ctx.toast(`${what}. No agent is listening: tell yours “listen for my comments” (or “go through my comments”).`, 'info', 7000);
+  }
+  async function sendToAgent(list) {
+    list = list.filter(sendable);
+    if (!list.length) return;
+    const on = listeners();
+    if (await send(list.map((c) => sendOp(c)))) sentToast(list.length, null, on);
+  }
+  const SEND_LABEL = 'Send to agent';
+
   /**
    * The composer. On a screen: L = the layer, anchor has x,y and look = what is under it.
    * On a flow step or a whole flow (no pin): L = null, opts = { at: row element, above: earlier comments, context, title }.
@@ -255,7 +326,7 @@ export function createComments(ctx) {
     const name = nameField();
     const text = h('textarea', { class: 'cm-text', rows: 3 });
     const post = h('button', { class: 'btn primary', disabled: true });
-    const ask = h('button', { class: 'btn ghost cm-ask', type: 'button', title: 'Make this a task for your agent. Then tell it: "go through my comments". Or start with @agent.', html: SPARK + '<span>For agent</span>' });
+    const ask = h('button', { class: 'btn ghost cm-ask', type: 'button', title: 'Send this to your agent as a task. Or start with @agent.', html: SPARK + '<span>For agent</span>' });
     const what = h('div', { class: 'cm-what muted' });
     const title = h('b', { class: 'cm-title' });
     const paint = () => {
@@ -266,7 +337,7 @@ export function createComments(ctx) {
       ask.classList.toggle('on', on);
       el.classList.toggle('for-agent', on);
       text.placeholder = on ? 'Tell the agent what to change: "make this orange", "make this button larger"…' : 'Add a comment';
-      post.textContent = on ? 'Ask agent' : 'Comment';
+      post.textContent = on ? SEND_LABEL : 'Comment';
       post.disabled = !text.value.trim() || (men && !men.text.trim());
     };
     look.then((x) => {
@@ -293,11 +364,12 @@ export function createComments(ctx) {
       if (ctx.prefs.tweaks && Object.keys(ctx.prefs.tweaks).length) c.tweaks = { ...ctx.prefs.tweaks };
       if (men || forAgent) c.task = { to: men ? men.to : 'agent', status: 'open' };
       closePop();
-      await send([{ op: 'add', comment: c }]);
-      if (c.task) ctx.toast(`Task #${store.comments.findIndex((x) => x.id === c.id) + 1} for your agent. Tell it: “go through my comments”.`);
+      const on = listeners();
+      const ok = await send(c.task ? [{ op: 'add', comment: c }, sendOp(c, c.task.to)] : [{ op: 'add', comment: c }]);
+      if (ok && c.task) sentToast(1, `Task #${store.comments.findIndex((x) => x.id === c.id) + 1} sent`, on);
     };
     text.addEventListener('input', paint);
-    text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit(); if (e.key === 'Escape') { e.stopPropagation(); closePop(); } });
+    text.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); submit(); } if (e.key === 'Escape') { e.stopPropagation(); closePop(); } });
     ask.addEventListener('click', () => { forAgent = !forAgent; ctx.prefs.askAgent = forAgent; ctx.savePrefs?.(); paint(); text.focus(); });
     post.addEventListener('click', submit);
     const el = h('div', { class: 'cm-pop' + (L ? '' : ' scoped') },
@@ -332,12 +404,19 @@ export function createComments(ctx) {
       send1.disabled = true;
       const ops = [{ op: 'reply', parent: c.id, reply: { id: newId('r'), text: t, author: author() || 'Someone', created: new Date().toISOString() } }];
       // Answering the agent's question, or saying "not quite": the task goes back on its list.
-      if (c.task && c.task.status !== 'open' && c.task.status !== 'working') ops.push({ op: 'task', id: c.id, status: 'open', by: author() || null, at: new Date().toISOString() });
       if (c.task && c.resolved) ops.push({ op: 'resolve', id: c.id, resolved: false, by: author() || null, at: new Date().toISOString() });
-      await send(ops);
+      const back = c.task && c.task.status !== 'open' && c.task.status !== 'working';
+      if (back) ops.push(sendOp(c)); // an answer, or "not quite": straight back to the agent
+      // Empty the box first: the thread is drawn again with the reply in it, keeping only what is still being typed.
+      reply.value = '';
+      const on = listeners();
+      if (!(await send(ops))) {
+        const box = pop && pop.id === c.id ? pop.el.querySelector('textarea.cm-text') : null;
+        if (box && !box.value) { box.value = t; box.dispatchEvent(new Event('input')); box.focus(); }
+      } else if (back) sentToast(1, 'Sent back', on);
     };
     reply.addEventListener('input', () => (send1.disabled = !reply.value.trim()));
-    reply.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit(); if (e.key === 'Escape') { e.stopPropagation(); closePop(); } });
+    reply.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); submit(); } if (e.key === 'Escape') { e.stopPropagation(); closePop(); } });
     send1.addEventListener('click', submit);
     const msg = (x, parent) => h('div', { class: 'cm-msg' },
       h('div', { class: 'cm-msg-head' }, h('b', null, x.author || 'Someone'), x.kind === 'agent' ? h('span', { class: 'chip info' }, 'agent') : null, h('span', { class: 'muted' }, ago(x.created)),
@@ -352,12 +431,14 @@ export function createComments(ctx) {
         h('span', { class: 'cm-num' }, String(numberOf(c))),
         c.task ? taskChip(c) : null,
         h('div', { class: 'grow' }),
+        sendable(c) && !accept && !(c.task && c.task.status === 'question') ? h('button', { class: 'btn ghost cm-send', title: c.task ? 'Send this task to your agent now' : 'Make this a task and send it to your agent now', html: SPARK + '<span>Send to agent</span>', onclick: () => sendToAgent([c]) }) : null,
         accept ? null : h('button', { class: 'btn ghost cm-resolve' + (c.resolved ? ' on' : ''), title: c.resolved ? 'Reopen' : c.task ? 'Close this task without the agent' : 'Resolve',
           onclick: () => send([{ op: 'resolve', id: c.id, resolved: !c.resolved, by: author() || null, at: now() }, ...(c.task && c.resolved ? [{ op: 'task', id: c.id, status: 'open', by: author() || null, at: now() }] : [])]) }, c.resolved ? 'Reopen' : '✓ Resolve'),
         h('button', { class: 'btn icon ghost', title: 'Close (Esc)', html: '&times;', onclick: closePop })),
       whereLine(c),
+      ['design', 'edits'].includes(c.context?.kind) ? editsBlock(c.context.edits || []) : null,
       h('div', { class: 'cm-msgs' }, msg(c, null), ...(c.replies || []).map((r) => msg(r, c))),
-      accept ? h('div', { class: 'cm-review' }, h('span', null, 'The agent says it’s done.'), h('div', { class: 'grow' }),
+      accept ? h('div', { class: 'cm-review' }, h('span', null, ['design', 'edits'].includes(c.context?.kind) ? 'The agent says it’s coded. The preview is off: this is your code now.' : 'The agent says it’s done.'), h('div', { class: 'grow' }),
         h('button', { class: 'btn primary', onclick: () => send([{ op: 'resolve', id: c.id, resolved: true, by: author() || null, at: now() }]) }, '✓ Looks good')) : null,
       name, reply,
       h('div', { class: 'cm-pop-foot' }, h('div', { class: 'grow' }), send1));
@@ -366,13 +447,21 @@ export function createComments(ctx) {
     openPop('thread', el, { id: c.id, pin, scope: scopeKey(c.anchor) });
   }
 
+  /** A task made from Design mode: the design changes it asks for. */
+  function editsBlock(list) {
+    const tok = (v) => { const t = /^\s*var\(\s*(--[\w-]+)/.exec(String(v || '')); return t ? '◆ ' + t[1].slice(2) : String(v ?? '').slice(0, 32); };
+    return h('div', { class: 'cm-edits' }, ...list.map((e) => h('div', null,
+      h('b', null, e.layer && e.layer !== e.element ? `${e.layer} · ${e.element}` : e.element), e.source?.file ? h('span', { class: 'muted' }, ' · ' + e.source.file.split('/').slice(-2).join('/')) : null,
+      h('ul', null, ...(e.changes || []).map((x) => h('li', null, h('span', { class: 'muted' }, x.prop + ' '), tok(x.from), ' → ', h('b', null, tok(x.to))))))));
+  }
   function taskChip(c) {
-    const st = c.resolved ? 'accepted' : c.task.status;
-    return h('span', { class: 'chip task-chip st-' + st, html: SPARK + `<span>${c.resolved ? 'Accepted' : TASK_LABEL[st] || st}</span>` });
+    const st = c.resolved ? 'accepted' : isSent(c) ? 'sent' : c.task.status;
+    const label = c.resolved ? 'Accepted' : st === 'sent' ? 'Sent' : TASK_LABEL[st] || st;
+    return h('span', { class: 'chip task-chip st-' + st, title: st === 'sent' ? `Sent ${ago(c.task.sent)}, waiting for the agent to pick it up` : null, html: SPARK + `<span>${label}</span>` });
   }
   /** Under a thread's header: where it was left, and on what ("Prototype · Your order · on “place”"). */
   function whereLine(c) {
-    const x = c.context && c.context.kind !== 'step' && c.context.kind !== 'flow' ? c.context : null;
+    const x = c.context && !['step', 'flow', 'edits', 'design'].includes(c.context.kind) ? c.context : null;
     const label = x && (x.target ? `“${x.target}”` : x.source?.components?.[0] ? `<${x.source.components[0]}>` : x.text ? `${x.tag} “${x.text.slice(0, 30)}”` : x.tag);
     return h('div', { class: 'cm-what muted', title: x ? [x.selector, x.source?.file].filter(Boolean).join('\n') : null },
       ...[placeOf(c.anchor, m()), label ? ' · on ' : null, label ? h('b', null, label) : null, x?.source?.file ? ' · ' + x.source.file.split('/').slice(-2).join('/') : null].filter(Boolean));
@@ -413,14 +502,18 @@ export function createComments(ctx) {
     const nOpen = store.comments.filter((c) => !c.resolved).length;
     const tasks = store.comments.filter((c) => c.task && !c.resolved);
     const nTodo = tasks.filter((c) => c.task.status === 'open' || c.task.status === 'working').length;
+    const unsent = tasks.filter((c) => c.task.status === 'open' && !c.task.sent);
+    const on = ctx.mp?.listening?.() || [];
     const seg = h('div', { class: 'seg full' }, ...[['open', `Open ${nOpen}`], ['agent', `Agent${tasks.length ? ' ' + tasks.length : ''}`], ['resolved', 'Resolved'], ['all', 'All']].map(([k, l]) =>
       h('button', { class: filter === k ? 'on' : '', onclick: () => { filter = k; paintPanel(); paintAll(); } }, l)));
-    const items = list.map((c) => h('button', { class: 'cm-item' + (c.resolved ? ' resolved' : '') + (pop && pop.id === c.id ? ' on' : ''), onclick: () => goTo(c) },
+    const items = list.map((c) => h('div', { class: 'cm-item' + (c.resolved ? ' resolved' : '') + (pop && pop.id === c.id ? ' on' : ''), role: 'button', tabindex: '0', onclick: () => goTo(c), onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); goTo(c); } } },
       h('div', { class: 'cm-item-head' }, h('span', { class: 'cm-num' }, String(numberOf(c))), h('b', null, c.author || 'Someone'), c.kind === 'agent' ? h('span', { class: 'chip info' }, 'agent') : null, h('span', { class: 'muted' }, ago(c.created)),
         h('div', { class: 'grow' }),
         c.task ? taskChip(c) : c.resolved ? h('span', { class: 'chip ok' }, 'Resolved') : null),
       h('p', null, c.text),
-      h('div', { class: 'cm-item-foot' }, h('span', { class: 'chip' }, placeOf(c.anchor, m())), c.replies?.length ? h('span', { class: 'muted' }, `${c.replies.length} ${c.replies.length === 1 ? 'reply' : 'replies'}`) : null)));
+      h('div', { class: 'cm-item-foot' }, h('span', { class: 'chip' }, placeOf(c.anchor, m())), c.replies?.length ? h('span', { class: 'muted' }, `${c.replies.length} ${c.replies.length === 1 ? 'reply' : 'replies'}`) : null,
+        h('div', { class: 'grow' }),
+        !ctx.static && sendable(c) && c.task?.status !== 'question' && !(c.task?.status === 'done') ? h('button', { class: 'btn ghost cm-send small', title: c.task ? 'Send this task to your agent now' : 'Make this a task and send it to your agent now', html: SPARK + '<span>Send</span>', onclick: (e) => { e.stopPropagation(); sendToAgent([c]); } }) : null)));
     let foot;
     if (backend.kind === 'live') {
       foot = h('footer', { class: 'cm-foot' }, h('p', { class: 'muted' }, 'Comments here are shared with everyone who has this link, and reach the owner on their own.'));
@@ -435,12 +528,16 @@ export function createComments(ctx) {
       foot = h('footer', { class: 'cm-foot' }, h('p', { class: 'muted' }, 'Saved to comments.json next to flowstage.json.'));
     }
     panel.append(...[
-      h('header', null, h('b', null, 'Comments'), h('div', { class: 'grow' }), h('button', { class: 'btn icon ghost', onclick: () => setOpen(false), html: '&times;', title: 'Close (C)' })),
+      h('header', null, h('b', null, 'Comments'), h('div', { class: 'grow' }),
+        h('button', { class: 'btn icon ghost cm-eye' + (pinsHidden ? ' off' : ''), onclick: () => setHidden(!pinsHidden), html: pinsHidden ? EYE_OFF : EYE, title: pinsHidden ? 'Show comments on the screens (Shift+C)' : 'Hide comments on the screens (Shift+C)', 'aria-pressed': String(pinsHidden) }),
+        h('button', { class: 'btn icon ghost', onclick: () => setOpen(false), html: '&times;', title: 'Close (C)' })),
+      pinsHidden ? h('p', { class: 'cm-hidden-note' }, h('i', { html: EYE_OFF }), h('span', null, 'Comments are hidden on the screens. Pick one below to see it. '), h('a', { href: '#', onclick: (e) => { e.preventDefault(); setHidden(false); } }, 'Show')) : null,
       h('p', { class: 'cm-hint' }, 'Click anywhere on a screen to leave a comment.', author() ? h('span', { class: 'muted' }, ` Commenting as ${author()}. `, h('a', { href: '#', onclick: (e) => { e.preventDefault(); renameMe(); } }, 'Change')) : null),
       h('div', { class: 'cm-filter' }, seg),
-      !ctx.static && (filter === 'agent' || nTodo) ? h('div', { class: 'cm-agent-hint' }, h('i', { html: SPARK }),
-        h('span', null, nTodo ? `${nTodo} task${nTodo === 1 ? '' : 's'} waiting. Tell your agent: ` : 'Pick “Ask agent” on a comment (or start with @agent), then tell your agent: ',
-          h('b', null, '“go through my comments”'))) : null,
+      !ctx.static ? h('div', { class: 'cm-agent-hint' + (on.length ? ' listening' : '') }, h('i', { html: SPARK }),
+        on.length ? h('span', null, h('b', null, `${on[0]} is listening.`), ' “Send to agent” reaches it right away.')
+          : h('span', null, 'No agent listening. To have “Send to agent” start it right away, tell your agent: ', h('b', null, '“listen for my comments”'), nTodo ? `. ${nTodo} task${nTodo === 1 ? '' : 's'} waiting.` : '.'),
+        unsent.length ? h('button', { class: 'btn small cm-send', html: SPARK + `<span>Send ${unsent.length}</span>`, title: 'Tasks made before Send existed: send them now', onclick: () => sendToAgent(unsent) }) : null) : null,
       h('div', { class: 'cm-list' }, ...(items.length ? items : [h('p', { class: 'muted cm-empty' }, filter === 'open' ? 'No open comments.' : filter === 'agent' ? 'No tasks for the agent.' : 'Nothing here.')])),
       foot].filter(Boolean));
   }
@@ -458,6 +555,15 @@ export function createComments(ctx) {
     const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' })), download: `${slug(m().name || 'flowstage')}-comments-${slug(author() || 'me')}.json` });
     document.body.append(a); a.click(); a.remove();
     ctx.toast('Downloaded. Send the file back; the owner merges it with flowstage comments import.');
+  }
+
+  /** Show or hide the pins on every screen (remembered). */
+  function setHidden(v) {
+    pinsHidden = !!v;
+    ctx.prefs.hideComments = pinsHidden;
+    ctx.savePrefs?.();
+    paintAll(); paintPanel(); ctx.renderTopbar();
+    ctx.toast(pinsHidden ? 'Comments hidden on the screens. Shift+C shows them.' : 'Comments shown.');
   }
 
   function setOpen(v) {
@@ -482,6 +588,10 @@ export function createComments(ctx) {
     closePop();
   }, true);
   window.addEventListener('resize', placePop);
+  // What the pointer is over in this document (an app's frame shows up as its IFRAME element).
+  let pointerOver = null;
+  document.addEventListener('pointerover', (e) => { pointerOver = e.target; }, true);
+  document.addEventListener('pointerleave', () => { pointerOver = null; });
   // On a published link, other people's comments come in every 30 s while the tab is open (no live events there).
   if (ctx.liveComments) {
     const poll = async () => {
@@ -496,6 +606,11 @@ export function createComments(ctx) {
 
   return {
     load, layer, paint: paintAll, rescale, panel, goTo, closePop, note,
+    /** For Design mode: a comment by id, whether comments have loaded, send ops, and say where a task went. */
+    find: (id) => store.comments.find((c) => c.id === id) || null,
+    loaded: () => loadedOnce,
+    apply: send,
+    sentToast,
     /** Comments on a flow step or a whole flow that are not pins (for the Flows panel's buttons). */
     countScope: (key) => store.comments.filter((c) => !c.resolved && scopeKey(c.anchor) === key).length,
     tasksWhere: (fn) => store.comments.filter((c) => c.task && !c.resolved && fn(c.anchor || {})).length,
@@ -505,6 +620,10 @@ export function createComments(ctx) {
     setAuthor(v) { setAuthor(v); paintPanel(); ctx.mp?.rename(); },
     reload: load,
     isOpen: () => open,
+    hidden: () => pinsHidden,
+    setHidden,
+    toggleHidden: () => setHidden(!pinsHidden),
+    eyeOff: EYE_OFF,
     setOpen,
     toggle: () => setOpen(!open),
     count: () => store.comments.filter((c) => !c.resolved).length,
@@ -512,10 +631,18 @@ export function createComments(ctx) {
     countWhere: (fn) => store.comments.filter((c) => !c.resolved && fn(c.anchor || {})).length,
     badge(n) { return n ? h('span', { class: 'cm-badge', title: `${n} open comment${n === 1 ? '' : 's'}`, html: BUBBLE + `<b>${n}</b>` }) : null; },
     icon: BUBBLE,
+    busy,
+    /** Run fn once the person has finished with the popover (now, if none is open). */
+    afterPop(fn) { if (busy()) afterPop = fn; else fn(); },
     /** A new view is mounting: its old layers go. */
     reset() { closePop(); layers.clear(); },
+    /** Someone arrived, left, or started or stopped listening: the panel says who's listening. */
+    onPeople: () => paintPanel(),
   };
 }
+
+/** Enter sends, Shift+Enter is a new line (and Enter while an IME is composing a character is the IME's). */
+const sendKey = (e) => e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229;
 
 function ago(iso) {
   const t = Date.parse(iso);

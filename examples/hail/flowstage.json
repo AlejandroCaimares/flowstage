@@ -1,0 +1,830 @@
+{
+  "name": "Hail",
+  "logo": "logo.svg",
+  "app": {
+    "url": "http://localhost:{port}",
+    "command": "npx vite --port {port} --strictPort",
+    "start": "#/rider"
+  },
+  "defaults": {
+    "device": "iphone-16",
+    "theme": "light",
+    "keyboard": true
+  },
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "prototype": {
+    "surfaces": [
+      {
+        "id": "rider",
+        "label": "Rider app",
+        "device": "iphone-16",
+        "fits": [
+          "phone"
+        ],
+        "path": "#/rider"
+      },
+      {
+        "id": "driver",
+        "label": "Driver app",
+        "device": "iphone-16",
+        "fits": [
+          "phone"
+        ],
+        "path": "#/driver"
+      }
+    ]
+  },
+  "tweaks": [
+    {
+      "key": "surge",
+      "label": "Surge pricing",
+      "type": "segmented",
+      "options": [
+        {
+          "value": "1",
+          "label": "1×"
+        },
+        {
+          "value": "1.4",
+          "label": "1.4×"
+        },
+        {
+          "value": "2",
+          "label": "2×"
+        }
+      ],
+      "default": "1",
+      "group": "Rider"
+    },
+    {
+      "key": "driversNearby",
+      "label": "Drivers nearby",
+      "type": "toggle",
+      "default": true,
+      "group": "Rider",
+      "help": "Off: requesting a ride ends in “No drivers nearby”."
+    },
+    {
+      "key": "eta",
+      "label": "Driver ETA (min)",
+      "type": "segmented",
+      "options": [
+        "2",
+        "3",
+        "6"
+      ],
+      "default": "3",
+      "group": "Driver"
+    },
+    {
+      "key": "navView",
+      "label": "Driving view",
+      "type": "segmented",
+      "options": [
+        {
+          "value": "follow",
+          "label": "3D follow"
+        },
+        {
+          "value": "overview",
+          "label": "Overview"
+        }
+      ],
+      "default": "follow",
+      "group": "Driver",
+      "help": "Third-person camera that follows the car, or the bird’s-eye route."
+    },
+    {
+      "key": "autoExpire",
+      "label": "Offer times out on its own",
+      "type": "toggle",
+      "default": false,
+      "group": "Driver",
+      "help": "Off by default so flows stay deterministic."
+    },
+    {
+      "type": "button",
+      "label": "Let the offer expire",
+      "cmd": "expireOffer",
+      "on": "driver",
+      "group": "Events"
+    },
+    {
+      "type": "button",
+      "label": "Send the offer again",
+      "cmd": "resendOffer",
+      "on": "driver",
+      "group": "Events"
+    },
+    {
+      "type": "button",
+      "label": "Reset trip",
+      "cmd": "resetTrip",
+      "on": "rider",
+      "group": "Events"
+    }
+  ],
+  "screens": [
+    {
+      "id": "r-home",
+      "title": "Home",
+      "number": "R1",
+      "path": "#/rider?phase=home",
+      "notes": "Nearby cars on the map. **Tap “Where to?”** to start a trip.",
+      "links": [
+        {
+          "to": "r-search",
+          "target": "where-to"
+        }
+      ]
+    },
+    {
+      "id": "r-search",
+      "title": "Search destination",
+      "number": "R2",
+      "path": "#/rider?phase=search&query=Dolo",
+      "notes": "Results filter as the rider types. **Tap a place** to continue.",
+      "links": [
+        {
+          "to": "r-choose",
+          "target": "result-1"
+        }
+      ]
+    },
+    {
+      "id": "r-choose",
+      "title": "Choose a ride",
+      "number": "R3",
+      "path": "#/rider?phase=choose",
+      "notes": "Route preview plus three ride types. **Premium** is the faster pick.",
+      "links": [
+        {
+          "to": "r-requesting",
+          "target": "request"
+        },
+        {
+          "to": "r-nodrivers",
+          "target": "request",
+          "label": "No drivers",
+          "style": "dashed"
+        }
+      ]
+    },
+    {
+      "id": "r-requesting",
+      "title": "Finding your driver",
+      "number": "R4",
+      "path": "#/rider?phase=requesting&online=1",
+      "notes": "The request is live. **The driver’s phone rings** at the same moment.",
+      "links": [
+        {
+          "to": "r-matched",
+          "label": "Driver accepts",
+          "style": "dashed"
+        }
+      ]
+    },
+    {
+      "id": "r-matched",
+      "title": "Driver on the way",
+      "number": "R5",
+      "path": "#/rider?phase=arriving&online=1&p=0.55",
+      "notes": "Driver card, plate, ETA and a **car moving along the route**.",
+      "links": [
+        {
+          "to": "r-arrived",
+          "label": "Driver arrives",
+          "style": "dashed"
+        },
+        {
+          "to": "r-cancelled",
+          "target": "cancel-trip",
+          "label": "Cancel",
+          "style": "muted"
+        }
+      ]
+    },
+    {
+      "id": "r-arrived",
+      "title": "Driver arrived",
+      "number": "R6",
+      "path": "#/rider?phase=arrived&online=1",
+      "notes": "A **trip PIN** confirms the right rider gets in.",
+      "links": [
+        {
+          "to": "r-intrip",
+          "label": "Driver starts trip",
+          "style": "dashed"
+        }
+      ]
+    },
+    {
+      "id": "r-intrip",
+      "title": "On trip",
+      "number": "R7",
+      "path": "#/rider?phase=intrip&online=1&p=0.5",
+      "notes": "Progress bar, ETA, share trip and safety.",
+      "links": [
+        {
+          "to": "r-complete",
+          "label": "Driver completes trip",
+          "style": "dashed"
+        }
+      ]
+    },
+    {
+      "id": "r-complete",
+      "title": "Arrived + rate",
+      "number": "R8",
+      "path": "#/rider?phase=complete&online=1&rating=5&tip=2",
+      "tag": "End",
+      "tagTone": "ok",
+      "notes": "Fare receipt, **star rating and tip** in one screen."
+    },
+    {
+      "id": "r-nodrivers",
+      "title": "No drivers nearby",
+      "number": "E1",
+      "path": "#/rider?phase=nodrivers",
+      "tag": "Edge case",
+      "tagTone": "warn",
+      "notes": "Shown when **Drivers nearby** is off in Tweaks."
+    },
+    {
+      "id": "r-cancelled",
+      "title": "Trip cancelled",
+      "number": "E2",
+      "path": "#/rider?phase=cancelled&online=1",
+      "tag": "Edge case",
+      "tagTone": "warn",
+      "notes": "Cancelling after a match carries a **$5 fee**, shown to both people."
+    },
+    {
+      "id": "d-offline",
+      "title": "Offline",
+      "number": "D1",
+      "path": "#/driver?online=0",
+      "notes": "**Go online** to start receiving requests.",
+      "links": [
+        {
+          "to": "d-waiting",
+          "target": "go-online"
+        }
+      ]
+    },
+    {
+      "id": "d-waiting",
+      "title": "Online, waiting",
+      "number": "D2",
+      "path": "#/driver?online=1",
+      "notes": "Demand heat is shaded red on the map. Earnings for the day below.",
+      "links": [
+        {
+          "to": "d-offer",
+          "label": "Rider requests",
+          "style": "dashed"
+        }
+      ]
+    },
+    {
+      "id": "d-offer",
+      "title": "Incoming offer",
+      "number": "D3",
+      "path": "#/driver?phase=requesting&online=1",
+      "notes": "Earnings, pickup distance and a **countdown ring**. Accept or decline.",
+      "links": [
+        {
+          "to": "d-toPickup",
+          "target": "accept"
+        },
+        {
+          "to": "d-missed",
+          "label": "Offer expires",
+          "style": "dashed"
+        }
+      ]
+    },
+    {
+      "id": "d-toPickup",
+      "title": "Heading to pickup",
+      "number": "D4",
+      "path": "#/driver?phase=arriving&online=1&p=0.55",
+      "notes": "Route to the rider, message and call.",
+      "links": [
+        {
+          "to": "d-atPickup",
+          "target": "arrived"
+        }
+      ]
+    },
+    {
+      "id": "d-atPickup",
+      "title": "At pickup",
+      "number": "D5",
+      "path": "#/driver?phase=arrived&online=1",
+      "notes": "Driver types the rider’s **PIN** on the keyboard; Start trip stays locked until it matches.",
+      "links": [
+        {
+          "to": "d-inTrip",
+          "target": "start-trip"
+        }
+      ]
+    },
+    {
+      "id": "d-inTrip",
+      "title": "Driving to drop-off",
+      "number": "D6",
+      "path": "#/driver?phase=intrip&online=1&p=0.5",
+      "notes": "Turn-by-turn banner on top.",
+      "links": [
+        {
+          "to": "d-complete",
+          "target": "end-trip"
+        }
+      ]
+    },
+    {
+      "id": "d-complete",
+      "title": "Trip earnings",
+      "number": "D7",
+      "path": "#/driver?phase=complete&online=1&tip=2",
+      "tag": "End",
+      "tagTone": "ok",
+      "notes": "What the driver earned, including the **rider’s tip**. Rate the rider."
+    },
+    {
+      "id": "d-missed",
+      "title": "Offer expired",
+      "number": "E3",
+      "path": "#/driver?phase=requesting&online=1&offer=expired",
+      "tag": "Edge case",
+      "tagTone": "warn",
+      "notes": "The rider keeps searching and the offer goes out again."
+    },
+    {
+      "id": "d-cancelled",
+      "title": "Rider cancelled",
+      "number": "E4",
+      "path": "#/driver?phase=cancelled&online=1",
+      "tag": "Edge case",
+      "tagTone": "warn",
+      "notes": "The fee is added to earnings automatically."
+    }
+  ],
+  "canvas": {
+    "sections": [
+      {
+        "title": "Request a ride",
+        "note": "Rider app, iPhone 16",
+        "screens": [
+          "r-home",
+          "r-search",
+          "r-choose",
+          "r-requesting",
+          "r-matched",
+          "r-arrived",
+          "r-intrip",
+          "r-complete"
+        ]
+      },
+      {
+        "title": "Take the job",
+        "note": "Driver app, iPhone 16",
+        "screens": [
+          "d-offline",
+          "d-waiting",
+          "d-offer",
+          "d-toPickup",
+          "d-atPickup",
+          "d-inTrip",
+          "d-complete"
+        ]
+      },
+      {
+        "title": "Edge cases",
+        "note": "Both apps",
+        "screens": [
+          "r-nodrivers",
+          "r-cancelled",
+          "d-missed",
+          "d-cancelled"
+        ]
+      }
+    ],
+    "gap": 110
+  },
+  "flowDefaults": {
+    "hold": 1800
+  },
+  "flows": [
+    {
+      "id": "ride",
+      "group": "Happy path",
+      "title": "Hail a ride, rider + driver",
+      "blurb": "One trip, both phones. The rider requests, the driver accepts, picks up, drops off, and both rate.",
+      "surfaces": [
+        {
+          "id": "rider",
+          "device": "iphone-16",
+          "path": "#/rider"
+        },
+        {
+          "id": "driver",
+          "device": "iphone-16",
+          "path": "#/driver"
+        }
+      ],
+      "steps": [
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Opens Hail",
+          "say": "Maya is on 412 Divisadero St. The driver, Daniel, is offline.",
+          "hold": 1600
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Taps “Where to?”",
+          "do": {
+            "tap": "where-to"
+          }
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Searches Dolores Park",
+          "do": {
+            "type": "dest-input",
+            "text": "Dolores",
+            "delay": 90
+          }
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Picks the destination",
+          "do": {
+            "tap": "result-1"
+          }
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Chooses Premium",
+          "say": "Route preview, price and ETA per ride type.",
+          "do": {
+            "tap": "ride-premium"
+          }
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Goes online",
+          "say": "Daniel starts accepting requests.",
+          "do": {
+            "tap": "go-online"
+          },
+          "hold": 2000
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Requests the ride",
+          "do": {
+            "tap": "request"
+          },
+          "hold": 2200
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Sees the offer",
+          "say": "The request lands on the driver’s phone **instantly**: earnings, distance and a 15s countdown.",
+          "do": {
+            "point": "accept"
+          },
+          "hold": 2600
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Accepts",
+          "do": {
+            "tap": "accept"
+          },
+          "hold": 2600
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Sees the match",
+          "say": "The rider gets Daniel’s card, plate and a **live car on the map**.",
+          "do": {
+            "point": "cancel-trip"
+          },
+          "hold": 4500
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Arrives at pickup",
+          "do": {
+            "tap": "arrived"
+          },
+          "hold": 2400
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Gets the PIN",
+          "say": "“Daniel has arrived”. Maya reads her trip PIN to the driver.",
+          "do": {
+            "point": "cancel-trip"
+          },
+          "hold": 2200
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Taps the PIN field",
+          "say": "The iOS number pad slides up and the sheet lifts above it.",
+          "do": {
+            "tap": "pin-field"
+          },
+          "hold": 1600
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Types Maya’s PIN",
+          "say": "**Start trip unlocks only when the PIN matches**, and Maya’s phone shows it verified.",
+          "do": [
+            {
+              "tap": "key-4"
+            },
+            {
+              "tap": "key-8"
+            },
+            {
+              "tap": "key-1"
+            },
+            {
+              "tap": "key-7"
+            }
+          ],
+          "hold": 2600
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Starts the trip",
+          "do": {
+            "tap": "start-trip"
+          },
+          "hold": 4500
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Completes the trip",
+          "do": {
+            "tap": "end-trip"
+          },
+          "hold": 2400
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Rates five stars",
+          "do": {
+            "tap": "star-5"
+          }
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Adds a $2 tip",
+          "say": "The tip appears in the driver’s earnings.",
+          "do": {
+            "tap": "tip-2"
+          },
+          "hold": 2200
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Finishes",
+          "do": {
+            "tap": "rate-done"
+          }
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Rates Maya",
+          "say": "Earnings include the tip.",
+          "do": {
+            "tap": "d-star-5"
+          }
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Finishes",
+          "say": "Both closed the trip. Daniel is back online for the next one.",
+          "do": {
+            "tap": "driver-done"
+          },
+          "hold": 2400
+        }
+      ]
+    },
+    {
+      "id": "expire",
+      "group": "Edge cases",
+      "title": "Offer expires, then is re-sent",
+      "blurb": "The driver misses the first offer; the rider keeps searching.",
+      "surfaces": [
+        {
+          "id": "rider",
+          "device": "iphone-16",
+          "path": "#/rider?phase=choose&online=1&live=1"
+        },
+        {
+          "id": "driver",
+          "device": "iphone-16",
+          "path": "#/driver?phase=choose&online=1&live=1"
+        }
+      ],
+      "steps": [
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Requests Premium",
+          "do": {
+            "tap": "request"
+          },
+          "hold": 2000
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Offer arrives",
+          "hold": 2000
+        },
+        {
+          "on": "driver",
+          "who": "System",
+          "title": "The countdown runs out",
+          "say": "The driver didn’t respond in time.",
+          "do": {
+            "cmd": "expireOffer"
+          },
+          "hold": 2400
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Keeps searching",
+          "say": "Nothing changes for the rider. **No error.**",
+          "hold": 2000
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Dismisses the notice",
+          "do": {
+            "tap": "missed-ok"
+          }
+        },
+        {
+          "on": "driver",
+          "who": "System",
+          "title": "Offer is sent again",
+          "do": {
+            "cmd": "resendOffer"
+          },
+          "hold": 2200
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Accepts this time",
+          "do": {
+            "tap": "accept"
+          },
+          "hold": 3000
+        }
+      ]
+    },
+    {
+      "id": "cancel",
+      "group": "Edge cases",
+      "title": "Rider cancels after the match",
+      "blurb": "Both phones show the cancellation and the fee.",
+      "surfaces": [
+        {
+          "id": "rider",
+          "device": "iphone-16",
+          "path": "#/rider?phase=arriving&online=1&p=0.55&live=1"
+        },
+        {
+          "id": "driver",
+          "device": "iphone-16",
+          "path": "#/driver?phase=arriving&online=1&p=0.55&live=1"
+        }
+      ],
+      "steps": [
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Driver is on the way",
+          "hold": 1600
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Heading to pickup",
+          "hold": 1600
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Cancels the trip",
+          "do": {
+            "tap": "cancel-trip"
+          },
+          "hold": 2600
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Is told right away",
+          "say": "A **$5 fee** is added to earnings.",
+          "hold": 2400
+        },
+        {
+          "on": "driver",
+          "who": "Driver",
+          "title": "Goes back online",
+          "do": {
+            "tap": "driver-cancel-ok"
+          }
+        },
+        {
+          "on": "rider",
+          "who": "Rider",
+          "title": "Closes the notice",
+          "do": {
+            "tap": "cancel-done"
+          },
+          "hold": 2000
+        }
+      ]
+    },
+    {
+      "id": "no-drivers",
+      "group": "Edge cases",
+      "title": "No drivers nearby",
+      "blurb": "Runs with **Drivers nearby** off.",
+      "tweaks": {
+        "driversNearby": false
+      },
+      "surfaces": [
+        {
+          "id": "rider",
+          "device": "iphone-16",
+          "path": "#/rider?phase=choose&live=1"
+        }
+      ],
+      "steps": [
+        {
+          "who": "Rider",
+          "title": "Requests a ride",
+          "do": {
+            "tap": "request"
+          },
+          "hold": 2400
+        },
+        {
+          "who": "Rider",
+          "title": "Sees the empty state",
+          "say": "A clear dead end with one way forward.",
+          "hold": 2000
+        },
+        {
+          "who": "Rider",
+          "title": "Tries again",
+          "do": {
+            "tap": "retry"
+          },
+          "hold": 1800
+        }
+      ]
+    }
+  ]
+}

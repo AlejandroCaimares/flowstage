@@ -48,6 +48,9 @@ export function tweaksPanel(ctx, onClose) {
   const parseLike = (s, opts) => { const o = opts.find((x) => String(optValue(x)) === s); return o === undefined ? s : optValue(o); };
 
   function rebuild() {
+    // Rebuilding closes an open <select> menu: wait until it's done.
+    const a = document.activeElement;
+    if (a && a.tagName === 'SELECT' && el.contains(a)) { a.addEventListener('blur', rebuild, { once: true }); return; }
     el.innerHTML = '';
     const list = ctx.manifest.tweaks || [];
     const groups = new Map();

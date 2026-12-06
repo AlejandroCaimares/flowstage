@@ -58,6 +58,15 @@ export function applyOp(store, op) {
       c.task = { ...c.task, status: op.status, by: op.by || null, at: op.at || new Date().toISOString() };
       return true;
     }
+    case 'send': {
+      // "Send to agent": the comment becomes a task (if it isn't one) and goes on the agent's list now.
+      // An agent waiting with `flowstage wait` wakes up for it.
+      const c = find(op.id);
+      if (!c || c.resolved) return false;
+      if (c.task && c.task.status === 'open' && c.task.sent) return false;
+      c.task = { ...(c.task || { to: op.to || 'agent' }), status: 'open', sent: op.at || new Date().toISOString(), sentBy: op.by || null };
+      return true;
+    }
     case 'edit': {
       const c = find(op.parent || op.id);
       if (!c) return false;
@@ -101,6 +110,8 @@ export const opsFile = (ops, meta = {}) => ({ flowstage: 'comments', version: 1,
 
 export const TASK_STATUS = ['open', 'working', 'question', 'done'];
 export const TASK_LABEL = { open: 'To do', working: 'Working', question: 'Question', done: 'Done · review' };
+/** Sent to the agent and not picked up yet. */
+export const isSent = (c) => !!(c && c.task && !c.resolved && c.task.status === 'open' && c.task.sent);
 
 /** "@claude make this orange" → { to: 'claude', text: 'make this orange' }; "@agent …" → to: 'agent'. Names: the agents to recognise. */
 export function mentionOf(text, names = []) {

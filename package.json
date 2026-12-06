@@ -12,7 +12,7 @@
     "bridge",
     "launcher",
     "templates",
-    "docs",
+    "docs/manifest.md",
     "skills",
     "LICENSE",
     "examples/barista/app",

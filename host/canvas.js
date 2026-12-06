@@ -54,14 +54,19 @@ export function mountCanvas(root, ctx, route) {
           inspect: (x, y) => (!pictures && f.bridge ? f.rpc('inspect', { x, y }, 1500) : null),
           epoch: () => `${picEpoch}:${pictures ? (cards.get(id)?.rects ? 1 : 0) : f.bridge ? 1 : 0}`,
           anchor: () => ({ view: 'canvas', screen: id }), match: (c) => c.anchor.view !== 'flow' && c.anchor.screen === id }));
+      if (!pictures) pins.append(ctx.design.layer(f, { anchor: () => ({ view: 'canvas', screen: id }), name: () => sc.title || sc.id })); // live frames only: a picture has nothing to select
       frameBox.append(pins);
       const card = h('div', { class: 'cv-card', 'data-id': id, style: `width:${f.outerW}px` },
         h('div', { class: 'cv-title' }, h('span', { class: 'n' }, sc.number ?? String(n)), h('b', null, sc.title || sc.id),
           sc.tag ? h('span', { class: 'chip ' + (sc.tagTone || '') }, sc.tag) : null),
         frameBox,
         sc.notes ? h('div', { class: 'cv-notes', html: md(sc.notes) }) : null);
-      card.addEventListener('dblclick', () => ctx.comments.isOpen() || ctx.go('#/prototype?screen=' + encodeURIComponent(id) + '&solo=auto'));
-      card.addEventListener('click', () => select(id));
+      // Designing, a click selects layers (on the screen) and never leaves the Canvas.
+      card.addEventListener('dblclick', () => ctx.comments.isOpen() || ctx.design?.isOpen() || ctx.go('#/prototype?screen=' + encodeURIComponent(id) + '&solo=auto'));
+      card.addEventListener('click', () => {
+        select(id);
+        if (ctx.design?.isOpen() && pictures) ctx.toast('This Canvas shows pictures ("render": "image"), so there are no layers to select. Design on the Prototype or Flow tab.', 'info', 6000);
+      });
       row.append(card);
       cards.set(id, { el: card, frame: f, screen: sc, mounted: false, pic });
       if (!pictures) ctx.live.add(f);
@@ -84,7 +89,7 @@ export function mountCanvas(root, ctx, route) {
     zoomLabel.textContent = Math.round(z * 100) + '%';
     ctx.prefs.zoom.canvas = { z, tx, ty }; ctx.savePrefs();
     mountVisible();
-    ctx.comments.rescale();
+    ctx.comments.rescale(); ctx.design.rescale();
   }
   function zoomAt(nz, cx, cy) {
     nz = Math.min(2, Math.max(0.05, nz));
@@ -263,7 +268,8 @@ export function mountCanvas(root, ctx, route) {
     tgl('Arrows', 'canvasArrows'), tgl('Notes', 'canvasNotes'),
     pictures && !ctx.static && !ctx.guest ? h('button', { class: 'btn ghost', title: 'Take every picture again (after the app changed)', onclick: () => fetch('__fs/shots/clear', { method: 'POST' }) }, 'Retake') : null,
     h('span', { class: 'sep' }),
-    h('span', { class: 'muted' }, `${cards.size} screens · double-click opens one in Prototype`)));
+    h('span', { class: 'muted cv-hint' }, `${cards.size} screens · double-click opens one in Prototype`),
+    h('span', { class: 'muted cv-hint-ds' }, `${cards.size} screens · click a layer to design it · pinch or ⌘-scroll to zoom`)));
 
   apply();
   requestAnimationFrame(() => {

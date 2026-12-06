@@ -22,7 +22,7 @@ const cookieOf = (req, name) => {
   const m = (req.headers.get('cookie') || '').match(new RegExp('(?:^|;\\s*)' + name + '=([^;]+)'));
   return m ? decodeURIComponent(m[1]) : null;
 };
-const OPS = ['add', 'reply', 'resolve', 'task', 'edit', 'delete'];
+const OPS = ['add', 'reply', 'resolve', 'task', 'send', 'edit', 'delete'];
 const MAX_BODY = 64 * 1024;
 const opKey = () => 'ops/' + Date.now().toString(36).padStart(9, '0') + '-' + Math.random().toString(36).slice(2, 8);
 

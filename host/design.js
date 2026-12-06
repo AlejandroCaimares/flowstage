@@ -1,0 +1,1090 @@
+// Design mode: select any layer of a live screen (on the screen, or in the Layers panel) and change it in a
+// Figma-style Design panel: auto layout, size, appearance, typography, fill, stroke and effects, with the app's own
+// tokens (its CSS custom properties) or values typed by hand.
+//
+// Every change is a PREVIEW: the bridge lays it over the running app (a stylesheet, and text swaps). Nothing is
+// written to the app's code. "Send to agent" turns the changes into one task, and the agent writes them into the
+// code, in whatever language and framework the app is built with. When it says it's done, the preview turns off so
+// the person reviews the real code; "Looks good" clears the changes.
+//
+// Panel layout after FigCraft's (github.com/storytold/figcraft, MIT/Apache-2.0): 40 px section headers, 24 px fields
+// with a lead you drag to scrub, two equal columns and a 24 px button slot at each row's end.
+//
+// Storage: .flowstage/edits.json (dev server only). Change = {
+//   id, selector, scope: 'all' | 'screen', route, path, label, target, within, source, anchor, rect, device, theme,
+//   author, created, updated, task?: comment id once sent,
+//   props: { 'css-property' | 'text': { from, to } }   // to may be "var(--token)"
+// }
+import { h, debounce } from './util.js';
+import { onAnyReady, onAnyEvent } from './frame.js';
+import { newId, placeOf, hashOf } from './comments-core.js';
+import { I } from './design-icons.js';
+
+const varName = (v) => { const m = /^\s*var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)\s*$/.exec(String(v || '')); return m ? m[1] : null; };
+const short = (name) => String(name).replace(/^--/, '');
+const clear = (c) => !c || c === 'transparent' || /^rgba\([^)]*,\s*0\)$/.test(c.replace(/\s+/g, ' '));
+
+// What each property takes: the kind of token that fits it, and how a bare number is read.
+const KIND = {
+  color: 'color', 'background-color': 'color', 'border-color': 'color',
+  'font-size': 'length', 'letter-spacing': 'length', 'line-height': 'lineh', gap: 'length', 'border-width': 'length', 'border-radius': 'length',
+  'padding-top': 'length', 'padding-right': 'length', 'padding-bottom': 'length', 'padding-left': 'length', width: 'length', height: 'length',
+  'font-weight': 'number', opacity: 'number', 'font-family': 'font', 'box-shadow': 'shadow',
+};
+const TOKEN_KINDS = { color: ['color'], length: ['length'], lineh: ['number', 'length'], number: ['number'], font: ['font', 'other'], shadow: ['shadow', 'other'] };
+// Name hints: tokens whose name fits the property are listed first.
+const HINT = {
+  color: /text|fg|foreground|content|ink|on-|color/, 'background-color': /bg|background|surface|fill|canvas|layer|card|color/, 'border-color': /border|stroke|line|outline|divider|color/,
+  'font-size': /font|text|size|type|heading|body|caption/, 'line-height': /line|leading|height/, 'letter-spacing': /letter|tracking|spacing/,
+  'font-weight': /weight|font/, 'font-family': /font|family|type/, gap: /space|spacing|gap|size/, 'border-radius': /radius|round|corner|shape/, 'border-width': /border|stroke|width/,
+  'box-shadow': /shadow|elev/, opacity: /opacity|alpha/, width: /size|width|space/, height: /size|height|space/,
+};
+['padding-top', 'padding-right', 'padding-bottom', 'padding-left'].forEach((p) => { HINT[p] = /space|spacing|pad|inset|gap|size/; });
+const START = ['flex-start', 'start', 'normal', 'left', 'stretch', 'baseline', 'self-start'];
+const END = ['flex-end', 'end', 'right', 'self-end'];
+const pos3 = (v) => (END.includes(v) ? 2 : v === 'center' ? 1 : START.includes(v) || !v ? 0 : -1);
+const FLEX3 = ['flex-start', 'center', 'flex-end'];
+
+export function createDesign(ctx) {
+  let open = false;
+  let edits = [];
+  let sel = null;          // { L, snap }
+  let past = [], future = [], lastKey = null, lastT = 0;
+  let tokenCache = new Map(); // iframe -> { theme, list }
+  let tokPop = null;
+  let note = '';
+  let fourSides = false;   // padding: one field per side
+  const overlays = new Set();
+  const clientId = newId('ds');
+  const enabled = () => !ctx.static && !ctx.guest;
+
+  // ---------- storage ----------
+  async function load() {
+    if (!enabled()) return;
+    try { edits = (await (await fetch('__fs/edits', { cache: 'no-store' })).json()).edits || []; }
+    catch { edits = []; }
+    tidy();
+    push(); paint();
+  }
+  const save = debounce(async () => {
+    if (!enabled()) return;
+    try {
+      const r = await fetch('__fs/edits', { method: 'POST', body: JSON.stringify({ edits, from: clientId }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not save the design changes. Restart flowstage dev if it was started before Design mode existed.');
+    } catch (e) { ctx.toast(e.message, 'error', 6000); }
+  }, 250);
+
+  // ---------- where a change stands ----------
+  // draft: a preview, not in code · sent: the agent has it (to do, working, or asking) · done: the agent says it's in the code
+  function statusOf(e) {
+    if (!e.task) return 'draft';
+    const c = ctx.comments?.find(e.task);
+    if (!c) return 'draft';
+    if (c.resolved) return 'accepted';
+    return c.task?.status === 'done' ? 'done' : c.task?.status === 'question' ? 'question' : c.task?.status === 'working' ? 'working' : 'sent';
+  }
+  /** Shown over the app: drafts and changes the agent hasn't finished. Once it's done, the person sees the code. */
+  const shows = (e) => !['done', 'accepted'].includes(statusOf(e));
+  const drafts = () => edits.filter((e) => statusOf(e) === 'draft');
+  const nProps = (list) => list.reduce((a, e) => a + Object.keys(e.props).length, 0);
+
+  /** Accepted ("Looks good"): the code has them, the changes go. A deleted task: its changes are drafts again. */
+  function tidy() {
+    if (!ctx.comments?.loaded()) return false;
+    let changed = false;
+    edits = edits.filter((e) => {
+      if (!e.task) return true;
+      const c = ctx.comments.find(e.task);
+      if (!c) { delete e.task; changed = true; return true; }
+      if (c.resolved) { changed = true; return false; }
+      return true;
+    });
+    return changed;
+  }
+
+  // ---------- the preview in every app on stage ----------
+  const payload = () => edits.filter(shows).map((e) => ({ id: e.id, selector: e.selector, scope: e.scope, route: e.route, props: e.props }));
+  function push() {
+    const p = payload();
+    return Promise.all([...ctx.live].filter((f) => f.bridge && f.iframe?.isConnected).map((f) => sendTo(f, p)));
+  }
+  /** Give one app the changes; its badge says how many show there. */
+  function sendTo(f, p = payload()) {
+    return f.rpc('editSet', { edits: p }, 3000).then((r) => {
+      const L = overlayOf(f);
+      if (L && r) { L.applied = r.applied || 0; paintBadge(L); }
+    }).catch(() => {});
+  }
+  onAnyReady((f) => {
+    if (ctx.route?.name === 'capture' || !enabled()) return; // pictures show the code, not previews
+    sendTo(f);
+    const L = overlayOf(f);
+    if (open && L) { f.rpc('editMode', { on: true }).catch(() => {}); treeSoon(); checkBridge(L); }
+    if (sel && sel.L.f === f) reselect();
+  });
+  onAnyEvent((f, m) => {
+    const L = overlayOf(f);
+    if (!L) return;
+    if (m.event === 'editRects') paintRects(L, m);
+    if (m.event === 'edits') { L.applied = m.applied || 0; paintBadge(L); }
+    if (m.event === 'editTree' && tree.L === L) treeSoon();
+  });
+  // An app can load its own copy of the bridge (a file in its public folder). An old copy can't do Layers.
+  const BRIDGE_DESIGN = 2;
+  const stale = (L) => !!(L && L.f.bridge && !((L.f.info?.design || 0) >= BRIDGE_DESIGN));
+  const warned = new Set();
+  function checkBridge(L) {
+    if (!open || !stale(L)) return;
+    const k = L.f.device.id + ':' + (L.opts.name ? L.opts.name() : '');
+    if (warned.has(k)) return;
+    warned.add(k);
+    ctx.toast(`${nameOf(L)} loads an older copy of the Flowstage bridge, so its layers can’t be selected. Copy bridge/flowstage-bridge.js from Flowstage into the app again (where its old copy is) and reload.`, 'error', 9000);
+  }
+  const overlayOf = (f) => [...overlays].find((L) => L.f === f && L.el.isConnected) || null;
+  const live = () => [...overlays].filter((L) => L.el.isConnected);
+
+  // ---------- overlays: one over each live screen ----------
+  /**
+   * opts: { anchor: () => where a change made here is (as a comment anchor), name?: () => what the Layers panel calls
+   *         this screen, enabled?: () => bool, why?: string, wheel?: forward the wheel to the app (Prototype, Flow) }
+   */
+  function layer(f, opts = {}) {
+    const d = f.device;
+    const el = h('div', { class: 'ds-layer', style: `width:${d.w}px;height:${d.h}px` });
+    const hov = h('div', { class: 'ds-box hov', hidden: true });
+    const tag = h('span', { class: 'ds-tag' });
+    const box = h('div', { class: 'ds-box sel', hidden: true }, tag);
+    const badge = h('button', { class: 'ds-badge', hidden: true, title: 'This screen shows design changes that are not in your code yet. Click to see them.', onclick: (e) => { e.stopPropagation(); setOpen(true); } });
+    el.append(hov, box, badge);
+    const L = { f, el, opts, hov, box, tag, badge, applied: 0, open: new Set(), closed: new Set() };
+    overlays.add(L);
+
+    const pt = (e) => { const b = el.getBoundingClientRect(); return { x: Math.round(((e.clientX - b.left) / b.width) * d.w), y: Math.round(((e.clientY - b.top) / b.height) * d.h) }; };
+    let next = null, busy = false;
+    const hover = async () => {
+      busy = true;
+      while (next) { const p = next; next = null; await f.rpc('editHover', p, 1500).catch(() => {}); }
+      busy = false;
+    };
+    el.addEventListener('pointermove', (e) => { if (!open || !f.bridge || (opts.enabled && !opts.enabled())) return; next = pt(e); if (!busy) hover(); });
+    el.addEventListener('pointerleave', () => { next = null; hov.hidden = true; if (open && f.bridge) f.rpc('editHover', {}).catch(() => {}); });
+    el.addEventListener('pointerdown', (e) => { if (open) e.stopPropagation(); }); // not a canvas pan
+    el.addEventListener('click', async (e) => {
+      if (!open) return;
+      e.stopPropagation(); e.preventDefault();
+      if (opts.enabled && !opts.enabled()) return ctx.toast(opts.why || 'Pause first to design.');
+      if (!f.bridge) return ctx.toast('This app has no Flowstage bridge, so there is nothing to select. Load the bridge in the app to design on it.', 'error', 6000);
+      const snap = await f.rpc('editPick', pt(e), 3000).catch(() => null);
+      if (snap && snap.canvas) return ctx.toast('This app draws on a canvas: there are no layers to select here.', 'info', 5000);
+      L.closed.clear(); // the tree opens down to what was clicked
+      select(L, snap);
+    });
+    el.addEventListener('dblclick', (e) => {
+      if (!open) return;
+      e.stopPropagation();
+      // Double-click text: straight to its content.
+      setTimeout(() => { const t = panel.querySelector('textarea[data-prop="text"]'); if (t) { t.focus(); t.select(); } }, 60);
+    });
+    el.addEventListener('wheel', (e) => {
+      if (!open || !opts.wheel || !f.bridge || e.ctrlKey || e.metaKey) return; // a pinch zooms the stage
+      e.preventDefault();
+      f.rpc('editWheel', { ...pt(e), dx: e.deltaX, dy: e.deltaY }).catch(() => {});
+    }, { passive: false });
+    syncOverlay(L);
+    if (open) treeSoon();
+    return el;
+  }
+
+  function scaleOf(L) { const b = L.el.getBoundingClientRect(); return b.width ? L.f.device.w / b.width : 1; }
+  function place(boxEl, r, k) {
+    if (!r || (!r.w && !r.h)) { boxEl.hidden = true; return; }
+    boxEl.hidden = false;
+    boxEl.style.cssText = `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;--k:${k}`;
+  }
+  function paintRects(L, m) {
+    if (!open) { L.hov.hidden = L.box.hidden = true; return; }
+    const k = scaleOf(L);
+    place(L.hov, m.hov, k);
+    if (sel && sel.L === L && m.sel) {
+      place(L.box, m.sel, Math.min(k, 3));
+      L.tag.textContent = `${Math.round(m.sel.w)} × ${Math.round(m.sel.h)}`;
+    } else L.box.hidden = true;
+  }
+  function paintBadge(L) {
+    const n = L.applied || 0;
+    L.badge.hidden = !n;
+    L.badge.style.setProperty('--k', Math.min(1.25, scaleOf(L))); // zoomed far out (Canvas), it shrinks with the screen
+    L.badge.innerHTML = `${I.design}<span>${n} design ${n === 1 ? 'change' : 'changes'} · preview, not in code</span>`;
+  }
+  function syncOverlay(L) {
+    L.el.classList.toggle('on', open);
+    if (!open) L.hov.hidden = L.box.hidden = true;
+    paintBadge(L);
+  }
+
+  // ---------- selection ----------
+  function select(L, snap) {
+    closeTokens();
+    if (sel && sel.L !== L && sel.L.f.bridge) sel.L.f.rpc('editClear').catch(() => {});
+    for (const x of overlays) if (x !== L) x.box.hidden = true;
+    sel = snap ? { L, snap } : null;
+    if (!sel && L) L.box.hidden = true;
+    if (L) tree.L = L;
+    paintPanel();
+    treeSoon(true);
+  }
+  function deselect() { if (sel?.L.f.bridge) sel.L.f.rpc('editClear').catch(() => {}); select(null, null); }
+  async function nav(to) {
+    if (!sel) return;
+    const snap = await sel.L.f.rpc('editNav', typeof to === 'number' ? { up: to } : { to }, 2000).catch(() => null);
+    if (snap) { sel.snap = snap; paintPanel(); treeSoon(true); }
+  }
+  /** After a change, read the layer again (computed values, tokens), keeping the field the person is in. */
+  async function refresh() {
+    if (!sel) return paintPanel();
+    const snap = await sel.L.f.rpc('editSnap', {}, 2000).catch(() => null);
+    if (snap) sel.snap = snap;
+    paintPanel();
+  }
+  /** The app reloaded under the selection: find the same layer again. */
+  async function reselect() {
+    if (!sel) return;
+    const snap = await sel.L.f.rpc('editSelect', { selector: sel.snap.selector }, 2000).catch(() => null);
+    if (snap) { sel.snap = snap; paintPanel(); treeSoon(true); } else select(null, null);
+  }
+  /** Select a change's layer: in an app on stage if it is there, else go to where it was made. */
+  async function selectEdit(e) {
+    const tryAll = async () => {
+      for (const L of live()) {
+        if (!L.f.bridge) continue;
+        const snap = await L.f.rpc('editSelect', { selector: e.selector }, 1500).catch(() => null);
+        if (snap) { select(L, snap); return true; }
+      }
+      return false;
+    };
+    if (await tryAll()) return;
+    if (!e.anchor) return ctx.toast('That layer is not on stage.');
+    ctx.go(hashOf(e.anchor));
+    for (let i = 0; i < 25; i++) { await new Promise((r) => setTimeout(r, 400)); if (await tryAll()) return; }
+    ctx.toast('Could not find that layer on this screen now.');
+  }
+
+  // ---------- changing things ----------
+  function remember(key) {
+    const now = Date.now();
+    if (key && key === lastKey && now - lastT < 900) { lastT = now; return; }
+    past.push(JSON.stringify(edits)); if (past.length > 200) past.shift();
+    future = []; lastKey = key; lastT = now;
+  }
+  function undo() { if (!past.length) return; future.push(JSON.stringify(edits)); edits = JSON.parse(past.pop()); lastKey = null; changed(true); }
+  function redo() { if (!future.length) return; past.push(JSON.stringify(edits)); edits = JSON.parse(future.pop()); lastKey = null; changed(true); }
+
+  function draftFor(s) { return edits.find((e) => e.selector === s.selector && statusOf(e) === 'draft') || null; }
+  function anchorFor(L, s) {
+    const a = (L.opts.anchor && L.opts.anchor()) || { view: ctx.route?.name || 'prototype' };
+    return { ...a, x: Math.round(s.rect ? s.rect.x + s.rect.w / 2 : 0), y: Math.round(s.rect ? s.rect.y + s.rect.h / 2 : 0), ...(s.target ? { target: s.target } : {}) };
+  }
+  /** What a property was before any change: the token its stylesheet uses, else its computed value. */
+  function original(s, prop) {
+    if (prop === 'text') return s.textOriginal ?? s.text ?? '';
+    const d = s.declared?.[prop];
+    return d && varName(d) ? d : s.styles?.[prop] ?? '';
+  }
+  /** Set properties on the selection (value null = back to how the code has it). Several at once are one undo step. */
+  function setProps(values, { live: isLive = false } = {}) {
+    if (!sel) return;
+    const s = sel.snap;
+    remember(isLive ? Object.keys(values).join() : null);
+    let e = draftFor(s);
+    if (!e) {
+      e = { id: newId('e'), selector: s.selector, scope: 'all', route: s.route, path: s.path, label: { ...s.label, layer: s.name }, target: s.target, within: s.within, source: s.source,
+        anchor: anchorFor(sel.L, s), rect: s.rect, device: sel.L.f.device.id, theme: ctx.prefs.theme, author: ctx.comments?.author() || null, created: new Date().toISOString(), props: {} };
+      edits.push(e);
+    }
+    for (const [prop, value] of Object.entries(values)) {
+      const from = e.props[prop] ? e.props[prop].from : original(s, prop);
+      if (value == null || String(value).trim() === String(from).trim()) delete e.props[prop];
+      else e.props[prop] = { from, to: String(value) };
+    }
+    e.updated = new Date().toISOString();
+    if (!Object.keys(e.props).length) edits = edits.filter((x) => x !== e);
+    changed(!isLive);
+  }
+  const set = (prop, value, o) => setProps({ [prop]: value }, o);
+
+  async function changed(reread) {
+    save();
+    await push();
+    ctx.renderTopbar();
+    if (reread) { await refresh(); treeSoon(); } else paintFooter();
+  }
+
+  function revertEdit(e, prop) {
+    remember(null);
+    if (prop) { delete e.props[prop]; if (!Object.keys(e.props).length) edits = edits.filter((x) => x !== e); }
+    else edits = edits.filter((x) => x !== e);
+    changed(true);
+  }
+  function discardDrafts() {
+    const n = nProps(drafts());
+    if (!n) return;
+    remember(null);
+    edits = edits.filter((e) => statusOf(e) !== 'draft');
+    changed(true);
+    ctx.toast(`Discarded ${n} design ${n === 1 ? 'change' : 'changes'}. ⌘Z brings them back.`);
+  }
+
+  // ---------- send to agent ----------
+  function describe(e) {
+    return {
+      element: labelText(e.label), layer: e.label?.layer || null, selector: e.selector, target: e.target || null, within: e.within || [], source: e.source || null,
+      place: e.anchor ? placeOf(e.anchor, ctx.manifest) : null, path: e.path, scope: e.scope, device: e.device, theme: e.theme,
+      changes: Object.entries(e.props).map(([prop, v]) => ({ prop, from: v.from, to: v.to, token: varName(v.to) })),
+    };
+  }
+  async function sendToAgent() {
+    const list = drafts();
+    if (!list.length || !ctx.comments) return;
+    const n = list.length, k = nProps(list);
+    const listening = ctx.mp?.listening?.() || [];
+    const c = {
+      id: newId(), anchor: list[0].anchor || { view: 'prototype' },
+      text: note.trim() || `Code ${k === 1 ? 'this design change' : `these ${k} design changes`} I made in Design mode${n > 1 ? ` (${n} layers)` : ''}.`,
+      author: ctx.comments.author() || null, created: new Date().toISOString(), theme: list[0].theme, device: list[0].device,
+      context: { kind: 'design', edits: list.map(describe) }, task: { to: 'agent' },
+    };
+    const ok = await ctx.comments.apply([{ op: 'add', comment: c }, { op: 'send', id: c.id, to: 'agent', by: c.author, at: c.created }]);
+    if (!ok) return;
+    remember(null);
+    for (const e of list) e.task = c.id;
+    note = '';
+    changed(true);
+    ctx.comments.sentToast(1, `${k} design ${k === 1 ? 'change' : 'changes'} sent`, listening);
+  }
+
+  /** Comments changed (a task moved on): accepted changes go, done ones stop showing, sent-back ones show again. */
+  function onComments() {
+    if (tidy()) save();
+    push(); paint();
+  }
+
+  // ---------- tokens ----------
+  async function tokens() {
+    if (!sel || !sel.L.f.bridge) return [];
+    const k = sel.L.f.iframe;
+    const hit = tokenCache.get(k);
+    if (hit && hit.theme === ctx.prefs.theme) return hit.list;
+    const list = await sel.L.f.rpc('editTokens', {}, 4000).catch(() => []);
+    tokenCache.set(k, { theme: ctx.prefs.theme, list: list || [] });
+    return list || [];
+  }
+  function closeTokens() { tokPop?.remove(); tokPop = null; }
+  async function pickToken(prop, at, also = []) {
+    closeTokens();
+    const all = await tokens();
+    const kinds = TOKEN_KINDS[KIND[prop]] || [];
+    const hint = HINT[prop];
+    const computed = sel.snap.styles?.[prop];
+    const same = (t) => !!computed && (t.resolved || t.value) === computed;
+    const fit = all.filter((t) => kinds.includes(t.kind)).sort((a, b) => same(b) - same(a) || (hint ? hint.test(b.name) - hint.test(a.name) : 0) || a.name.localeCompare(b.name));
+    const cur = varName(currentValue(prop));
+    const q = h('input', { class: 'ds-in ds-tok-q', placeholder: fit.length ? `Search ${fit.length} tokens` : 'No tokens of this kind' });
+    const list = h('div', { class: 'ds-tok-list' });
+    const paintList = () => {
+      const s = q.value.trim().toLowerCase();
+      const shownList = fit.filter((t) => !s || t.name.toLowerCase().includes(s) || t.value.toLowerCase().includes(s)).slice(0, 300);
+      list.replaceChildren(...(shownList.length ? shownList.map((t) => h('button', { class: 'ds-tok' + (t.name === cur ? ' on' : ''), title: `${t.name}: ${t.value}`, onclick: () => { closeTokens(); setProps(Object.fromEntries([prop, ...also].map((p) => [p, `var(${t.name})`]))); } },
+        t.kind === 'color' ? h('i', { class: 'sw', style: `background:${t.value}` }) : h('i', { class: 'sw none', html: I.token }),
+        h('span', { class: 'n' }, short(t.name)), same(t) ? h('span', { class: 'same' }, 'same value') : null, h('span', { class: 'v' }, t.value))) : [h('p', { class: 'ds-tok-empty' },
+        !all.length ? 'This app defines no CSS custom properties (--tokens), so there are no tokens to pick. Type a value instead.' : fit.length ? 'No token matches.' : 'The app has no tokens of this kind. Type a value instead.')]));
+    };
+    q.addEventListener('input', paintList);
+    q.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); closeTokens(); }
+      if (e.key === 'Enter') list.querySelector('.ds-tok')?.click();
+    });
+    tokPop = h('div', { class: 'ds-tokpop' }, h('div', { class: 'ds-tok-head' }, h('b', null, 'Tokens'), h('span', null, 'from the app’s CSS variables')), q, list);
+    panel.append(tokPop);
+    const r = at.getBoundingClientRect(), pr = panel.getBoundingClientRect();
+    tokPop.style.top = Math.max(8, Math.min(r.bottom - pr.top + 4, pr.height - 330)) + 'px';
+    paintList();
+    q.focus();
+  }
+  document.addEventListener('pointerdown', (e) => { if (tokPop && !tokPop.contains(e.target) && !e.target.closest('.ds-tokbtn')) closeTokens(); }, true);
+
+  // ---------- Layers panel ----------
+  const tree = { L: null, data: null, busy: false, again: false };
+  const layersEl = h('div', { class: 'ds-layers' });
+  let treeT = 0;
+  function treeSoon(scroll) {
+    if (!open) return;
+    clearTimeout(treeT);
+    treeT = setTimeout(() => loadTree(scroll), 60);
+  }
+  function treeOverlay() {
+    const all = live();
+    if (tree.L && all.includes(tree.L)) return tree.L;
+    return (sel && all.includes(sel.L) && sel.L) || all.find((L) => L.f.bridge) || all[0] || null;
+  }
+  async function loadTree(scroll) {
+    const L = treeOverlay();
+    tree.L = L;
+    if (!L || !L.f.bridge) { tree.data = null; paintLayers(); return; }
+    if (tree.busy) { tree.again = true; return; }
+    tree.busy = true;
+    try { tree.data = await L.f.rpc('editTree', { open: [...L.open], closed: [...L.closed] }, 4000); }
+    catch { tree.data = null; }
+    tree.busy = false;
+    paintLayers(scroll);
+    if (tree.again) { tree.again = false; loadTree(); }
+  }
+  const nameOf = (L) => (L?.opts.name && L.opts.name()) || L?.f.device.label || 'Screen';
+  function paintLayers(scroll) {
+    const top = layersEl.querySelector('.ds-tree')?.scrollTop || 0;
+    const all = live().filter((L) => L.f.bridge);
+    const L = tree.L;
+    const picker = all.length > 1
+      ? h('select', { class: 'ds-sel ds-screen', title: 'Which screen’s layers to show', onchange: (e) => { tree.L = all[Number(e.target.value)]; loadTree(); } },
+        ...all.map((x, i) => h('option', { value: String(i), selected: x === L }, nameOf(x))))
+      : null; // one screen: the root row names it
+    const body = h('div', { class: 'ds-tree' });
+    if (!L) body.append(h('p', { class: 'ds-empty' }, 'No screen on stage.'));
+    else if (!L.f.bridge) body.append(h('p', { class: 'ds-empty' }, 'This screen has no Flowstage bridge, so its layers can’t be read.'));
+    else if (stale(L)) body.append(h('p', { class: 'ds-empty' }, 'This app loads an older copy of the Flowstage bridge. Copy bridge/flowstage-bridge.js from Flowstage into the app again and reload to select layers here.'));
+    else if (!tree.data) body.append(h('p', { class: 'ds-empty' }, 'Reading layers…'));
+    else {
+      const selId = sel && sel.L === L ? tree.data.sel : null;
+      const walk = (n, depth, inSel) => {
+        const isSel = n.id === selId;
+        const hasKids = n.kids > 0;
+        const isOpen = !!n.children;
+        const rowEl = h('div', { class: 'ds-row' + (isSel ? ' on' : inSel ? ' in-sel' : '') + (depth === 0 ? ' root' : ''), style: `padding-left:${6 + depth * 14}px`, 'data-id': n.id, role: 'treeitem', 'aria-selected': String(isSel), 'aria-expanded': hasKids ? String(isOpen) : null },
+          hasKids ? h('button', { class: 'ds-chev' + (isOpen ? ' open' : ''), title: isOpen ? 'Collapse' : 'Expand', html: I.chevron, onclick: (e) => { e.stopPropagation(); toggleNode(n, isOpen); } }) : h('span', { class: 'ds-chev none' }),
+          h('i', { class: 'ds-kind k-' + n.kind, html: depth === 0 ? I.frame : I[n.kind] || I.frame }),
+          h('span', { class: 'ds-name' }, depth === 0 ? nameOf(L) : n.name || 'layer'),
+          n.edited ? h('span', { class: 'ds-dot', title: 'Has design changes (preview, not in code)' }) : null,
+          depth ? h('button', { class: 'ds-ib ds-eye' + (n.hidden ? ' on' : ''), title: n.hidden ? 'Show layer' : 'Hide layer', html: n.hidden ? I.eyeOff : I.eye,
+            onclick: async (e) => { e.stopPropagation(); const snap = await L.f.rpc('editPickId', { node: n.id }, 3000).catch(() => null); if (!snap) return; select(L, snap); set('display', n.hidden ? null : 'none'); } }) : null);
+        if (n.hidden) rowEl.classList.add('hidden');
+        rowEl.addEventListener('mouseenter', () => L.f.rpc('editHoverId', { node: n.id }).catch(() => {}));
+        rowEl.addEventListener('mouseleave', () => L.f.rpc('editHoverId', {}).catch(() => {}));
+        rowEl.addEventListener('click', async () => {
+          if (L.opts.enabled && !L.opts.enabled()) return ctx.toast(L.opts.why || 'Pause first to design.');
+          const snap = await L.f.rpc('editPickId', { node: n.id }, 3000).catch(() => null);
+          if (snap) select(L, snap);
+        });
+        rowEl.addEventListener('dblclick', () => { if (hasKids) toggleNode(n, isOpen); });
+        body.append(rowEl);
+        if (isOpen) n.children.forEach((c) => walk(c, depth + 1, inSel || isSel));
+      };
+      walk(tree.data.root, 0, false);
+    }
+    layersEl.replaceChildren(...[
+      h('header', null, h('i', { class: 'ds-ico', html: I.layers }), h('b', null, 'Layers'), h('div', { class: 'grow' }),
+        h('button', { class: 'ds-ib', title: 'Close Design (D)', html: I.close, onclick: () => setOpen(false) })),
+      picker ? h('div', { class: 'ds-screen-row' }, picker) : null,
+      body].filter(Boolean));
+    body.scrollTop = top;
+    if (scroll) body.querySelector('.ds-row.on')?.scrollIntoView({ block: 'nearest' });
+  }
+  function toggleNode(n, isOpen) {
+    const L = tree.L;
+    if (isOpen) { L.closed.add(n.id); L.open.delete(n.id); } else { L.open.add(n.id); L.closed.delete(n.id); }
+    loadTree();
+  }
+
+  // ---------- the Design panel ----------
+  const panel = h('div', { class: 'ds' });
+  let footEl = null;
+
+  function currentValue(prop) {
+    const s = sel.snap;
+    const e = draftFor(s);
+    if (e && e.props[prop]) return e.props[prop].to;
+    const sent = edits.find((x) => x.selector === s.selector && x.props[prop] && shows(x));
+    if (sent) return sent.props[prop].to;
+    if (prop === 'text') return s.text ?? '';
+    return s.tokens?.[prop] ? `var(${s.tokens[prop]})` : s.styles?.[prop] ?? '';
+  }
+  const isEdited = (prop) => { const e = sel && draftFor(sel.snap); return !!(e && e.props[prop]); };
+  const computed = (prop) => sel.snap.styles?.[prop] ?? '';
+
+  /** A bare number gets px where the property needs a unit. */
+  function toCss(prop, v) {
+    v = String(v).trim();
+    if (/^-?\d*\.?\d+$/.test(v) && KIND[prop] === 'length' && v !== '0') return v + 'px';
+    return v;
+  }
+  const fmtPx = (v) => { const m = /^(-?\d*\.?\d+)px$/.exec(String(v).trim()); return m ? String(Math.round(parseFloat(m[1]) * 100) / 100) : String(v); };
+  function nudge(v, by) {
+    const m = /^(-?\d*\.?\d+)([a-z%]*)$/i.exec(String(v).trim());
+    if (!m) return null;
+    return Math.round((parseFloat(m[1]) + by) * 100) / 100 + m[2];
+  }
+
+  /**
+   * A number or text field: lead (a letter or an icon: drag it to scrub, Alt-click to undo the change), value, and a
+   * token button on hover. A token shows as its name; × keeps the value and drops the token.
+   * o: { lead, icon, title, fmt, parse, step, wide, tokens: false, ph, also: [props set to the same value] }
+   */
+  function field(prop, o = {}) {
+    const v = currentValue(prop);
+    const tok = varName(v);
+    const kind = KIND[prop];
+    const fmt = o.fmt || fmtPx;
+    const parse = o.parse || ((x) => toCss(prop, x));
+    const props = [prop, ...(o.also || [])];
+    const put = (val, x) => setProps(Object.fromEntries(props.map((p) => [p, val])), x);
+    const edited = props.some(isEdited);
+    const wrap = h('div', { class: 'ds-f' + (edited ? ' ch' : '') + (o.wide ? ' wide' : '') + (tok ? ' bound' : ''), 'data-prop': prop,
+      title: `${o.title || prop}${edited ? ' · changed (Alt-click the label to undo)' : ''}` });
+    const lead = o.lead || o.icon ? h('span', { class: 'ds-lead' + (o.icon ? ' icon' : ''), html: o.icon ? I[o.icon] : null }, o.icon ? null : o.lead) : null;
+    if (lead) {
+      lead.addEventListener('click', (e) => { if (e.altKey && edited) put(null); });
+      if (!tok) scrub(lead, put, () => currentValue(prop), parse, fmt, o.step || 1);
+    }
+    let control;
+    if (tok) {
+      control = h('button', { class: 'ds-chip ds-tokbtn', title: `Token ${tok}. Click to pick another.`, onclick: (e) => pickToken(prop, e.currentTarget, o.also) },
+        kind === 'color' ? h('i', { class: 'sw', style: `background:${computed(prop)}` }) : null, h('span', null, short(tok)));
+    } else {
+      const input = h('input', { class: 'ds-in', value: fmt(v), spellcheck: 'false', 'data-prop': prop, placeholder: o.ph || '' });
+      const liveSet = debounce(() => put(input.value.trim() === '' ? null : parse(input.value), { live: true }), 140);
+      input.addEventListener('input', liveSet);
+      input.addEventListener('change', () => { liveSet.cancel(); put(input.value.trim() === '' ? null : parse(input.value)); });
+      input.addEventListener('focus', () => input.select());
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+        if (e.key === 'Escape') { e.stopPropagation(); input.value = fmt(v); input.blur(); }
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          const n = nudge(input.value, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : e.altKey ? 0.1 : o.step || 1));
+          if (n == null) return;
+          e.preventDefault(); input.value = n; put(parse(n), { live: true });
+        }
+      });
+      control = input;
+    }
+    const tokBtn = o.tokens !== false && TOKEN_KINDS[kind]
+      ? h('button', { class: 'ds-ib ds-tokbtn ' + (tok ? 'detach' : 'f-tok'), title: tok ? 'Detach: keep the value, drop the token' : 'Use a token', html: tok ? I.detach : I.token,
+        onclick: (e) => (tok ? put(computed(prop)) : pickToken(prop, e.currentTarget, o.also)) })
+      : null;
+    wrap.append(...[lead, control, tokBtn].filter(Boolean));
+    return wrap;
+  }
+  /** Drag a field's lead sideways to change its number, like Figma. */
+  function scrub(lead, put, get, parse, fmt, step) {
+    lead.classList.add('scrub');
+    lead.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.altKey) return;
+      const start = parseFloat(fmt(get()));
+      if (!Number.isFinite(start)) return;
+      e.preventDefault();
+      lead.setPointerCapture(e.pointerId);
+      const x0 = e.clientX;
+      const input = lead.parentElement.querySelector('input');
+      let moved = false;
+      const move = (ev) => {
+        const n = Math.round((start + Math.round((ev.clientX - x0) / 2) * step * (ev.shiftKey ? 10 : 1)) * 100) / 100;
+        if (!moved && Math.abs(ev.clientX - x0) < 2) return;
+        moved = true;
+        if (input) input.value = String(n);
+        put(parse(String(n)), { live: true });
+      };
+      const up = () => { lead.removeEventListener('pointermove', move); lead.removeEventListener('pointerup', up); lead.removeEventListener('pointercancel', up); if (moved) refresh(); };
+      lead.addEventListener('pointermove', move);
+      lead.addEventListener('pointerup', up);
+      lead.addEventListener('pointercancel', up);
+    });
+  }
+  /** A dropdown field. options: [value, label] pairs. */
+  function select1(prop, options, o = {}) {
+    const v = o.value ?? currentValue(prop);
+    const opts = options.some(([x]) => x === v) ? options : [[v, o.other ? o.other(v) : v], ...options];
+    const edited = o.edited ?? isEdited(prop);
+    return h('div', { class: 'ds-f sel' + (edited ? ' ch' : '') + (o.wide ? ' wide' : ''), title: o.title || prop },
+      o.icon ? h('span', { class: 'ds-lead icon', html: I[o.icon] }) : null,
+      h('select', { class: 'ds-sel', 'data-prop': prop, onchange: (e) => (o.onpick ? o.onpick(e.target.value) : set(prop, e.target.value)) },
+        ...opts.map(([x, l]) => h('option', { value: x, selected: x === v }, l))));
+  }
+  /** Icon buttons in a row, one on. items: [value, icon, title]. */
+  function segIcons(items, active, onpick, cls = '') {
+    return h('div', { class: 'ds-seg ' + cls }, ...items.map(([val, icon, title]) => h('button', { class: val === active ? 'on' : '', title, html: I[icon], onclick: () => onpick(val) })));
+  }
+  /** A color: swatch (native picker), hex or token, token button. */
+  function colorRow(prop, o = {}) {
+    const v = currentValue(prop);
+    const tok = varName(v);
+    const c = computed(prop);
+    const edited = isEdited(prop);
+    const sw = h('label', { class: 'sw big', style: `--c:${c}`, title: 'Pick a color' },
+      h('input', { type: 'color', class: 'ds-colorin', value: toHex(c) || '#000000', oninput: (e) => set(prop, e.target.value.toUpperCase(), { live: true }), onchange: () => refresh() }));
+    let value;
+    if (tok) value = h('button', { class: 'ds-chip ds-tokbtn', title: `Token ${tok}. Click to pick another.`, onclick: (e) => pickToken(prop, e.currentTarget) }, h('span', null, short(tok)));
+    else {
+      const input = h('input', { class: 'ds-in', value: hexOf(v), spellcheck: 'false', 'data-prop': prop });
+      const parse = (x) => { x = x.trim(); return /^[0-9a-f]{3,8}$/i.test(x) ? '#' + x.toUpperCase() : x; };
+      input.addEventListener('change', () => set(prop, input.value.trim() ? parse(input.value) : null));
+      input.addEventListener('focus', () => input.select());
+      input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } if (e.key === 'Escape') { e.stopPropagation(); input.value = hexOf(v); input.blur(); } });
+      value = input;
+    }
+    const a = alphaOf(c);
+    return h('div', { class: 'ds-line', title: o.title || prop },
+      h('div', { class: 'ds-f color' + (edited ? ' ch' : '') + (tok ? ' bound' : '') }, sw, value, a < 1 && !tok ? h('span', { class: 'ds-alpha' }, Math.round(a * 100) + '%') : null),
+      h('div', { class: 'ds-end' },
+        h('button', { class: 'ds-ib ds-tokbtn', title: tok ? 'Detach: keep the color, drop the token' : 'Use a color token', html: tok ? I.detach : I.token, onclick: (e) => (tok ? set(prop, hexOf(c)) : pickToken(prop, e.currentTarget)) }),
+        o.remove ? h('button', { class: 'ds-ib', title: o.removeTitle || 'Remove', html: I.minus, onclick: o.remove }) : null));
+  }
+
+  /** A section: 40 px header (title, buttons on the right), then its rows. dim: empty, the header adds. */
+  function section(title, rows, o = {}) {
+    const btns = (o.buttons || []).map((b) => h('button', { class: 'ds-ib' + (b.on ? ' on' : ''), title: b.title, html: I[b.icon], onclick: (e) => { e.stopPropagation(); b.onclick(); } }));
+    const head = h('div', { class: 'ds-sec-head' + (o.dim ? ' dim' : ''), onclick: o.dim && o.buttons?.[0] ? () => o.buttons[0].onclick() : null }, h('b', null, title), h('div', { class: 'grow' }), ...btns);
+    return h('section', { class: 'ds-sec' }, head, ...(o.dim ? [] : rows.filter(Boolean)));
+  }
+  const row = (...kids) => h('div', { class: 'ds-row2' }, ...kids.filter(Boolean));
+  const end = (...kids) => h('div', { class: 'ds-end' }, ...kids.filter(Boolean));
+  const sub = (a, b) => h('div', { class: 'ds-sub' }, h('span', null, a || ''), h('span', null, b || ''));
+
+  // ---------- sizing: Fixed / Hug / Fill, as Figma's auto layout reads them ----------
+  function axisOf(prop) {
+    const s = sel.snap, p = s.parent || {};
+    const flexP = /flex/.test(p.display || '');
+    const row = flexP && !/column/.test(p.flexDirection || '');
+    return { flexP, main: flexP && ((prop === 'width') === row), block: !flexP };
+  }
+  function sizingOf(prop) {
+    const s = sel.snap, a = axisOf(prop);
+    const e = draftFor(s);
+    const dv = e?.props[prop]?.to ?? s.declared?.[prop] ?? '';
+    const px = /^-?\d*\.?\d+px$/.test(dv.trim());
+    if (a.main) {
+      const flex = e?.props.flex?.to;
+      const grow = flex ? parseFloat(flex) : parseFloat(computed('flex-grow'));
+      return grow > 0 ? 'fill' : px ? 'fixed' : 'hug';
+    }
+    if (a.flexP) {
+      const self = e?.props['align-self']?.to || computed('align-self');
+      const stretch = self === 'stretch' || ((self === 'auto' || self === 'normal') && ['stretch', 'normal'].includes(s.parent?.alignItems) && (!dv || dv === 'auto'));
+      return px ? 'fixed' : stretch ? 'fill' : 'hug';
+    }
+    if (px) return 'fixed';
+    if (/^100%$/.test(dv)) return 'fill';
+    if (prop === 'width') return s.inline || /fit-content|max-content|min-content/.test(dv) ? 'hug' : 'fill';
+    return 'hug';
+  }
+  function setSizing(prop, mode) {
+    const a = axisOf(prop), r = sel.snap.rect || {};
+    const size = Math.round(prop === 'width' ? r.w : r.h) + 'px';
+    if (mode === 'fixed') return setProps({ [prop]: size, ...(a.main ? { flex: 'none' } : {}) });
+    if (mode === 'hug') {
+      if (a.main) return setProps({ flex: 'none', [prop]: 'auto' });
+      return setProps({ [prop]: prop === 'width' ? 'fit-content' : 'auto', ...(a.flexP ? { 'align-self': null } : {}) });
+    }
+    if (a.main) return setProps({ flex: '1 1 0%', [prop]: 'auto' });
+    if (a.flexP) return setProps({ 'align-self': 'stretch', [prop]: 'auto' });
+    return setProps({ [prop]: '100%' });
+  }
+  function sizeSelect(prop) {
+    const m = sizingOf(prop);
+    const labels = { fixed: `Fixed ${prop === 'width' ? 'width' : 'height'}`, hug: 'Hug contents', fill: 'Fill container' };
+    return select1(prop + ':sizing', [['fixed', labels.fixed], ['hug', labels.hug], ['fill', labels.fill]], { value: m, edited: false, icon: prop === 'width' ? 'gapH' : 'gapV', title: `${prop === 'width' ? 'Width' : 'Height'} sizing`, onpick: (v) => setSizing(prop, v) });
+  }
+
+  // ---------- the inspector ----------
+  async function paintPanel() {
+    const toks = sel ? await tokens() : [];
+    const keep = focusOf();
+    const scrollTop = panel.querySelector('.ds-body')?.scrollTop || 0;
+    panel.replaceChildren();
+    panel.append(
+      h('header', null, h('div', { class: 'ds-tabs' }, h('span', { class: 'on' }, 'Design')), h('div', { class: 'grow' }),
+        h('button', { class: 'ds-ib', title: 'Undo (⌘Z)', disabled: !past.length, onclick: undo, html: I.undo }),
+        h('button', { class: 'ds-ib', title: 'Redo (⇧⌘Z)', disabled: !future.length, onclick: redo, html: I.redo }),
+        h('button', { class: 'ds-ib', onclick: () => setOpen(false), html: I.close, title: 'Close Design (D)' })),
+      h('div', { class: 'ds-banner' }, h('i', { html: I.design }), h('div', null,
+        h('b', null, 'Preview only. Your code hasn’t changed.'), ' Design changes sit on top of your app in Flowstage. ',
+        h('b', null, 'Send them to your agent'), ' and it codes them in your language and framework, with your tokens.')),
+    );
+    const body = h('div', { class: 'ds-body' });
+    if (!sel) {
+      body.append(h('p', { class: 'ds-hint' }, 'Select a layer on a screen or in Layers.', h('br'), h('span', null, `Esc selects the parent · Enter the first child · ⌘Z undoes · pinch or + − zooms${ctx.route?.name === 'flow' ? ' · ← → steps the flow' : ''} · D leaves Design`)));
+      body.append(section('Design changes', [changesList()]));
+    } else body.append(...inspector(toks));
+    panel.append(body);
+    footEl = h('footer', { class: 'ds-foot' });
+    panel.append(footEl);
+    paintFooter();
+    body.scrollTop = scrollTop;
+    restoreFocus(keep);
+  }
+
+  function inspector() {
+    const s = sel.snap;
+    const st = { ...(s.styles || {}) };
+    // Hidden here (display: none) still has the layout it had: show that.
+    if (st.display === 'none' && draftFor(s)?.props.display?.from) st.display = draftFor(s).props.display.from;
+    const flex = /flex/.test(st.display), grid = /grid/.test(st.display), al = flex || grid;
+    const isText = s.text != null;
+    const textish = isText || ['button', 'input'].includes(s.kind);
+    const src = s.source;
+    const dir = /column/.test(st['flex-direction']) ? 'column' : 'row';
+    const out = [];
+
+    // The layer: its icon and name, the component and file behind it.
+    out.push(h('div', { class: 'ds-layerhead' },
+      h('i', { class: 'ds-kind k-' + s.kind, html: I[s.kind] || I.frame }),
+      h('div', { class: 'ds-lh-text' }, h('b', null, s.name || tagName(s.label)),
+        h('span', null, [s.label.tag, src?.components?.[0] ? `<${src.components[0]}>` : null, src?.file ? src.file.split('/').slice(-2).join('/') : null].filter(Boolean).join(' · '))),
+));
+
+    // Auto layout / Layout
+    const layoutRows = [];
+    if (al) {
+      layoutRows.push(h('div', { class: 'ds-line' },
+        segIcons([['column', 'stack-v', 'Vertical layout'], ['row', 'stack-h', 'Horizontal layout'], ['grid', 'grid', 'Grid']], grid ? 'grid' : dir,
+          (v) => (v === 'grid' ? setProps({ display: 'grid' }) : setProps({ display: /inline/.test(st.display) ? 'inline-flex' : 'flex', 'flex-direction': v })), 'grow3'),
+        end(flex ? h('button', { class: 'ds-ib' + (st['flex-wrap'] === 'wrap' ? ' on' : ''), title: 'Wrap', html: I.wrap, onclick: () => set('flex-wrap', st['flex-wrap'] === 'wrap' ? 'nowrap' : 'wrap') }) : null)));
+    }
+    layoutRows.push(sub('Dimensions'));
+    const dim = (v) => (varName(v) ? v : /^-?\d*\.?\d+px$/.test(String(v).trim()) ? String(Math.round(parseFloat(v))) : String(v));
+    layoutRows.push(h('div', { class: 'ds-line' }, row(field('width', { lead: 'W', title: 'Width', fmt: dim }), field('height', { lead: 'H', title: 'Height', fmt: dim })), end()));
+    layoutRows.push(h('div', { class: 'ds-line' }, row(sizeSelect('width'), sizeSelect('height')), end()));
+    if (flex) {
+      const jc = st['justify-content'], ai = st['align-items'];
+      const between = /space-/.test(jc);
+      const [rr, cc] = dir === 'row' ? [pos3(ai), between ? -1 : pos3(jc)] : [between ? -1 : pos3(jc), pos3(ai)];
+      const cells = [];
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+        const on = r === rr && (c === cc || between) && (between ? true : true) && (between ? true : c === cc);
+        const btn = h('button', { class: 'ds-cell' + (on ? ' on' : '') + (between && r === rr ? ' between' : ''), title: `Align ${['top', 'middle', 'bottom'][r]} ${['left', 'center', 'right'][c]}`,
+          onclick: () => {
+            const [j, a] = dir === 'row' ? [FLEX3[c], FLEX3[r]] : [FLEX3[r], FLEX3[c]];
+            setProps(between ? { 'align-items': a } : { 'justify-content': j, 'align-items': a });
+          } }, h('i'));
+        cells.push(btn);
+      }
+      layoutRows.push(sub('Alignment', 'Gap'));
+      layoutRows.push(h('div', { class: 'ds-line tall' },
+        row(h('div', { class: 'ds-align' + (isEdited('justify-content') || isEdited('align-items') ? ' ch' : '') }, ...cells),
+          h('div', { class: 'ds-col' },
+            field('gap', { icon: dir === 'row' ? 'gapH' : 'gapV', title: 'Gap between items' }),
+            select1('justify-content', [['fixed', 'Fixed gap'], ['space-between', 'Auto (space between)']], { value: between ? 'space-between' : 'fixed', edited: isEdited('justify-content') && between,
+              title: 'Gap mode', onpick: (v) => set('justify-content', v === 'space-between' ? 'space-between' : 'flex-start') }))),
+        end()));
+    } else if (grid) {
+      layoutRows.push(h('div', { class: 'ds-line' }, row(field('gap', { icon: 'gapH', title: 'Gap' }), null), end()));
+    }
+    // Padding: horizontal and vertical, or each side.
+    const pT = currentValue('padding-top'), pR = currentValue('padding-right'), pB = currentValue('padding-bottom'), pL = currentValue('padding-left');
+    const four = fourSides || pL !== pR || pT !== pB;
+    layoutRows.push(sub('Padding'));
+    if (!four) {
+      layoutRows.push(h('div', { class: 'ds-line' },
+        row(field('padding-left', { also: ['padding-right'], icon: 'padH', title: 'Horizontal padding' }), field('padding-top', { also: ['padding-bottom'], icon: 'padV', title: 'Vertical padding' })),
+        end(h('button', { class: 'ds-ib', title: 'Padding for each side', html: I.sides, onclick: () => { fourSides = true; paintPanel(); } }))));
+    } else {
+      layoutRows.push(h('div', { class: 'ds-line' }, row(field('padding-left', { icon: 'padL', title: 'Left padding' }), field('padding-top', { icon: 'padT', title: 'Top padding' })),
+        end(h('button', { class: 'ds-ib on', title: 'One field per axis', html: I.sides, onclick: () => { fourSides = false; paintPanel(); } }))));
+      layoutRows.push(h('div', { class: 'ds-line' }, row(field('padding-right', { icon: 'padR', title: 'Right padding' }), field('padding-bottom', { icon: 'padB', title: 'Bottom padding' })), end()));
+    }
+    const clip = /hidden|clip/.test(currentValue('overflow') || st.overflow || '');
+    layoutRows.push(h('label', { class: 'ds-check' }, h('input', { type: 'checkbox', checked: clip, onchange: (e) => set('overflow', e.target.checked ? 'hidden' : 'visible') }), h('span', null, 'Clip content')));
+    out.push(section(al ? 'Auto layout' : 'Layout', layoutRows, {
+      buttons: al
+        ? [{ icon: 'minus', title: 'Remove auto layout', onclick: () => setProps({ display: /inline/.test(st.display) ? 'inline-block' : 'block' }) }]
+        : isText ? [] : [{ icon: 'plus', title: 'Add auto layout (vertical)', onclick: () => setProps({ display: 'flex', 'flex-direction': 'column' }) }],
+    }));
+
+    // Appearance
+    const hidden = currentValue('display') === 'none';
+    out.push(section('Appearance', [
+      sub('Opacity', 'Corner radius'),
+      h('div', { class: 'ds-line' }, row(
+        field('opacity', { icon: 'opacity', title: 'Opacity', step: 1, fmt: (v) => (varName(v) ? v : Math.round(parseFloat(v || 1) * 100) + '%'), parse: (x) => { const n = parseFloat(x); return Number.isFinite(n) ? String(Math.max(0, Math.min(100, n)) / 100) : x; } }),
+        field('border-radius', { icon: 'radius', title: 'Corner radius' })), end()),
+    ], { buttons: [{ icon: hidden ? 'eyeOff' : 'eye', on: hidden, title: hidden ? 'Show this layer' : 'Hide this layer', onclick: () => set('display', hidden ? null : 'none') }] }));
+
+    // Typography
+    if (textish || isText) {
+      const weights = [['100', 'Thin'], ['200', 'Extra Light'], ['300', 'Light'], ['400', 'Regular'], ['500', 'Medium'], ['600', 'Semi Bold'], ['700', 'Bold'], ['800', 'Extra Bold'], ['900', 'Black']];
+      const align = currentValue('text-align');
+      out.push(section('Typography', [
+        isText ? textField() : null,
+        h('div', { class: 'ds-line' }, field('font-family', { wide: true, title: 'Font family', fmt: (v) => String(v).split(',')[0].replace(/["']/g, '').trim() || v }), end()),
+        h('div', { class: 'ds-line' }, row(select1('font-weight', weights, { title: 'Weight', other: (v) => v }), field('font-size', { icon: 'text', title: 'Font size' })), end()),
+        sub('Line height', 'Letter spacing'),
+        h('div', { class: 'ds-line' }, row(field('line-height', { icon: 'lineHeight', title: 'Line height', fmt: (v) => (v === 'normal' ? 'Auto' : fmtPx(v)), parse: (x) => (/^auto$/i.test(x.trim()) ? 'normal' : /^-?\d*\.?\d+$/.test(x.trim()) && parseFloat(x) > 4 ? x.trim() + 'px' : x.trim()) }),
+          field('letter-spacing', { icon: 'letterSpacing', title: 'Letter spacing', fmt: (v) => (v === 'normal' ? '0' : fmtPx(v)) })), end()),
+        h('div', { class: 'ds-line' }, segIcons([['left', 'alignL', 'Align left'], ['center', 'alignC', 'Align center'], ['right', 'alignR', 'Align right'], ['justify', 'alignJ', 'Justify']],
+          align === 'start' ? 'left' : align === 'end' ? 'right' : align, (v) => set('text-align', v), isEdited('text-align') ? 'ch' : ''), end()),
+        !isText ? h('div', null, sub('Text color'), colorRow('color', { title: 'Text color' })) : null,
+      ]));
+    }
+
+    // Fill: a text layer's fill is its text color (as in Figma); anything else's is its background.
+    const fillProp = isText ? 'color' : 'background-color';
+    const fillEmpty = !isText && clear(computed('background-color')) && !varName(currentValue('background-color'));
+    const fillRows = fillEmpty ? [] : [colorRow(fillProp, { remove: isText ? null : () => set('background-color', 'transparent'), removeTitle: 'Remove fill' })];
+    if (isText && !clear(computed('background-color'))) fillRows.push(colorRow('background-color', { title: 'Background', remove: () => set('background-color', 'transparent'), removeTitle: 'Remove background' }));
+    const bgImg = currentValue('background-image');
+    if (bgImg && bgImg !== 'none') fillRows.push(h('div', { class: 'ds-line' }, field('background-image', { wide: true, icon: 'image', title: 'Image or gradient', tokens: false }), end()));
+    out.push(section('Fill', fillRows, { dim: fillEmpty, buttons: fillEmpty ? [{ icon: 'plus', title: 'Add fill', onclick: () => set('background-color', '#FFFFFF') }] : [] }));
+
+    // Stroke
+    const bw = parseFloat(computed('border-width')) || 0, bs = currentValue('border-style');
+    const stroked = bw > 0 && bs !== 'none';
+    out.push(section('Stroke', stroked ? [
+      colorRow('border-color', { title: 'Stroke color', remove: () => setProps({ 'border-style': 'none', 'border-width': '0px' }), removeTitle: 'Remove stroke' }),
+      h('div', { class: 'ds-line' }, row(field('border-width', { icon: 'stroke', title: 'Stroke weight' }), select1('border-style', [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['double', 'Double']], { title: 'Stroke style' })), end()),
+    ] : [], { dim: !stroked, buttons: stroked ? [] : [{ icon: 'plus', title: 'Add stroke', onclick: async () => {
+      // On the app's own border colour when it has one (a token named like border / line / stroke / divider).
+      const t = (await tokens()).filter((x) => x.kind === 'color' && /border|line|stroke|divider|outline/i.test(x.name)).sort((a, b) => a.name.length - b.name.length)[0];
+      setProps({ 'border-width': '1px', 'border-style': 'solid', 'border-color': t ? `var(${t.name})` : '#D9D9D9' });
+    } }] }));
+
+    // Effects
+    const shadow = currentValue('box-shadow');
+    const hasShadow = shadow && shadow !== 'none';
+    const inset = /\binset\b/.test(shadow || '');
+    out.push(section('Effects', hasShadow ? [
+      h('div', { class: 'ds-line' },
+        select1('box-shadow:type', [['drop', 'Drop shadow'], ['inner', 'Inner shadow']], { value: inset ? 'inner' : 'drop', edited: isEdited('box-shadow'), icon: 'shadow', wide: true, title: 'Shadow type',
+          onpick: (v) => set('box-shadow', v === 'inner' ? (varName(shadow) ? computed('box-shadow') : shadow).replace(/^(?!inset)/, 'inset ') : (varName(shadow) ? computed('box-shadow') : shadow).replace(/\binset\s*/g, '')) }),
+        end(h('button', { class: 'ds-ib', title: 'Remove shadow', html: I.minus, onclick: () => set('box-shadow', 'none') }))),
+      h('div', { class: 'ds-line' }, field('box-shadow', { wide: true, title: 'Shadow (x y blur spread color)', fmt: (v) => v }), end()),
+    ] : [], { dim: !hasShadow, buttons: hasShadow ? [] : [{ icon: 'plus', title: 'Add drop shadow', onclick: () => set('box-shadow', '0px 4px 12px rgba(0, 0, 0, 0.15)') }] }));
+
+    const mine = edits.filter((e) => e.selector === s.selector);
+    if (mine.length) out.push(section('Changes to this layer', [changesList(mine, true)]));
+    return out;
+  }
+
+  function textField() {
+    const v = currentValue('text');
+    const edited = isEdited('text');
+    const t = h('textarea', { class: 'ds-in ds-text', rows: Math.min(5, Math.max(1, Math.ceil(v.length / 36))), 'data-prop': 'text', spellcheck: 'true', placeholder: 'Text' });
+    t.value = v;
+    const liveSet = debounce(() => set('text', t.value, { live: true }), 140);
+    t.addEventListener('input', liveSet);
+    t.addEventListener('change', () => { liveSet.cancel(); set('text', t.value); });
+    t.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); t.blur(); } });
+    return h('div', { class: 'ds-line' }, h('div', { class: 'ds-f wide area' + (edited ? ' ch' : ''), title: edited ? 'Text changed (Alt-click the T to undo)' : 'Text' },
+      h('span', { class: 'ds-lead icon', html: I.text, onclick: (e) => { if (e.altKey && edited) set('text', null); } }), t), end());
+  }
+
+  const STATUS = {
+    draft: ['Preview · not in code', 'warn'], sent: ['Sent to agent', 'info'], working: ['Agent is coding it', 'info'],
+    question: ['Agent has a question', 'warn'], done: ['Coded · preview off', 'ok'], accepted: ['Accepted', 'ok'],
+  };
+  function changesList(list = edits, compact = false) {
+    if (!list.length) return h('p', { class: 'ds-empty' }, 'No design changes yet.');
+    const order = ['draft', 'question', 'working', 'sent', 'done'];
+    const sorted = list.slice().sort((a, b) => order.indexOf(statusOf(a)) - order.indexOf(statusOf(b)));
+    return h('div', { class: 'ds-changes' + (compact ? ' compact' : '') }, ...sorted.map((e) => {
+      const st = statusOf(e);
+      const [label, tone] = STATUS[st] || [st, ''];
+      const draft = st === 'draft';
+      return h('div', { class: 'ds-change st-' + st },
+        h('div', { class: 'ds-change-head' },
+          compact ? null : h('button', { class: 'ds-change-el', title: e.selector, onclick: () => selectEdit(e) }, e.label?.layer || labelText(e.label)),
+          h('span', { class: 'chip ' + tone, title: st === 'done' ? 'The agent says it is in your code. The preview is off, so you see the code. Accept it in the comment thread.' : null }, label),
+          h('div', { class: 'grow' }),
+          draft ? h('button', { class: 'ds-ib', title: 'Discard this layer’s changes', onclick: () => revertEdit(e), html: I.close }) : null,
+          !draft && e.task ? h('button', { class: 'btn small ghost', title: 'Open the task', onclick: () => ctx.comments.goTo(ctx.comments.find(e.task)) }, 'Task') : null),
+        compact || !e.anchor ? null : h('div', { class: 'ds-change-place' }, placeOf(e.anchor, ctx.manifest)),
+        h('ul', null, ...Object.entries(e.props).map(([p, v]) => h('li', null,
+          h('span', { class: 'p' }, p),
+          h('span', { class: 'from' }, show(v.from)), ' → ', h('span', { class: 'to' + (varName(v.to) ? ' tok' : '') }, show(v.to)),
+          offToken(p, v.to) ? h('span', { class: 'chip warn off', title: 'Typed by hand, not a token. The agent will use your closest token or ask.' }, 'custom') : null,
+          draft ? h('button', { class: 'ds-x', title: 'Undo this change', onclick: () => revertEdit(e, p) }, '×') : null))));
+    }));
+  }
+  const offToken = (p, to) => !!TOKEN_KINDS[KIND[p]] && !varName(to) && !/^(none|auto|0|0px|normal|transparent|inherit|fit-content|100%)$/.test(String(to).trim());
+  const show = (v) => { const t = varName(v); return t ? '◆ ' + short(t) : String(v ?? '').replace(/\s+/g, ' ').slice(0, 38); };
+
+  function paintFooter() {
+    if (!footEl) return;
+    const list = drafts();
+    const n = nProps(list);
+    const off = list.reduce((a, e) => a + Object.entries(e.props).filter(([p, v]) => offToken(p, v.to)).length, 0);
+    const listening = ctx.mp?.listening?.() || [];
+    const ta = h('textarea', { class: 'ds-in ds-note', rows: 2, placeholder: 'Note for the agent (optional): “use the secondary button style”' });
+    ta.value = note;
+    ta.addEventListener('input', () => { note = ta.value; });
+    footEl.replaceChildren(...(n ? [
+      h('div', { class: 'ds-foot-sum' }, h('b', null, `${n} design ${n === 1 ? 'change' : 'changes'} not in your code yet`),
+        off ? h('span', null, ` · ${off} not on a token`) : null),
+      ta,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn primary grow ds-send', title: listening.length ? `${listening[0]} is listening and starts right away` : 'Makes a task for your agent (tell it “listen for my comments” or “go through my comments”)', html: I.send + '<span>Send to agent to code</span>', onclick: sendToAgent }),
+        h('button', { class: 'btn ghost', title: 'Throw these changes away (⌘Z brings them back)', onclick: discardDrafts }, 'Discard')),
+      h('p', { class: 'ds-foot-hint' }, listening.length ? `${listening[0]} is listening.` : 'Your agent codes them in your stack. It picks them up when you say “go through my comments”, or right away if it’s listening.'),
+    ] : [h('p', { class: 'ds-foot-hint' }, edits.length ? 'Nothing waiting to send. Sent changes show until the agent finishes.' : 'Design changes you make show here before you send them.')]));
+  }
+
+  // Keep the caret where it was when the panel is drawn again.
+  function focusOf() {
+    const a = document.activeElement;
+    if (!a || !panel.contains(a) || !a.dataset?.prop) return null;
+    return { prop: a.dataset.prop, tag: a.tagName, s: a.selectionStart, e: a.selectionEnd };
+  }
+  function restoreFocus(k) {
+    if (!k) return;
+    const t = panel.querySelector(`${k.tag.toLowerCase()}[data-prop="${CSS.escape(k.prop)}"]`);
+    if (!t) return;
+    t.focus({ preventScroll: true });
+    try { t.setSelectionRange(k.s, k.e); } catch {}
+  }
+
+  // ---------- zoom (Prototype and Flow; Canvas has its own) ----------
+  // Pinch or ⌘-scroll zooms at the pointer, − / + / Fit in the corner, - = 0 on the keyboard. Scrolling over a screen
+  // still scrolls the app; scrolling beside it, or dragging the empty stage, pans. Leaving Design puts it back.
+  const zm = { z: 1, tx: 0, ty: 0, row: null };
+  const zoomLabel = h('span', { class: 'zl', title: 'Fit (0)' });
+  const zoomEl = h('div', { class: 'ds-zoom', hidden: true },
+    h('button', { class: 'ds-ib', title: 'Zoom out (−)', html: I.minus, onclick: () => zoomBy(1 / 1.25) }),
+    zoomLabel,
+    h('button', { class: 'ds-ib', title: 'Zoom in (+)', html: I.plus, onclick: () => zoomBy(1.25) }),
+    h('button', { class: 'btn small ghost', title: 'Back to fit (0)', onclick: () => zoomReset() }, 'Fit'));
+  zoomLabel.addEventListener('click', () => zoomReset());
+  const stageEl = () => (ctx.route?.name === 'canvas' ? null : document.querySelector('#view .stage') || document.querySelector('.stage'));
+  function zoomRow() {
+    const st = stageEl();
+    const r = st?.querySelector('.stage-row') || null;
+    if (r !== zm.row) { if (zm.row) zm.row.style.transform = ''; zm.row = r; zm.z = 1; zm.tx = zm.ty = 0; }
+    return r;
+  }
+  function zoomApply() {
+    const r = zoomRow();
+    if (!r) return;
+    r.style.transformOrigin = '0 0';
+    r.style.transform = zm.z === 1 && !zm.tx && !zm.ty ? '' : `translate(${zm.tx}px, ${zm.ty}px) scale(${zm.z})`;
+    zoomLabel.textContent = Math.round(zm.z * 100) + '%';
+    ctx.comments?.rescale?.();
+    for (const L of overlays) paintBadge(L);
+  }
+  /** Zoom by a factor, keeping the point under (cx, cy) (page px; default the stage's middle) where it is. */
+  function zoomBy(k, cx, cy) {
+    const r = zoomRow(), st = stageEl();
+    if (!r || !st) return;
+    if (cx == null) { const b = st.getBoundingClientRect(); cx = b.left + b.width / 2; cy = b.top + b.height / 2; }
+    const b = r.getBoundingClientRect();
+    const ox = b.left - zm.tx, oy = b.top - zm.ty; // where the row sits unzoomed
+    const lx = (cx - b.left) / zm.z, ly = (cy - b.top) / zm.z;
+    const nz = Math.min(8, Math.max(0.25, zm.z * k));
+    zm.tx = cx - ox - lx * nz; zm.ty = cy - oy - ly * nz; zm.z = nz;
+    zoomApply();
+  }
+  function zoomReset() { zm.z = 1; zm.tx = zm.ty = 0; zoomApply(); }
+  function zoomShow() {
+    const st = stageEl();
+    zoomEl.hidden = !open || !st;
+    if (st && zoomEl.parentElement !== st.parentElement) st.parentElement?.append(zoomEl);
+    zoomRow(); zoomLabel.textContent = Math.round(zm.z * 100) + '%';
+  }
+  function zoomOff() { if (zm.row) zm.row.style.transform = ''; zm.row = null; zm.z = 1; zm.tx = zm.ty = 0; zoomEl.hidden = true; ctx.comments?.rescale?.(); }
+  document.addEventListener('wheel', (e) => {
+    if (!open) return;
+    const st = stageEl();
+    if (!st || !st.contains(e.target)) return;
+    if (e.ctrlKey || e.metaKey) { e.preventDefault(); e.stopPropagation(); zoomBy(Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY); return; }
+    if (e.target.closest('.ds-layer.on')) return; // over a screen: the app scrolls
+    if (zm.z === 1 && !zm.tx && !zm.ty) return;
+    e.preventDefault();
+    zm.tx -= e.deltaX; zm.ty -= e.deltaY; zoomApply();
+  }, { capture: true, passive: false });
+  let pan = null;
+  document.addEventListener('pointerdown', (e) => {
+    if (!open || e.button !== 0 && e.button !== 1) return;
+    const st = stageEl();
+    if (!st || !st.contains(e.target) || e.target.closest('.ds-layer.on, .frame-label, button, select, input, .ds-zoom')) return;
+    pan = { x: e.clientX, y: e.clientY, tx: zm.tx, ty: zm.ty, moved: false };
+  }, true);
+  document.addEventListener('pointermove', (e) => {
+    if (!pan) return;
+    const dx = e.clientX - pan.x, dy = e.clientY - pan.y;
+    if (!pan.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+    pan.moved = true;
+    document.documentElement.classList.add('ds-panning');
+    zm.tx = pan.tx + dx; zm.ty = pan.ty + dy; zoomApply();
+  }, true);
+  document.addEventListener('pointerup', () => { if (pan) { pan = null; document.documentElement.classList.remove('ds-panning'); } }, true);
+
+  // ---------- open / close ----------
+  function setOpen(v) {
+    v = !!v && enabled();
+    if (open === v) return;
+    open = v;
+    document.documentElement.classList.toggle('designing', open);
+    if (open) ctx.comments?.setOpen(false);
+    if (!open) { closeTokens(); if (sel?.L.f.bridge) sel.L.f.rpc('editClear').catch(() => {}); sel = null; }
+    for (const L of overlays) { syncOverlay(L); if (L.f.bridge) L.f.rpc('editMode', { on: open }).catch(() => {}); }
+    paintPanel();
+    if (open) { paintLayers(); loadTree(); zoomShow(); live().forEach(checkBridge); } else zoomOff();
+    ctx.onDesignOpen?.(open);
+  }
+  function paint() {
+    for (const L of [...overlays]) { if (!L.el.isConnected) { overlays.delete(L); continue; } syncOverlay(L); }
+    if (open) { paintPanel(); treeSoon(); } else paintFooter();
+    ctx.renderTopbar();
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (!open) return;
+    const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
+    if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z') && !typing) { e.preventDefault(); e.stopImmediatePropagation(); if (e.shiftKey) redo(); else undo(); return; }
+    if ((e.metaKey || e.ctrlKey) && stageEl() && ['=', '+', '-', '0'].includes(e.key)) { e.preventDefault(); e.stopImmediatePropagation(); if (e.key === '0') zoomReset(); else zoomBy(e.key === '-' ? 1 / 1.25 : 1.25); return; }
+    if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'Escape') {
+      e.stopImmediatePropagation();
+      if (tokPop) closeTokens();
+      else if (sel && sel.snap.crumbs.length > 1) nav('parent');
+      else if (sel) deselect();
+      else setOpen(false);
+    } else if (e.key === 'Enter' && sel) { e.preventDefault(); nav('child'); }
+    else if (stageEl() && (e.key === '=' || e.key === '+')) { e.preventDefault(); e.stopImmediatePropagation(); zoomBy(1.25); }
+    else if (stageEl() && e.key === '-') { e.preventDefault(); e.stopImmediatePropagation(); zoomBy(1 / 1.25); }
+    else if (stageEl() && e.key === '0') { e.preventDefault(); e.stopImmediatePropagation(); zoomReset(); }
+  }, true);
+  window.addEventListener('resize', () => { for (const L of overlays) paintBadge(L); });
+
+  // Another tab (or the agent) changed the changes.
+  function onServer(data) { if (data && data.from === clientId) return; load(); }
+
+  paintPanel();
+  return {
+    load, layer, setOpen, toggle: () => setOpen(!open), isOpen: () => open, panel, layersPanel: layersEl,
+    count: () => nProps(drafts()),
+    icon: I.design, onComments, onServer, enabled,
+    /** A view is mounting: its old overlays go. */
+    reset() { closeTokens(); sel = null; overlays.clear(); tree.L = null; tree.data = null; zm.row = null; zm.z = 1; zm.tx = zm.ty = 0; if (open) { paintPanel(); paintLayers(); setTimeout(zoomShow, 0); } },
+    /** Zoom changed: keep boxes and badges crisp. */
+    rescale() { for (const L of overlays) paintBadge(L); },
+    onTheme() { tokenCache = new Map(); if (sel) refresh(); },
+  };
+}
+
+function tagName(l) {
+  if (!l) return '';
+  return l.name ? `${l.tag}[${l.name}]` : l.id ? `${l.tag}#${l.id}` : l.cls ? `${l.tag}.${l.cls}` : l.tag;
+}
+function labelText(l) {
+  if (!l) return 'layer';
+  return `${tagName(l)}${l.text ? ` “${l.text.slice(0, 28)}”` : ''}`;
+}
+/** rgb(…) → #rrggbb for the native color picker. */
+function toHex(c) {
+  const m = /rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/.exec(c || '');
+  if (!m) return /^#[0-9a-f]{6}$/i.test(c || '') ? c : null;
+  return '#' + [m[1], m[2], m[3]].map((x) => Number(x).toString(16).padStart(2, '0')).join('');
+}
+/** How a color reads in a field: hex without # like Figma ("F3F5F8"), anything else as written. */
+function hexOf(v) {
+  const hx = toHex(v);
+  return hx ? hx.slice(1).toUpperCase() : String(v || '');
+}
+function alphaOf(c) {
+  const m = /rgba\([^)]*,\s*([\d.]+)\s*\)/.exec(c || '');
+  return m ? parseFloat(m[1]) : 1;
+}

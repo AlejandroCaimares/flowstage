@@ -23,7 +23,7 @@ A copy works even when the host port changes.
 
 - Put `data-fs="name"` on everything a flow taps, types in or points at, and on everything a canvas arrow starts from.
 - Hash routing (`#/route?seed=…`) is the simplest way to make every state a URL. Path routing works too (`"/cart?seed=…"`).
-- React helpers: `templates/react/src/flowstage.js` (`useTweak`, `useCommand`, `useReset`, `useHashRoute`, `reportState`).
+- React helpers: `templates/react/src/flowstage.js` (`useTweak`, `useCommand`, `useReset`, `useHashRoute`, `reportState`). Effects must return a function or nothing: the bridge's `onTweak`/`onReset`/`command` return unsubscribers, `state()` returns nothing.
 - Vue: `onMounted(() => (off = Flowstage?.onTweak(fn)))` and `onUnmounted(() => off?.())`. Svelte: `onMount(() => Flowstage?.onTweak(fn))`, since the returned function is the cleanup.
 - Typing: the bridge sets values through the native setter and fires `input`, so React/Vue controlled inputs update.
 

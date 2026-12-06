@@ -145,6 +145,8 @@
 
   // ---------- synthetic input ----------
   var pointerType = 'mouse';
+  // The person is typing in the host (a comment, a tweak): taps and typing here must not pull the caret into the app.
+  var hostTyping = false;
   function fire(el, type, p, extra) {
     var init = Object.assign({
       bubbles: true, cancelable: true, composed: true, view: window,
@@ -165,7 +167,7 @@
     var el = r.el && r.el.contains(hit(p)) ? hit(p) : (r.el || hit(p));
     fire(el, 'pointerover', p); fire(el, 'pointerenter', p);
     fire(el, 'pointerdown', p); fire(el, 'mousedown', p);
-    if (el.focus && /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(el.tagName)) el.focus({ preventScroll: true });
+    if (!hostTyping && el.focus && /^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(el.tagName)) el.focus({ preventScroll: true });
     await wait(env.instant ? 0 : 60);
     fire(el, 'pointerup', p); fire(el, 'mouseup', p);
     // Canvas renderers (Compose, Flutter) act on pointer events; everything else on click.
@@ -185,7 +187,7 @@
     if (!r || !r.el) throw new Error('No text field: ' + JSON.stringify(target));
     var el = r.el;
     if (!/^(INPUT|TEXTAREA)$/.test(el.tagName)) el = el.querySelector('input,textarea') || el;
-    el.focus({ preventScroll: true });
+    if (!hostTyping) el.focus({ preventScroll: true });
     syncKeyboard();
     if (!env.instant) await wait(320); // the keyboard slides up before the letters come
     var set = /^(INPUT|TEXTAREA)$/.test(el.tagName) ? valueSetter(el) : null;
@@ -275,7 +277,7 @@
 
   var ops = {
     hello: function () {
-      return { version: VERSION, commands: Object.keys(commands), targets: Object.keys(targets), reset: resetHandlers.length > 0, title: document.title };
+      return { version: VERSION, design: 2, commands: Object.keys(commands), targets: Object.keys(targets), reset: resetHandlers.length > 0, title: document.title };
     },
     env: function (m) {
       var before = JSON.stringify(env.tweaks || {});
@@ -408,11 +410,34 @@
   document.addEventListener('change', onRecChange, true);
   ops.record = function (m) { recording = !!m.on; return recording; };
   ops.key = function (m) { return key(m.key); };
+  // The host says whether the person has the caret in one of its fields (the message itself carries hostTyping).
+  ops.hostFocus = function () { return hostTyping; };
+
+  // While the person types in the host, the app may not move focus. Focus traps (a modal's "keep focus inside me")
+  // otherwise take it straight back from the host's comment box: Safari lets a frame do that, Chrome does not.
+  if (inFrame) {
+    [window.HTMLElement, window.SVGElement].forEach(function (C) {
+      var native = C && C.prototype.focus;
+      if (!native) return;
+      C.prototype.focus = function () { if (hostTyping) return; return native.apply(this, arguments); };
+    });
+  }
+
+  // The host's single-key shortcuts (C comments, T tweaks, D design, R reload, 1-3 views, / chat, Esc) work while the app has
+  // the keyboard too, unless the app is using the key (a text field has focus, or it handled the key itself).
+  if (inFrame) {
+    window.addEventListener('keydown', function (e) {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !e.isTrusted) return;
+      if (!/^([ctrdCTRD123/]|Escape)$/.test(e.key)) return;
+      if (editable(document.activeElement)) return;
+      post({ event: 'hostkey', key: e.key, shift: e.shiftKey });
+    });
+  }
 
   // ---------- inspect: what is under a point, for a comment the agent will act on ("make this orange") ----------
-  function cssPath(el) {
+  function cssPath(el, depth) {
     var parts = [];
-    for (var n = el; n && n.nodeType === 1 && n !== document.body && parts.length < 6; n = n.parentElement) {
+    for (var n = el; n && n.nodeType === 1 && n !== document.body && parts.length < (depth || 6); n = n.parentElement) {
       if (n.id) { parts.unshift('#' + CSS.escape(n.id)); break; }
       var fsName = n.getAttribute('data-fs');
       if (fsName) { parts.unshift('[data-fs="' + fsName + '"]'); break; }
@@ -492,6 +517,422 @@
     };
   };
 
+  // ---------- edit: select an element, read its styles and tokens, preview changes on top of the app ----------
+  // Edits are a preview: a stylesheet (and text swaps) the bridge lays over the app. Nothing here touches the app's
+  // code; the person sends the edits to their agent, which writes them into the code in whatever stack it uses.
+  var edits = [];          // [{ id, selector, scope: 'all'|'screen', route, props: { 'css-prop': { to }, text: { to } } }]
+  var editStyleEl = null;
+  var textOriginals = new Map(); // element -> { orig: its text before an edit, set: the text the edit put there }
+  var editOn = false, selEl = null, selPath = null, hovEl = null, applied = 0, applying = false;
+  /** Select an element (null clears). Its selector is kept, so a redraw that replaces it finds it again. */
+  function setSel(el) { selEl = el; selPath = el ? uniquePath(el) : null; }
+
+  /** The route a "this screen only" edit belongs to: the path and the hash route, without query strings. */
+  function routeKey() { return location.pathname + (location.hash || '').split('?')[0]; }
+
+  /** A selector that finds this element and nothing else on the page (as far as it can). */
+  function uniquePath(el) {
+    var s = cssPath(el, 6);
+    for (var d = 8; d <= 16; d += 2) {
+      try { if (document.querySelectorAll(s).length <= 1) return s; } catch (e) { return s; }
+      s = cssPath(el, d);
+    }
+    return s;
+  }
+
+  function editsHere() {
+    var r = routeKey();
+    return edits.filter(function (e) { return e && e.selector && e.props && (e.scope !== 'screen' || e.route === r); });
+  }
+
+  function onlyText(el) {
+    if (!el || el.children.length) return false;
+    for (var i = 0; i < el.childNodes.length; i++) if (el.childNodes[i].nodeType !== 3) return false;
+    return !/^(INPUT|TEXTAREA|SELECT|IMG|SVG|CANVAS|VIDEO|IFRAME)$/i.test(el.tagName);
+  }
+
+  function applyEdits() {
+    if (applying) return;
+    applying = true;
+    try {
+      var list = editsHere(), css = '', n = 0;
+      // Text: put back what an earlier edit changed (unless the app has written something new there since), then apply.
+      var before = textOriginals;
+      textOriginals = new Map();
+      list.forEach(function (e) {
+        var decl = [];
+        Object.keys(e.props).forEach(function (k) {
+          var v = e.props[k] && e.props[k].to;
+          if (k === 'text' || v == null || v === '') return;
+          decl.push(k + ':' + String(v).replace(/[{};]/g, '') + ' !important');
+        });
+        var hit = [];
+        try { hit = document.querySelectorAll(e.selector); } catch (err) { return; }
+        if (!hit.length) return;
+        n += Object.keys(e.props).length; // counted like the host counts them: one per changed property
+        if (decl.length) css += e.selector + '{' + decl.join(';') + '}\n';
+        var t = e.props.text;
+        if (t && t.to != null) hit.forEach(function (el) {
+          if (!onlyText(el)) return;
+          var was = before.get(el);
+          var orig = was && el.textContent === was.set ? was.orig : el.textContent;
+          textOriginals.set(el, { orig: orig, set: t.to });
+          if (el.textContent !== t.to) el.textContent = t.to;
+        });
+      });
+      before.forEach(function (w, el) { if (!textOriginals.has(el) && el.isConnected && el.textContent === w.set) el.textContent = w.orig; });
+      if (css) {
+        if (!editStyleEl) { editStyleEl = document.createElement('style'); editStyleEl.setAttribute('data-flowstage', 'edits'); }
+        if (editStyleEl.textContent !== css) editStyleEl.textContent = css;
+        if (editStyleEl.parentNode !== document.head || document.head.lastChild !== editStyleEl) (document.head || document.documentElement).appendChild(editStyleEl);
+      } else if (editStyleEl && editStyleEl.parentNode) editStyleEl.parentNode.removeChild(editStyleEl);
+      if (n !== applied) { applied = n; post({ event: 'edits', applied: n }); }
+    } finally {
+      applying = false;
+      if (mo) mo.takeRecords(); // our own changes are not the app redrawing
+    }
+    sendRects();
+  }
+
+  // The app redraws (React puts its text back, a route changes): apply again, once a frame.
+  var reapplyQueued = false;
+  function reapplySoon() {
+    if (reapplyQueued || applying) return;
+    reapplyQueued = true;
+    requestAnimationFrame(function () { reapplyQueued = false; if (edits.length) applyEdits(); else sendRects(); });
+  }
+  var mo = null;
+  if (inFrame && window.MutationObserver) {
+    mo = new MutationObserver(function (list) {
+      if (applying) return;
+      for (var i = 0; i < list.length; i++) { var t = list[i].target; if (t === editStyleEl || (t.parentNode && t.parentNode === editStyleEl)) continue; reapplySoon(); treeDirty(); return; }
+    });
+    var watchDom = function () { mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style'] }); };
+    if (document.documentElement) watchDom(); else document.addEventListener('DOMContentLoaded', watchDom);
+  }
+  window.addEventListener('hashchange', reapplySoon);
+  window.addEventListener('popstate', reapplySoon);
+
+  // ---------- edit: the selection box follows its element ----------
+  function rectPlain(el) { if (!el || !el.isConnected) return null; var r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; }
+  var rectsQueued = false;
+  function sendRects() {
+    if (!editOn || rectsQueued) return;
+    rectsQueued = true;
+    requestAnimationFrame(function () {
+      rectsQueued = false;
+      // The app drew itself again (innerHTML, a keyed list): the same element is a new node now.
+      if (selEl && !selEl.isConnected && selPath) { try { selEl = document.querySelector(selPath); } catch (e) { selEl = null; } }
+      if (hovEl && !hovEl.isConnected) hovEl = null;
+      post({ event: 'editRects', sel: rectPlain(selEl), hov: hovEl && hovEl !== selEl ? rectPlain(hovEl) : null });
+    });
+  }
+  window.addEventListener('scroll', sendRects, true);
+  window.addEventListener('resize', sendRects);
+
+  // ---------- edit: what the panel shows ----------
+  var EDIT_PROPS = ['color', 'font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-align', 'text-transform',
+    'background-color', 'background-image', 'border-width', 'border-style', 'border-color', 'border-radius',
+    'display', 'flex-direction', 'flex-wrap', 'gap', 'align-items', 'justify-content',
+    'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'width', 'height', 'opacity', 'box-shadow',
+    'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'overflow'];
+  // A shorthand the panel edits as one value, read from its four sides.
+  var SIDES = {
+    'border-width': ['border-top-width', 'border-right-width', 'border-bottom-width', 'border-left-width'],
+    'border-style': ['border-top-style', 'border-right-style', 'border-bottom-style', 'border-left-style'],
+    'border-color': ['border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color'],
+    'border-radius': ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'],
+    gap: ['row-gap', 'column-gap'],
+  };
+  function computedOf(cs, prop) {
+    var sides = SIDES[prop];
+    if (!sides) return cs.getPropertyValue(prop).trim();
+    var v = sides.map(function (k) { return cs.getPropertyValue(k).trim(); });
+    return v.every(function (x) { return x === v[0]; }) ? v[0] : v.join(' ');
+  }
+
+  /** Every style rule that applies to el, in document order (then its style attribute): where tokens are written. */
+  function rulesFor(el) {
+    var out = [];
+    function walk(rules) {
+      for (var i = 0; i < rules.length; i++) {
+        var r = rules[i];
+        if (r.selectorText != null && r.style) {
+          try { if (el.matches(r.selectorText)) out.push(r.style); } catch (e) {}
+        }
+        if (r.cssRules && r.cssRules.length && (!r.media || window.matchMedia(r.media.mediaText).matches)) {
+          try { walk(r.cssRules); } catch (e) {}
+        }
+      }
+    }
+    for (var s = 0; s < document.styleSheets.length; s++) {
+      var sheet = document.styleSheets[s];
+      if (sheet.ownerNode === editStyleEl) continue;
+      try { walk(sheet.cssRules); } catch (e) { /* another origin's stylesheet: can't read it */ }
+    }
+    if (el.style && el.style.length) out.push(el.style);
+    return out;
+  }
+  /** The value written for a property (the last rule wins, roughly): "var(--brand)", "16px"; '' if nothing says. */
+  function declaredOf(rules, prop) {
+    var names = [prop].concat(SIDES[prop] || []);
+    if (/^padding-/.test(prop)) names.push('padding');
+    if (prop === 'background-color') names.push('background');
+    if (/^border-(width|style|color)$/.test(prop)) names.push('border');
+    for (var i = rules.length - 1; i >= 0; i--) {
+      for (var j = 0; j < names.length; j++) {
+        var v = rules[i].getPropertyValue(names[j]);
+        if (v) return v.trim();
+      }
+    }
+    return '';
+  }
+  var varRe = /var\(\s*(--[\w-]+)/;
+  var INHERITS = { color: 1, 'font-family': 1, 'font-size': 1, 'font-weight': 1, 'line-height': 1, 'letter-spacing': 1, 'text-align': 1, 'text-transform': 1 };
+
+  // ---------- edit: tokens = the CSS custom properties the app's stylesheets define ----------
+  var tokenCache = null;
+  function collectTokens(el) {
+    var names = {};
+    function walk(rules) {
+      for (var i = 0; i < rules.length; i++) {
+        var r = rules[i];
+        if (r.style) for (var k = 0; k < r.style.length; k++) { var n = r.style[k]; if (n.indexOf('--') === 0 && n.indexOf('--fs-') !== 0) names[n] = 1; }
+        if (r.cssRules && r.cssRules.length) { try { walk(r.cssRules); } catch (e) {} }
+      }
+    }
+    for (var s = 0; s < document.styleSheets.length; s++) { try { walk(document.styleSheets[s].cssRules); } catch (e) {} }
+    var rs = document.documentElement.style;
+    for (var q = 0; q < rs.length; q++) if (rs[q].indexOf('--') === 0 && rs[q].indexOf('--fs-') !== 0) names[rs[q]] = 1;
+    var cs = getComputedStyle(el || document.documentElement);
+    var probe = document.createElement('div');
+    probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;left:-9999px;top:0';
+    (el && el.parentElement || document.body).appendChild(probe);
+    var pcs = getComputedStyle(probe);
+    var out = Object.keys(names).sort().map(function (name) {
+      var value = cs.getPropertyValue(name).trim();
+      if (!value) return null;
+      var kind = kindOf(value, name), resolved = null;
+      if (kind === 'color') { probe.style.color = ''; probe.style.color = value; resolved = pcs.color; }
+      else if (kind === 'length') { probe.style.width = ''; probe.style.width = value; resolved = pcs.width; }
+      return { name: name, value: value, kind: kind, resolved: resolved };
+    }).filter(Boolean);
+    probe.remove();
+    return out;
+  }
+  function kindOf(v, name) {
+    var n = (name || '').toLowerCase();
+    if (/^-?\d*\.?\d+$/.test(v)) return 'number';
+    if (/^(-?\d*\.?\d+(px|rem|em|%|vh|vw|vmin|vmax|ch|ex|pt)|0)$/.test(v) || /^(calc|clamp|min|max)\(/.test(v)) return 'length';
+    if (/^(#|rgba?\(|hsla?\(|hwb\(|lab\(|lch\(|oklab\(|oklch\(|color\(|color-mix\()/i.test(v) || /^transparent$/i.test(v)) return 'color';
+    if (/(-?\d+px\s+){2,}/.test(v) || /^inset\b/.test(v) || /shadow|elevation/.test(n)) return 'shadow';
+    if (/font|family|typeface/.test(n) || /,\s*(sans-serif|serif|monospace|system-ui)/.test(v)) return 'font';
+    if (window.CSS && CSS.supports && CSS.supports('color', v) && !/^(inherit|initial|unset|revert|currentcolor)$/i.test(v)) return 'color';
+    return 'other';
+  }
+
+  function labelOf(el) {
+    var tag = el.tagName.toLowerCase();
+    var name = el.getAttribute('data-fs');
+    var text = onlyText(el) || /^(BUTTON|A|LABEL|H\d|P|LI)$/.test(el.tagName) ? (el.innerText || '').trim().replace(/\s+/g, ' ') : '';
+    var cls = [].filter.call(el.classList, function (c) { return c.length < 30; })[0];
+    return { tag: tag, name: name || null, id: el.id || null, cls: cls || null, text: text.slice(0, 40) };
+  }
+
+  function snapshot(el) {
+    var cs = getComputedStyle(el), rules = rulesFor(el), styles = {}, declared = {}, tokens = {}, up = [];
+    // Text color and type are inherited: with nothing on the element, the token is on a parent (often :root).
+    var inherited = function (p) {
+      for (var i = 0, a = el.parentElement; a && i < 12; i++, a = a.parentElement) {
+        if (!up[i]) up[i] = rulesFor(a);
+        var d = declaredOf(up[i], p);
+        if (d) return d;
+      }
+      return '';
+    };
+    EDIT_PROPS.forEach(function (p) {
+      styles[p] = computedOf(cs, p);
+      var d = declaredOf(rules, p) || (INHERITS[p] ? inherited(p) : '');
+      if (d) declared[p] = d;
+      var m = varRe.exec(d);
+      if (m) tokens[p] = m[1];
+    });
+    var crumbs = [];
+    for (var a = el.parentElement; a && a !== document.documentElement && crumbs.length < 8; a = a.parentElement) crumbs.push(labelOf(a));
+    var pcs = el.parentElement ? getComputedStyle(el.parentElement) : null;
+    var fsChain = [];
+    for (var b = el; b && b !== document.body; b = b.parentElement) { var nm = b.getAttribute && b.getAttribute('data-fs'); if (nm) fsChain.push(nm); }
+    return {
+      label: labelOf(el), crumbs: crumbs, children: el.children.length,
+      selector: uniquePath(el), route: routeKey(), path: location.pathname + location.search + location.hash,
+      target: el.getAttribute('data-fs') || null, within: fsChain.slice(el.getAttribute('data-fs') ? 1 : 0, 4),
+      text: onlyText(el) ? el.textContent : null,
+      textOriginal: textOriginals.has(el) ? textOriginals.get(el).orig : null,
+      rect: rectPlain(el), styles: styles, declared: declared, tokens: tokens,
+      parent: pcs ? { display: pcs.display, flexDirection: pcs.flexDirection, alignItems: pcs.alignItems } : null,
+      id: noOf(el), kind: kindOfEl(el, cs), name: layerName(el, kindOfEl(el, cs)), inline: /^inline/.test(cs.display),
+      source: sourceOf(el),
+    };
+  }
+
+  function pickAt(x, y) {
+    var el = document.elementFromPoint(x, y);
+    if (!el) return null;
+    if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') el = el.closest('svg');
+    return el;
+  }
+
+  // ---------- design: the layer tree (the Layers panel) ----------
+  // Every element the tree shows gets a number, so the host can point at it (hover, select) without a selector.
+  var nodeNo = new WeakMap(), nodeRef = new Map(), nextNo = 1;
+  function noOf(el) {
+    var n = nodeNo.get(el);
+    if (!n) { n = nextNo++; nodeNo.set(el, n); }
+    nodeRef.set(n, window.WeakRef ? new WeakRef(el) : { deref: function () { return el; } });
+    return n;
+  }
+  function elOf(n) { var r = nodeRef.get(Number(n)); var el = r && r.deref(); return el && el.isConnected ? el : null; }
+  var SKIP_TAGS = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|TEMPLATE|BR|WBR|HEAD|TITLE|BASE)$/;
+  /** What kind of layer an element reads as, like Figma's layer icons. */
+  function kindOfEl(el, cs) {
+    var t = el.tagName;
+    if (/^(IMG|PICTURE|VIDEO|CANVAS)$/.test(t)) return 'image';
+    if (t.toLowerCase() === 'svg') return 'vector';
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t)) return 'input';
+    if (/flex/.test(cs.display)) return /column/.test(cs.flexDirection) ? 'stack-v' : 'stack-h';
+    if (/grid/.test(cs.display)) return 'grid';
+    if (onlyText(el) && (el.textContent || '').trim()) return 'text';
+    if (t === 'BUTTON' || t === 'A' || el.getAttribute('role') === 'button') return 'button';
+    return 'frame';
+  }
+  /** The component that drew exactly this element (React), for its layer name. */
+  function ownComponent(el) {
+    var k = Object.keys(el).find(function (x) { return x.indexOf('__reactFiber$') === 0; });
+    if (!k) return null;
+    for (var fb = el[k].return; fb; fb = fb.return) {
+      if (typeof fb.type === 'string') return null; // another element first: the component isn't this element's own
+      var t = fb.type;
+      var nm = t && (t.displayName || t.name || (t.render && (t.render.displayName || t.render.name)));
+      if (nm) return nm;
+    }
+    return null;
+  }
+  function layerName(el, kind) {
+    var fsName = el.getAttribute('data-fs');
+    if (fsName) return fsName;
+    var comp = ownComponent(el);
+    if (comp) return comp;
+    if (kind === 'text') return (el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    var aria = el.getAttribute('aria-label');
+    if (aria) return aria.slice(0, 40);
+    if (el.id) return el.id;
+    var cls = [].filter.call(el.classList, function (c) { return c.length < 30 && !/^(is-|has-|on$|active$)/.test(c); })[0];
+    if (cls) return cls;
+    if (kind === 'button' || kind === 'input') { var tx = (el.innerText || el.value || el.getAttribute('placeholder') || '').trim().split('\n')[0]; if (tx) return tx.slice(0, 40); }
+    return el.tagName.toLowerCase();
+  }
+  function shown(el) {
+    if (SKIP_TAGS.test(el.tagName) || el === editStyleEl || el === touchStyle || el === instantStyle) return false;
+    var cs = getComputedStyle(el);
+    if (cs.display === 'none') return hiddenByDesign(el); // a layer the person hid stays in Layers, to show again
+    if (cs.display === 'contents') return true;
+    var r = el.getBoundingClientRect();
+    return r.width > 0 || r.height > 0;
+  }
+  function hiddenByDesign(el) {
+    return editsHere().some(function (e) { try { return e.props.display && e.props.display.to === 'none' && el.matches(e.selector); } catch (err) { return false; } });
+  }
+  function kidsOf(el) {
+    var out = [];
+    for (var c = el.firstElementChild; c; c = c.nextElementSibling) if (shown(c)) out.push(c);
+    return out;
+  }
+  ops.editTree = function (m) {
+    var open = {};
+    (m.open || []).forEach(function (n) { open[n] = 1; });
+    var onPath = new Set();
+    for (var a = selEl && selEl.isConnected ? selEl.parentElement : null; a; a = a.parentElement) onPath.add(a);
+    var edited = new Set();
+    editsHere().forEach(function (e) { try { document.querySelectorAll(e.selector).forEach(function (x) { edited.add(x); }); } catch (err) {} });
+    var count = 0;
+    function node(el, depth) {
+      var cs = getComputedStyle(el), kind = kindOfEl(el, cs), kids = kind === 'vector' || kind === 'text' ? [] : kidsOf(el), n = noOf(el);
+      var out = { id: n, name: layerName(el, kind), kind: kind, kids: kids.length, edited: edited.has(el) || undefined, hidden: cs.display === 'none' || undefined };
+      count++;
+      // Open: the person opened it, it leads to the selection, it's near the top, or it wraps a single child.
+      var isOpen = kids.length && count < 3000 && (open[n] || onPath.has(el) || depth < 2 || (kids.length === 1 && depth < 6));
+      if (isOpen && !(m.closed || []).includes(n)) out.children = kids.map(function (k) { return node(k, depth + 1); });
+      return out;
+    }
+    var root = node(document.body, 0);
+    return { root: root, sel: selEl && selEl.isConnected ? noOf(selEl) : null };
+  };
+  ops.editHoverId = function (m) { hovEl = m.node ? elOf(m.node) : null; sendRects(); return !!hovEl; };
+  // (m.node, not m.id: id is the RPC's own request number)
+  ops.editPickId = function (m) {
+    var el = elOf(m.node);
+    if (!el) return null;
+    setSel(el); hovEl = null; sendRects();
+    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (e) {}
+    return snapshot(el);
+  };
+  // The app changed shape: the Layers panel asks for the tree again (at most a few times a second).
+  var treeT = 0;
+  function treeDirty() {
+    if (!editOn || treeT) return;
+    treeT = setTimeout(function () { treeT = 0; post({ event: 'editTree' }); }, 350);
+  }
+
+  ops.editMode = function (m) { editOn = !!m.on; if (!editOn) { setSel(null); hovEl = null; } else sendRects(); return true; };
+  ops.editHover = function (m) {
+    var el = m.x == null ? null : pickAt(m.x, m.y);
+    hovEl = el && el !== document.documentElement && el !== document.body ? el : null;
+    sendRects();
+    return hovEl ? { rect: rectPlain(hovEl), label: labelOf(hovEl) } : null;
+  };
+  ops.editPick = function (m) {
+    var el = pickAt(m.x, m.y);
+    if (!el || el === document.documentElement || el === document.body) { setSel(null); sendRects(); return null; }
+    if (el.tagName === 'CANVAS') { setSel(null); sendRects(); return { canvas: true }; }
+    setSel(el); hovEl = null; sendRects();
+    return snapshot(el);
+  };
+  /** Move the selection: parent, child (the first one, or the one under x,y), next/previous sibling, or n levels up. */
+  ops.editNav = function (m) {
+    if (selEl && !selEl.isConnected && selPath) { try { selEl = document.querySelector(selPath); } catch (e) {} }
+    if (!selEl || !selEl.isConnected) return null;
+    var next = null;
+    if (m.to === 'parent') next = selEl.parentElement;
+    else if (m.to === 'child') next = selEl.firstElementChild;
+    else if (m.to === 'next') next = selEl.nextElementSibling;
+    else if (m.to === 'prev') next = selEl.previousElementSibling;
+    else if (typeof m.up === 'number') { next = selEl; for (var i = 0; i < m.up && next; i++) next = next.parentElement; }
+    if (!next || next === document.documentElement || next === document.body) return snapshot(selEl);
+    setSel(next); sendRects();
+    return snapshot(selEl);
+  };
+  /** Select by selector (an edit in the list, or the same element again after a reload). */
+  ops.editSelect = function (m) {
+    var el = null;
+    try { el = m.selector ? document.querySelector(m.selector) : null; } catch (e) {}
+    setSel(el); sendRects();
+    return el ? snapshot(el) : null;
+  };
+  ops.editSnap = function () {
+    if (selEl && !selEl.isConnected && selPath) { try { selEl = document.querySelector(selPath); } catch (e) {} }
+    return selEl && selEl.isConnected ? snapshot(selEl) : null;
+  };
+  ops.editClear = function () { setSel(null); hovEl = null; sendRects(); return true; };
+  ops.editTokens = function () { return collectTokens(selEl && selEl.isConnected ? selEl : null); };
+  ops.editSet = function (m) { edits = Array.isArray(m.edits) ? m.edits : []; applyEdits(); return { applied: applied }; };
+  /** The wheel over a screen in edit mode scrolls the app underneath. */
+  ops.editWheel = function (m) {
+    var el = document.elementFromPoint(m.x, m.y);
+    var s = el ? scroller(el) : document.scrollingElement;
+    if (s) s.scrollBy({ left: m.dx || 0, top: m.dy || 0, behavior: 'auto' });
+    return true;
+  };
+
   function notifyTweak(key, value) {
     tweakHandlers.forEach(function (h) { try { h(key, value, env.tweaks); } catch (e) { console.error(e); } });
   }
@@ -503,6 +944,7 @@
     if (!f) return post({ re: m.id, ok: false, error: 'Unknown op ' + m.op });
     if (m.op !== 'cmd' && m.op !== 'env' && typeof m.instant === 'boolean') env.instant = m.instant;
     if (m.pointerType) pointerType = m.pointerType;
+    hostTyping = !!m.hostTyping;
     try { post({ re: m.id, ok: true, result: await f(m) }); }
     catch (e) { post({ re: m.id, ok: false, error: String(e && e.message || e) }); }
   });

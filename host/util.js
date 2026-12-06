@@ -31,7 +31,10 @@ export async function waitFor(fn, ms = 5000, every = 80) {
 }
 
 export function debounce(fn, ms) {
-  let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+  let t;
+  const d = (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+  d.cancel = () => clearTimeout(t);
+  return d;
 }
 
 /** The scale that fits frames side by side: no taller than H, and no wider than W once each label (wider than a small device) is counted. */

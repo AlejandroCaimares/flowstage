@@ -4,6 +4,7 @@ node_modules/
 *.log
 *.png
 !docs/*.png
+!examples/*/public/**/*.png
 flowstage-export/
 *-export.zip
 examples/*/comments.json

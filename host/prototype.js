@@ -76,6 +76,7 @@ export function mountPrototype(root, ctx, route) {
       const v = e.target.value;
       if (v === '__every' || v === '__fit') {
         ctx.prefs.allSizes = { ...(ctx.prefs.allSizes || {}), [s.id]: v === '__every' }; ctx.savePrefs();
+        e.target.blur(); // let the repaint through
         paintLabels();
         if (v === '__every') setTimeout(() => f.labelEl.querySelector('select')?.showPicker?.(), 0);
         return;
@@ -143,7 +144,7 @@ export function mountPrototype(root, ctx, route) {
       ctx.live.add(f);
       f.surface = s;
       f.surfaceId = s.id;
-      const box = scaled(f, 1, () => ctx.comments.rescale());
+      const box = scaled(f, 1, () => { ctx.comments.rescale(); ctx.design.rescale(); });
       // Comment pins on the screen: a listed screen's pins wherever it shows, else this app's own state.
       f.screen.append(ctx.comments.layer({ w: d.w, h: d.h, device: d.id, key: 'app:' + s.id,
         shows: () => screenOf(f)?.id, epoch: () => hrefOf(f) + (f.bridge ? '|b' : ''),
@@ -151,6 +152,9 @@ export function mountPrototype(root, ctx, route) {
         inspect: (x, y) => (f.bridge ? f.rpc('inspect', { x, y }, 1500) : null),
         anchor: () => { const sc2 = screenOf(f); return sc2 ? { view: 'prototype', screen: sc2.id, surface: s.id } : { view: 'prototype', surface: s.id, path: pathOf(f) }; },
         match: (c) => { const a = c.anchor; if (a.view === 'flow') return false; const sc2 = screenOf(f); return sc2 ? a.screen === sc2.id : !a.screen && a.surface === s.id && a.path === pathOf(f); } }));
+      // Design mode: select and change layers on this screen (a preview over the app).
+      f.screen.append(ctx.design.layer(f, { wheel: true, name: () => screenOf(f)?.title || s.label || s.id,
+        anchor: () => { const sc2 = screenOf(f); return sc2 ? { view: 'prototype', screen: sc2.id, surface: s.id } : { view: 'prototype', surface: s.id, path: pathOf(f) }; } }));
       const label = h('div', { class: 'frame-label' });
       f.labelEl = label;
       row.append(h('div', { class: 'surface' }, label, box));
@@ -225,7 +229,14 @@ export function mountPrototype(root, ctx, route) {
     frames.forEach((f) => f.box.setScale(s));
   }
 
+  let labelsDirty = false;
   function paintLabels() {
+    // Rebuilding a <select> closes its open menu: wait until the picker is done.
+    const a = document.activeElement;
+    if (a && a.tagName === 'SELECT' && frames.some((f) => f.labelEl.contains(a))) {
+      if (!labelsDirty) { labelsDirty = true; a.addEventListener('blur', () => { labelsDirty = false; paintLabels(); }, { once: true }); }
+      return;
+    }
     frames.forEach((f) => {
       const s = f.surface;
       const c = re ? re.controls(s.id) : {};

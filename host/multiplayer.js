@@ -134,7 +134,7 @@ export function createMultiplayer(ctx) {
   window.addEventListener('keydown', (e) => {
     if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
     const a = document.activeElement;
-    if (/INPUT|SELECT|TEXTAREA/.test(a?.tagName) || a?.isContentEditable || a?.tagName === 'IFRAME') return;
+    if (/INPUT|SELECT|TEXTAREA/.test(a?.tagName) || a?.isContentEditable || a?.tagName === 'IFRAME' || document.querySelector('.cm-pop')) return;
     e.preventDefault();
     closeChat.prev?.remove();
     openChat();
@@ -280,8 +280,10 @@ export function createMultiplayer(ctx) {
     following: () => following,
     /** Names of the agents in the room now (for @mentions). */
     agents: () => [...peers.values()].filter((p) => p.kind === 'agent').map((p) => p.name),
+    /** Agents waiting for "Send to agent" right now (flowstage wait). */
+    listening: () => [...peers.values()].filter((p) => p.kind === 'agent' && p.listening).map((p) => p.name),
     /** Changes when the header's list of people should repaint. */
-    key: () => JSON.stringify([following, ...[...peers.values()].map((p) => [p.id, p.name, p.color, String(p.view || '').split('/')[0]])]),
+    key: () => JSON.stringify([following, ...[...peers.values()].map((p) => [p.id, p.name, p.color, String(p.view || '').split('/')[0], !!p.listening])]),
     rename() { if (joined) send({ name: name() }); },
     /** The room connection came back: say who and where I am again. */
     resend() { if (joined) send({ ...snapshot(), cursor: mine.cursor ?? null }); },
