@@ -30,6 +30,10 @@ The host UI is never edited per project.
 - Worked example to copy patterns from: `<root>/examples/barista/` (phone + laptop + iPad, seeded URLs, commands, multi-device flow)
 - Stack recipes: `references/stacks.md`. Writing good screens, flows and tweaks: `references/authoring.md`.
 
+## Projects on this computer
+
+Every project run with `flowstage dev` is on a list with a port it keeps (`~/.flowstage/projects.json`). Before scaffolding, check whether the user already has it: `flowstage projects --json` (id, name, path, port, running, hosting, tasks, published). `flowstage home` opens them all in the browser (`localhost:4400`); `flowstage scan <folder> --add` finds the ones on disk. Don't pass `--port` to `dev` unless asked: its saved port is what bookmarks and shared links use. "Go through my comments" across projects: the `tasks` count in `projects --json` says which ones have work waiting.
+
 ## 1. Fill in the brief (the "props")
 
 Settle these before building. Take them from the request, the repo, and memory; ask only for what changes the build, and use the defaults otherwise.
@@ -93,7 +97,7 @@ Leave the dev server running for them. Don't publish or upload anything unless t
 Read the reference before doing any of these:
 
 - **Comments and tasks** (`references/comments.md`): "fix the comments", **"go through my comments"** (tasks, including **Design mode** changes to code), **"listen for my comments"**, and joining a running session as an agent.
-- **Sharing** (`references/sharing.md`): working together live (`dev --host`), publishing a link (`flowstage publish --to cloudflare|netlify|vercel|github`), or a shared copy (`flowstage export`, the **Share** zip that opens with a double-click). Only when the user asks.
+- **Sharing** (`references/sharing.md`): working together live (`dev --host`), publishing a link (`flowstage publish --to cloudflare|netlify|vercel|github|gitlab`), or a shared copy (`flowstage export`, the **Share** zip that opens with a double-click). Only when the user asks.
 
 ## Gotchas
 

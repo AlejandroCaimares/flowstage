@@ -12,6 +12,8 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
 import { publishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
+import { addProject } from './projects.mjs';
+import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
 import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, isSent, TASK_LABEL } from '../host/comments-core.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -401,6 +403,24 @@ async function dev(args) {
         req.on('close', () => clients.delete(res));
         return;
       }
+      // The project switcher (the name in the header): the other projects on this computer, and the projects home.
+      if (p === '/__fs/projects' || p === '/__fs/home' || p.startsWith('/__fs/plogo/')) {
+        const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+        if (!local) return json(403, { error: 'Only the owner can switch projects.' });
+        if (p === '/__fs/projects') return json(200, await projectsApi(dir));
+        if (p === '/__fs/home') {
+          if (req.method !== 'POST') return json(405, { error: 'POST' });
+          try { return json(200, { url: await startHome() }); } catch (e) { return json(500, { error: e.message }); }
+        }
+        // Another project's logo file (it's on this computer; only listed projects).
+        const { readList } = await import('./projects.mjs');
+        const other = (await readList()).projects.find((x) => x.id === p.slice('/__fs/plogo/'.length));
+        let file = null;
+        try { const om = JSON.parse(fs.readFileSync(path.join(other.path, MANIFEST), 'utf8')); file = path.resolve(other.path, om.logo); if (!file.startsWith(other.path + path.sep)) file = null; } catch {}
+        if (!file || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+        return fs.createReadStream(file).pipe(res);
+      }
       // Share panel › Publish: run flowstage publish (or the host's login) in the background; the panel follows the log.
       if (p === '/__fs/publish') {
         const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
@@ -421,7 +441,7 @@ async function dev(args) {
             else {
               cmd = process.execPath;
               argv = [path.join(ROOT, 'bin', 'flowstage.mjs'), 'publish', dir, '--to', to];
-              if (body.open || to === 'github') argv.push('--open');
+              if (body.open || to === 'github' || to === 'gitlab') argv.push('--open');
               if (body.newCode) argv.push('--new-code');
               if (body.repo) argv.push('--repo', String(body.repo));
               if (body.app) argv.push('--app', path.resolve(dir, String(body.app)));
@@ -466,7 +486,8 @@ async function dev(args) {
         return json(200, {
           jobs,
           sites: Object.fromEntries(Object.entries(rec.sites || {}).map(([to, x]) => [to, { url: x.url || null, code: x.code || null, live: !!x.live, comments: x.comments ?? null, answering: x.answering ?? null, at: x.at, repo: x.repo || null }])),
-          githubRepo: rec.sites?.github?.repo || origin,
+          githubRepo: rec.sites?.github?.repo || (origin && !/gitlab/i.test(origin) ? origin : null),
+          gitlabRepo: rec.sites?.gitlab?.repo || (origin && /gitlab/i.test(origin) ? origin : null),
         });
       }
       // Share button: export from the host, download the zip, preview the copy.
@@ -536,11 +557,15 @@ async function dev(args) {
   // Tabs that stopped answering (closed, asleep) leave after 15 s.
   setInterval(() => { for (const [id, x] of peers) if (Date.now() - x.seen > (x.kind === 'agent' ? 600000 : 15000)) { peers.delete(id); broadcast('leave', { id }); } }, 5000).unref();
 
-  const port = await listen(server, Number(args.port || process.env.FLOWSTAGE_PORT || 4400), hosting ? '0.0.0.0' : '127.0.0.1');
+  // Every project is on the list in ~/.flowstage, with a port of its own that it keeps (so bookmarks, layouts and shared links survive).
+  const saved = process.env.FLOWSTAGE_NO_REGISTRY === '1' ? null : await addProject(dir, { touch: true }).catch(() => null);
+  const want = Number(args.port || process.env.FLOWSTAGE_PORT || saved?.port || 4400);
+  const port = await listen(server, want, hosting ? '0.0.0.0' : '127.0.0.1');
+  if (saved && !args.port && port !== saved.port) console.log(c.yellow(`  ${manifest.name || path.basename(dir)}'s port :${saved.port} is taken; using :${port} this time (its saved port stays :${saved.port}).`));
   const hostUrl = `http://localhost:${port}`;
   // Agents' commands (flowstage who/go/point/comment/watch) find this server here.
   const serverFile = path.join(assetsDir, 'server.json');
-  try { fs.mkdirSync(assetsDir, { recursive: true }); fs.writeFileSync(serverFile, JSON.stringify({ url: hostUrl, port, pid: process.pid, hosting }) + '\n'); } catch {}
+  try { fs.mkdirSync(assetsDir, { recursive: true }); fs.writeFileSync(serverFile, JSON.stringify({ url: hostUrl, port, pid: process.pid, hosting, id: saved?.id || null }) + '\n'); } catch {}
   process.on('exit', () => { try { if (JSON.parse(fs.readFileSync(serverFile, 'utf8')).pid === process.pid) fs.unlinkSync(serverFile); } catch {} });
   // Published links with comments saved on the host: bring new ones in every 2 minutes (hosts' free tiers count reads).
   // (published.json is read each time, so a link published while this runs is picked up too.)
@@ -1515,13 +1540,17 @@ async function watchCmd(args) {
 // ---------- main ----------
 const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app that runs in a browser
 
-  flowstage dev [dir] [--port 4400] [--open] [--no-app] [--host [--key code | --no-key]]
-      Serve the host for <dir>/flowstage.json; start app.command if it is set.
+  flowstage dev [dir] [--port <n>] [--open] [--no-app] [--host [--key code | --no-key]]
+      Serve the host for <dir>/flowstage.json on the project's saved port (picked once, from 4401); start app.command if it is set.
       --host lets people on your network (or a tunnel) join, with live cursors, presence and follow.
   flowstage init [dir] [--stack html|react|<other>] [--name "My app"]
       Scaffold a project (html and react have templates; other stacks get a manifest only).
   flowstage check [dir]
       Validate flowstage.json.
+  flowstage home [--port 4400] [--open]
+      Your projects in one place (like a file browser): open, start, stop, host, publish, folders. Each project runs on its own saved port.
+  flowstage projects [--json] · flowstage add <dir> · flowstage scan [folder] [--add] · flowstage remove <dir|id>
+      The list of projects on this computer (~/.flowstage/projects.json): what's there, running, on which port.
   flowstage install-skill [--agent claude,codex,opencode,cursor,gemini,copilot,windsurf|all] [--copy] [--force] [--remove]
       Put the agent skill where your agents find it (default: every agent installed here). Links to this folder; copies from npx.
   flowstage where · flowstage --version
@@ -1532,9 +1561,9 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       Write a shared copy: plain files for any static host (Prototype, Canvas, Flow, comments).
   flowstage serve [folder] [--port 4500] [--open]
       Serve a shared copy locally, to look at it before sharing.
-  flowstage publish [dir] --to cloudflare|netlify|vercel|github [--code <code> | --open | --new-code] [--name <site>] [--pictures] [--app <build>]
+  flowstage publish [dir] --to cloudflare|netlify|vercel|github|gitlab [--code <code> | --open | --new-code] [--name <site>] [--pictures] [--app <build>]
       Put the shared copy online and print its link and access code. Comments people leave there save on the host
-      (cloudflare, netlify, vercel); github is an open static link. Uses the host's own CLI (npx) with your login.
+      (cloudflare, netlify, vercel); github and gitlab are open static links (Pages). Uses the host's own CLI (npx) with your login.
   flowstage comments pull [dir]
       Bring the comments left on your published links into comments.json (and send your replies back). flowstage dev does it every 2 minutes.
   flowstage comments [dir] [--all] [--json]
@@ -1559,6 +1588,6 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
 if (cmd === 'version' || (!cmd && (args.version || args.v))) { console.log(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version); process.exit(0); }
-const run = { where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, 'install-skill': installSkill }[cmd];
+const run = { home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(1); });

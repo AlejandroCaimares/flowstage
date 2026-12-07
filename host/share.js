@@ -103,16 +103,19 @@ export function createShare(ctx) {
     { id: 'netlify', name: 'Netlify', note: 'Free · access code · comments saved' },
     { id: 'vercel', name: 'Vercel', note: 'Free · access code · comments need Upstash storage' },
     { id: 'github', name: 'GitHub Pages', note: 'Open link only · comments come back as files' },
+    { id: 'gitlab', name: 'GitLab Pages', note: 'Open link only · comments come back as files' },
   ];
+  // Pages hosts publish by git push: they need a repo, and git's own login.
+  const GIT = { github: { name: 'GitHub', branch: 'gh-pages', eg: 'https://github.com/you/repo.git' }, gitlab: { name: 'GitLab', branch: 'flowstage-pages', eg: 'https://gitlab.com/you/project.git' } };
   let pub = null;      // GET __fs/publish
   let useCode = true;
-  let repo = '';
-  let askRepo = false;
+  const repos = { github: '', gitlab: '' };
+  let askRepo = null; // the Pages host asking for its repo
   let pollT = null;
 
   async function loadPub() {
     try { pub = await (await fetch('__fs/publish', { cache: 'no-store' })).json(); } catch { pub = null; }
-    if (pub && !repo) repo = pub.githubRepo || '';
+    if (pub) { if (!repos.github) repos.github = pub.githubRepo || ''; if (!repos.gitlab) repos.gitlab = pub.gitlabRepo || ''; }
     const running = pub && Object.values(pub.jobs || {}).some((j) => j.running);
     clearTimeout(pollT);
     if (running && el) pollT = setTimeout(loadPub, 1000);
@@ -120,8 +123,8 @@ export function createShare(ctx) {
   }
 
   async function startJob(to, action) {
-    if (to === 'github' && action !== 'login' && !repo.trim()) { askRepo = true; paint(); return; }
-    const r = await fetch('__fs/publish', { method: 'POST', body: JSON.stringify({ to, action, open: !useCode, repo: to === 'github' ? repo.trim() : undefined, app: opts.app || undefined, pictures: !!opts.pictures }) });
+    if (GIT[to] && action !== 'login' && !repos[to].trim()) { askRepo = to; paint(); return; }
+    const r = await fetch('__fs/publish', { method: 'POST', body: JSON.stringify({ to, action, open: !useCode, repo: GIT[to] ? repos[to].trim() : undefined, app: opts.app || undefined, pictures: !!opts.pictures }) });
     const o = await r.json().catch(() => ({}));
     if (!o.ok) ctx.toast(o.error || 'Could not start', 'error');
     loadPub();
@@ -151,10 +154,11 @@ export function createShare(ctx) {
       if (site.answering === false) card.append(h('p', { class: 'sh-warn' }, 'The link is not answering yet: a new address can take up to ~15 minutes before it opens. Try it again in a bit; your comments go on it once it does.'));
       if (x.id === 'vercel' && site.comments === false) card.append(h('p', { class: 'sh-warn' }, 'Comments need storage: in Vercel open the project › Storage › Upstash Redis › Connect, then publish again.'));
     }
-    if (x.id === 'github' && (askRepo || (repo && !site?.url && !running))) {
-      const inp = h('input', { class: 'fs-input', placeholder: 'https://github.com/you/repo.git', value: repo, oninput: (e) => (repo = e.target.value) });
-      card.append(h('div', { class: 'sh-build' }, h('label', null, 'GitHub repo (the copy goes to its gh-pages branch)'), inp));
-      if (askRepo) setTimeout(() => inp.focus(), 0);
+    if (GIT[x.id] && (askRepo === x.id || (repos[x.id] && !site?.url && !running))) {
+      const g = GIT[x.id];
+      const inp = h('input', { class: 'fs-input', placeholder: g.eg, value: repos[x.id], oninput: (e) => (repos[x.id] = e.target.value) });
+      card.append(h('div', { class: 'sh-build' }, h('label', null, `${g.name} repo (the copy goes to its ${g.branch} branch)`), inp));
+      if (askRepo === x.id) setTimeout(() => inp.focus(), 0);
     }
     if (running || failed || loggedIn) {
       const last = (job.log || []).slice(-3);
@@ -169,8 +173,8 @@ export function createShare(ctx) {
         failed && job.needsLogin ? h('p', null, `Log in to ${x.name} first.`) : failed ? h('p', null, job.error || 'It failed.') : null,
         !loggedIn && !device && last.length ? h('pre', null, last.join('\n')) : null,
         running ? h('button', { class: 'btn ghost sh-cancel', onclick: () => fetch('__fs/publish', { method: 'POST', body: JSON.stringify({ to: x.id, action: 'cancel' }) }).then(loadPub) }, 'Cancel') : null,
-        failed && job.needsLogin && x.id !== 'github' ? h('button', { class: 'btn primary', disabled: anyRunning, onclick: () => startJob(x.id, 'login') }, `Log in to ${x.name}`) : null,
-        failed && job.needsLogin && x.id === 'github' ? h('small', { class: 'muted' }, 'git needs your GitHub login: push to the repo once from a terminal, then try again.') : null));
+        failed && job.needsLogin && !GIT[x.id] ? h('button', { class: 'btn primary', disabled: anyRunning, onclick: () => startJob(x.id, 'login') }, `Log in to ${x.name}`) : null,
+        failed && job.needsLogin && GIT[x.id] ? h('small', { class: 'muted' }, `git needs your ${GIT[x.id].name} login: push to the repo once from a terminal, then try again.`) : null));
     }
     return card;
   }

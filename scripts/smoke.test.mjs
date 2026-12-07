@@ -9,6 +9,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// The servers this starts register their projects: keep that list out of the real ~/.flowstage.
+process.env.FLOWSTAGE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-home-'));
 const CLI = path.join(ROOT, 'bin', 'flowstage.mjs');
 const EXAMPLE = path.join(ROOT, 'examples', 'barista');
 const PORT = 4400 + 70 + Math.floor(Math.random() * 20);

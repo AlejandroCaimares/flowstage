@@ -11,6 +11,7 @@ import { connectRoom } from './room.js';
 import { createShare, SHARE_ICON } from './share.js';
 import { createMultiplayer } from './multiplayer.js';
 import { createDesign } from './design.js';
+import { createSwitcher, CHEVRON } from './switcher.js';
 
 const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture };
 const $ = (s) => document.querySelector(s);
@@ -211,7 +212,10 @@ function renderTopbar() {
   bar.append(...[
     panelBtn ? h('div', { class: 'float panel-pill' }, panelBtn) : null,
     h('nav', { class: 'float tabs' }, tab('prototype', 'Prototype'), tab('canvas', 'Canvas'), tab('flow', 'Flow')),
-    h('div', { class: 'float brand' }, logoEl(m.logo), h('b', null, m.name || 'Flowstage')),
+    // The project's name: on your own dev server it opens the switcher (the other projects on this computer).
+    ctx.switcher && !ctx.guest && name !== 'capture'
+      ? h('button', { class: 'float brand sw-brand', title: 'Switch project (⌘⇧P: all projects)', onclick: (e) => ctx.switcher.toggle(e.currentTarget) }, logoEl(m.logo), h('b', null, m.name || 'Flowstage'), h('span', { class: 'sw-caret', html: CHEVRON }))
+      : h('div', { class: 'float brand' }, logoEl(m.logo), h('b', null, m.name || 'Flowstage')),
     h('div', { class: 'grow' }),
     people,
     themeSeg ? h('div', { class: 'float theme-pill' }, themeSeg) : null,
@@ -336,6 +340,7 @@ async function boot() {
   };
   ctx.design.load();
   if (!ctx.static) ctx.share = createShare(ctx);
+  if (!ctx.static) ctx.switcher = createSwitcher(ctx);
   // Multiplayer needs the dev server, or a published link with a live room; the capture page (canvas pictures) never joins.
   if (ctx.static && ctx.liveRoom && route().name !== 'capture') {
     ctx.room = connectRoom({

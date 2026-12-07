@@ -12,7 +12,7 @@
 - **Ask the agent**: click **Send to agent** on a comment (or **For agent** while you write it), or start it with `@agent`, and it becomes a task: "make this orange", "make this button larger", "change this component". Flowstage records what's under the pin (the element, its styles, and the component and source file where the framework exposes them). Tell your agent **"listen for my comments"** and each one you send starts it right away (it waits with `flowstage wait`); or leave several and tell it **"go through my comments"**: it works through them one at a time (`flowstage tasks`, `flowstage task start|ask|done`), and you see its cursor on each one. Each task ends with a note on what changed, which you accept with **Looks good** or reply to send back.
 - **Design**: press `D` (or **Design** in the header) and select any layer, on a live screen or in the **Layers** panel, to change it in a Figma-style **Design** panel: auto layout (direction, alignment, gap, padding, hug / fill / fixed size, clip), appearance (opacity, corner radius, show / hide), typography (text, font, weight, size, line height, letter spacing, alignment), fill, stroke and effects. Pick from the app's own tokens (its CSS custom properties) or type any value. Design changes are a **preview**: they sit on top of the app in Flowstage, and the code doesn't change. **Send to agent to code** turns them into one task, and your agent writes them into the code in whatever language and framework the app uses, with your tokens. When it's done, the preview turns off so you review the real code.
 - **Together**: `flowstage dev my-idea --host` lets people on your network (or through a tunnel) open your workspace with an access code. Everyone sees who's here, each other's cursors on the screens, and comments as they're posted; click someone's avatar to follow them through screens and flow steps.
-- **Publish**: press **Share** › **Publish** on Cloudflare, Netlify, Vercel or GitHub Pages (or run `flowstage publish --to cloudflare`). It puts the shared copy online and prints a link and an access code. People open the link, type the code (or use the link with the code in it), and comment; their comments save on the host and come back into your `comments.json` (`flowstage comments pull`, or on their own while `flowstage dev` runs). It uses the host's own CLI through `npx` with your login; the first time, the card shows a **Log in** button that opens the host's login page. GitHub Pages can't check a code or save comments, so it's an open link (`--open`) and comments come back as files. On **Cloudflare** the link is also live: people who open it see each other (avatars, cursors, follow, `/` cursor chat) and new comments appear at once, through a small room (a Durable Object) that comes with the publish.
+- **Publish**: press **Share** › **Publish** on Cloudflare, Netlify, Vercel, GitHub Pages or GitLab Pages (or run `flowstage publish --to cloudflare`). It puts the shared copy online and prints a link and an access code. People open the link, type the code (or use the link with the code in it), and comment; their comments save on the host and come back into your `comments.json` (`flowstage comments pull`, or on their own while `flowstage dev` runs). It uses the host's own CLI through `npx` with your login; the first time, the card shows a **Log in** button that opens the host's login page. GitHub and GitLab Pages can't check a code or save comments, so they're open links (`--open`) and comments come back as files. GitHub gets the `gh-pages` branch; GitLab gets a `flowstage-pages` branch with a `.gitlab-ci.yml` whose `pages` job publishes it (GitLab runs it on its CI; the link is under Deploy › Pages). On **Cloudflare** the link is also live: people who open it see each other (avatars, cursors, follow, `/` cursor chat) and new comments appear at once, through a small room (a Durable Object) that comes with the publish.
 - **Share**: `flowstage export` writes a shared copy as plain files for any static host. People open a link and get Prototype, Canvas, Flow and the comments so far; they comment in their browser and send back a file that you merge in with `flowstage comments import`.
 
 The app can be anything that renders in a browser: plain HTML/CSS, React, Vue, Svelte, Next, Expo web, KMP Compose/wasm, Flutter web.
@@ -48,6 +48,21 @@ What the app has to do:
 4. Optional: `Flowstage.onReset` (instant jumps), `Flowstage.command` (steps that happen off-screen, such as "dispatch sends an offer"), `Flowstage.onTweak`.
 
 Without the bridge, the canvas and URL-only flows (`goto`, finger at `{x,y}`) still work.
+
+## Your projects
+
+Every project you run with `flowstage dev` goes on a list (`~/.flowstage/projects.json`) with **a port of its own that it keeps**: Brew is always `:4401`, Hail always `:4402`. Bookmarks, the layout your browser remembers and links you've shared keep working.
+
+```
+flowstage home --open                 # all of them in one page, like a file browser (localhost:4400)
+flowstage projects                    # the list: port, running or stopped, hosted, tasks waiting (--json for agents)
+flowstage scan ~/Projects --add       # find the ones already on disk
+flowstage add ./my-app · flowstage remove ./my-app
+```
+
+The home page shows each project's status, comments and agent tasks, and how it's shared. It shows the folders as they are on disk: **New folder** makes a real folder, and **Move to folder…** (or dragging a card onto a folder) moves the project's folder, after you confirm. **Add a location** watches another folder (`~/Code`). From a card's menu you can start or stop a project in the background, host it on your network, or publish it. Each project still runs as its own `flowstage dev` on its own port. Inside a project, click its name in the header to switch to another one (⌘⇧P: all projects).
+
+If something else holds a project's port, home tells you which program, and offers the next free port for this time only. Projects started in a terminal stay yours to stop there.
 
 ## Share a copy
 

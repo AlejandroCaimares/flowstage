@@ -1,0 +1,597 @@
+// Flowstage projects home: every project on this computer, each on its own saved port.
+// The page reads /api/state every few seconds; dialogs live in the hash (#/move/<id>, #/open/<id>…) so they can be linked to.
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const store = { get: (k, d) => { try { const v = localStorage.getItem('fs-home:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('fs-home:' + k, JSON.stringify(v)); } catch {} } };
+
+const I = {
+  clock: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 5v3l2 1.5"/></svg>',
+  play: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M6.8 5.8v4.4L10.2 8z" fill="currentColor" stroke="none"/></svg>',
+  wifi: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 6.2a8.5 8.5 0 0 1 12 0M4.2 8.6a5.3 5.3 0 0 1 7.6 0M6.4 11a2.2 2.2 0 0 1 3.2 0"/><circle cx="8" cy="13" r=".6" fill="currentColor"/></svg>',
+  globe: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c1.8 1.7 2.6 3.7 2.6 6S9.8 12.3 8 14C6.2 12.3 5.4 10.3 5.4 8S6.2 3.7 8 2z"/></svg>',
+  warn: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2.2 14.3 13H1.7z"/><path d="M8 6.5v3M8 11.3v.2" stroke-linecap="round"/></svg>',
+  folder: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 4.5c0-.6.4-1 1-1h3.2l1.3 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z"/></svg>',
+  grid: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/></svg>',
+  rows: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>',
+  search: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3" stroke-linecap="round"/></svg>',
+  plus: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>',
+  dots: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg>',
+  chat: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z"/></svg>',
+  check: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-7"/></svg>',
+  chev: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>',
+  bot: '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="5" width="10" height="8" rx="2.5"/><path d="M8 2.5V5" stroke-linecap="round"/><circle cx="6.2" cy="9" r=".9" fill="currentColor"/><circle cx="9.8" cy="9" r=".9" fill="currentColor"/></svg>',
+};
+
+// ---------- data ----------
+let S = { projects: [], folders: [], locations: [], home: {} };
+let loaded = false;
+let menuFor = null;          // the card whose ⋯ menu is open
+let query = '';
+let view = store.get('view', 'grid');
+let collapsed = new Set(store.get('collapsed', []));
+
+async function api(path, body) {
+  const r = await fetch('/api/' + path, body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const o = await r.json().catch(() => ({}));
+  if (!r.ok && !o.conflict && !o.confirm) throw Object.assign(new Error(o.error || `HTTP ${r.status}`), { data: o, status: r.status });
+  return o;
+}
+async function refresh() {
+  try { S = await api('state'); loaded = true; } catch { /* home is restarting */ }
+  paint();
+}
+
+// ---------- routing ----------
+function route() {
+  const h = location.hash.replace(/^#/, '') || '/home';
+  const [p, q = ''] = h.split('?');
+  const parts = p.split('/').filter(Boolean);
+  return { name: parts[0] || 'home', arg: parts[1] ? decodeURIComponent(parts[1]) : null, q: Object.fromEntries(new URLSearchParams(q)) };
+}
+const filter = () => store.get('filter', 'recent');
+function go(hash) { if (location.hash === hash) paintDialog(); else location.hash = hash; }
+const close = () => go('#/home');
+
+// ---------- helpers ----------
+const byId = (id) => S.projects.find((p) => p.id === id);
+const portOf = (p) => p.livePort || p.port;
+const urlOf = (p) => `http://localhost:${portOf(p)}/`;
+const kindOf = (d) => /^(iphone|pixel-\d|galaxy)/.test(d || '') && !/tablet/.test(d) ? 'phone' : /^(ipad|pixel-tablet)/.test(d || '') ? 'tablet' : 'desktop';
+const hue = (s) => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 360;
+function ago(iso) {
+  if (!iso) return 'Never opened';
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (s < 60) return 'Opened just now';
+  const [n, u] = s < 3600 ? [s / 60, 'min'] : s < 86400 ? [s / 3600, 'hour'] : s < 86400 * 30 ? [s / 86400, 'day'] : [s / 86400 / 30, 'month'];
+  const k = Math.floor(n);
+  return `Opened ${k} ${u}${k === 1 ? '' : 's'} ago`;
+}
+function logo(p, size = 22) {
+  const l = p.logo;
+  if (!l) return `<span class="lg-fill" style="display:grid;place-items:center;width:100%;height:100%;background:hsl(${hue(p.name)} 55% 48%)">${esc((p.name || '?')[0].toUpperCase())}</span>`;
+  if (/^<svg/i.test(l)) return `<img src="data:image/svg+xml;utf8,${encodeURIComponent(l)}" width="${size}" height="${size}" alt="">`;
+  if (/^(data:|https?:)/.test(l)) return `<img src="${esc(l)}" width="${size}" height="${size}" alt="">`;
+  if (l.length <= 3) return `<span style="display:grid;place-items:center;width:100%;height:100%;background:var(--bg2);font-size:${Math.round(size * 0.7)}px">${esc(l)}</span>`;
+  return `<img src="/api/projects/${p.id}/logo" width="${size}" height="${size}" alt="">`;
+}
+const lgBox = (p, px = 28) => `<span class="lg" style="width:${px}px;height:${px}px;border-radius:8px;overflow:hidden;display:grid;place-items:center;color:#fff;font-weight:700;flex:none">${logo(p, px)}</span>`;
+
+// folders (they are the folders on disk)
+const isLoc = (d) => S.locations.includes(d);
+const kids = (d) => S.folders.filter((f) => f.parent === d && visible(f.path)).map((f) => f.path);
+const fname = (d) => (S.folders.find((f) => f.path === d)?.name) || d.split('/').pop();
+const countIn = (d) => seen().filter((p) => p.folder === d || p.folder.startsWith(d + '/')).length;
+const trail = (d) => { const out = []; for (let x = d; x; x = S.folders.find((f) => f.path === x)?.parent) out.unshift(x); return out; };
+const folderOf = () => (filter().startsWith('folder:') ? filter().slice(7) : null);
+// Hidden folders (and what's in them) are left out unless "Show hidden" is on.
+let showHidden = store.get('showHidden', false);
+const isHidden = (d) => (S.hidden || []).some((h) => d === h || d.startsWith(h + '/'));
+const visible = (d) => showHidden || !isHidden(d);
+const seen = () => S.projects.filter((p) => visible(p.path));
+
+// ---------- views ----------
+function statusChip(p) {
+  if (p.missing) return `<span class="chip missing">${I.warn} Folder missing</span>`;
+  if (p.starting) return '<span class="chip starting"><span class="dot"></span>Starting…</span>';
+  return p.running ? `<span class="chip" title="${p.owned ? 'Started here' : 'Started in a terminal'}"><span class="dot"></span>Running</span>` : '<span class="chip stopped"><span class="dot"></span>Stopped</span>';
+}
+function cover(p) {
+  if (p.cover) return `<img class="shot" src="/api/projects/${p.id}/cover" alt="" loading="lazy">`;
+  const h = hue(p.name), kind = kindOf(p.devices?.[0]);
+  return `<div class="gen" style="--h:${h}"><span class="dev ${kind}"></span><span class="big">${logo(p, 56)}</span><span class="stats">${p.screens || 0} screens · ${p.flows || 0} flows</span></div>`;
+}
+function card(p) {
+  const share = (p.hosting ? `<button class="c link" data-act="hostlink" data-id="${p.id}" title="Hosted on your network: open the link">${I.wifi}</button>` : '')
+    + (p.published?.length ? `<button class="c link" data-act="publink" data-id="${p.id}" title="Published: ${esc(p.published[0].url)}">${I.globe}</button>` : '');
+  return `<div class="card ${p.missing ? 'missing' : ''} ${menuFor === p.id ? 'menu-open' : ''}" draggable="${p.missing ? 'false' : 'true'}" data-drag="${p.id}" data-open="${p.id}" title="${esc(p.display)}">
+    <div class="cover">${cover(p)}<div class="chips">${statusChip(p)}</div></div>
+    <button class="more" data-menu="${p.id}" title="More">${I.dots}</button>
+    <div class="info">
+      <div class="lg ${p.logo && p.logo.length <= 3 ? 'txt' : ''}">${logo(p)}</div>
+      <div class="nm">${esc(p.name)}</div>
+      <span class="port" title="${p.livePort && p.livePort !== p.port ? `Running on :${p.livePort} this time; its port is :${p.port}` : 'Its port'}">:${portOf(p)}</span>
+      <div class="meta"><span>${p.missing ? 'Not found' : ago(p.opened)}</span>
+        ${p.comments ? `<span class="c" title="Open comments">${I.chat}${p.comments}</span>` : ''}
+        ${p.tasks ? `<span class="c hot" title="Tasks for the agent">${I.bot}${p.tasks}</span>` : ''}${share}</div>
+    </div>
+    ${menuFor === p.id ? menu(p) : ''}
+  </div>`;
+}
+function menu(p) {
+  if (p.missing) return `<div class="menu"><button data-act="locate" data-id="${p.id}">${I.folder} Locate folder…</button><hr><button class="danger" data-act="remove" data-id="${p.id}">Remove from list</button></div>`;
+  const terminal = p.running && !p.owned;
+  return `<div class="menu">
+    <button data-act="open" data-id="${p.id}">Open <span class="k">↵</span></button>
+    <button data-act="newtab" data-id="${p.id}">Open in a new tab <span class="k">⌘↵</span></button><hr>
+    ${p.running ? `<button data-act="stop" data-id="${p.id}" ${terminal ? 'title="Started in a terminal: stop it there"' : ''}>${terminal ? 'Running in a terminal' : 'Stop'}</button>` : `<button data-act="start" data-id="${p.id}">Start in the background</button>`}
+    <button data-act="host" data-id="${p.id}">${I.wifi} ${p.hosting ? 'Hosting…' : 'Host on network…'}</button>
+    <button data-act="publish" data-id="${p.id}">${I.globe} ${p.published?.length ? 'Published…' : 'Publish to the web…'}</button>
+    <button data-act="move" data-id="${p.id}">${I.folder} Move to folder…</button><hr>
+    <button data-act="reveal" data-id="${p.id}">Reveal in Finder</button>
+    <button data-act="copy" data-id="${p.id}">Copy path</button><hr>
+    <button class="danger" data-act="remove" data-id="${p.id}">Remove from list</button></div>`;
+}
+
+function tree(d, depth = 0) {
+  const ch = kids(d), open = !collapsed.has(d), on = filter() === 'folder:' + d;
+  return `<a class="frow ${on ? 'on' : ''} ${isHidden(d) ? 'hid' : ''} ${folderMenu === d ? 'menu-open' : ''}" style="padding-left:${8 + depth * 16}px" data-filter="folder:${esc(d)}" data-drop="${esc(d)}" data-fmenu-at="${esc(d)}" title="${esc(d)}">
+      ${ch.length ? `<span class="tw ${open ? 'open' : ''}" data-act="toggle" data-path="${esc(d)}">${I.chev}</span>` : '<span class="tw"></span>'}${I.folder}<span class="fn ${isLoc(d) ? 'mono' : ''}">${esc(fname(d))}</span><span class="n">${countIn(d) || ''}</span><span class="fmore" data-act="fmenu" data-path="${esc(d)}" title="Folder options">${I.dots}</span></a>`
+    + (folderMenu === d ? folderMenuHtml(d) : '')
+    + (ch.length && open ? ch.map((k) => tree(k, depth + 1)).join('') : '');
+}
+let folderMenu = null; // the folder whose ⋯ menu is open
+function folderMenuHtml(d) {
+  const hidden = (S.hidden || []).includes(d), loc = isLoc(d), anyIn = S.projects.some((p) => p.path.startsWith(d + '/'));
+  return `<div class="menu fmenu">
+    <button data-act="fnew" data-path="${esc(d)}">${I.plus} New folder inside</button>
+    <button data-act="revealdir" data-path="${esc(d)}">Reveal in Finder</button><hr>
+    ${loc ? '' : `<button data-act="fhide" data-path="${esc(d)}" data-hidden="${hidden ? '0' : '1'}">${hidden ? 'Show this folder' : 'Hide folder'}</button>`}
+    ${loc ? `<button class="danger" data-act="locremove" data-path="${esc(d)}">Remove location</button>` : `<button class="danger" data-act="ftrash" data-path="${esc(d)}" ${anyIn ? 'disabled title="It has projects in it: move them out first, or hide it"' : ''}>Move to Trash</button>`}
+  </div>`;
+}
+function sidebar() {
+  const all = seen(), f = filter();
+  const n = { recent: all.length, running: all.filter((p) => p.running).length, hosted: all.filter((p) => p.hosting).length, tasks: all.reduce((s, p) => s + (p.tasks || 0), 0), attention: all.filter((p) => p.missing).length };
+  const a = (id, icon, label, k, cls = '') => `<a class="${f === id ? 'on' : ''}" data-filter="${id}">${icon}${label}<span class="n ${cls}">${k || ''}</span></a>`;
+  return `<aside class="side">
+    <div class="brand"><span class="mark"></span>Flowstage<span class="ver">projects</span></div>
+    <nav class="nav">
+      ${a('recent', I.clock, 'Recent', n.recent)}${a('running', I.play, 'Running', n.running)}${a('hosted', I.wifi, 'Hosted', n.hosted)}
+      ${a('tasks', I.bot, 'Agent tasks', n.tasks)}${n.attention ? a('attention', I.warn, 'Needs attention', n.attention, 'alert') : ''}
+    </nav>
+    <h4 class="fh">On this ${S.home.platform === 'darwin' ? 'Mac' : 'computer'}<button data-go="#/newfolder" title="New folder">${I.plus}</button></h4>
+    <nav class="nav tree">${S.locations.map((l) => tree(l)).join('')}
+      <a class="addloc" data-go="#/addloc" title="Watch another folder for projects">${I.plus}<span>Add a location…</span></a>
+      ${(S.hidden || []).length ? `<a class="addloc" data-act="showhidden">${showHidden ? 'Hide' : 'Show'} hidden folders (${S.hidden.length})</a>` : ''}</nav>
+    <div class="foot">
+      <div class="row"><span style="width:7px;height:7px;border-radius:50%;background:var(--ok)"></span>Home on <span class="mono">:${S.home.port}</span></div>
+      <div class="row">${I.bot}<span><code>flowstage projects</code> lists these for agents</span></div>
+    </div>
+  </aside>`;
+}
+
+function main() {
+  const all = seen(), f = filter(), dir = folderOf();
+  const q = query.trim().toLowerCase();
+  if (loaded && !all.length && !dir) {
+    const loc = S.locations[0];
+    return `<div class="empty"><div class="in">
+      <div class="ghosts"><div></div><div></div><div></div></div>
+      <h2>No projects yet</h2>
+      <p>Flowstage keeps a list of every project you open, each on a port of its own. Find the ones already on this computer, or start a new one.</p>
+      <div class="acts">
+        ${loc ? `<button class="btn primary" data-go="#/addloc?pick=${encodeURIComponent(loc)}">${I.search} Scan ${esc(loc.replace(/^\/Users\/[^/]+/, '~'))}</button>` : `<button class="btn primary" data-go="#/addloc">${I.search} Find projects</button>`}
+        <button class="btn" data-go="#/new">${I.plus} New project</button>
+      </div>
+      <div class="cli">From a terminal: <code>flowstage scan ~/Projects --add</code> · <code>flowstage add ./my-app</code><br>Running <code>flowstage dev</code> in any project adds it here too.</div>
+    </div></div>`;
+  }
+  let pick = { recent: all, running: all.filter((p) => p.running), hosted: all.filter((p) => p.hosting), tasks: all.filter((p) => p.tasks), attention: all.filter((p) => p.missing) }[f] || (dir ? all.filter((p) => p.folder === dir) : all);
+  if (q) pick = all.filter((p) => (p.name + ' ' + p.display).toLowerCase().includes(q));
+  pick = [...pick].sort((a, b) => String(b.opened || b.added || '').localeCompare(String(a.opened || a.added || '')));
+  const sub = dir && !q ? kids(dir) : [];
+  let body;
+  if (view === 'list') {
+    body = (dir && !q ? where(dir) : '') + `<table class="list"><thead><tr><th>Name</th><th>Status</th><th>Port</th><th>Network</th><th>Comments</th><th>${dir ? 'Devices' : 'Location'}</th><th>Opened</th></tr></thead><tbody>
+      ${sub.map((d) => { const n = countIn(d), k = kids(d).length; return `<tr class="row" data-filter="folder:${esc(d)}" data-drop="${esc(d)}"><td><div class="nmcell"><span class="lg fic">${I.folder}</span>${esc(fname(d))}</div></td><td colspan="4" class="muted">Folder · ${n} project${n === 1 ? '' : 's'}${k ? ` · ${k} folder${k === 1 ? '' : 's'}` : ''}</td><td></td><td class="muted">—</td></tr>`; }).join('')}
+      ${pick.map((p) => `<tr class="row" data-open="${p.id}" draggable="true" data-drag="${p.id}">
+        <td><div class="nmcell"><span class="lg">${logo(p)}</span>${esc(p.name)}</div></td>
+        <td><span class="status ${p.missing ? 'missing' : p.running ? '' : 'stopped'}"><span class="dot"></span>${p.missing ? 'Folder missing' : p.running ? 'Running' : 'Stopped'}</span></td>
+        <td class="mono">:${portOf(p)}</td>
+        <td>${p.hosting || p.published?.length ? `<span style="color:var(--accent);font-weight:600;display:inline-flex;gap:8px;align-items:center">${p.hosting ? `${I.wifi} Hosted` : ''}${p.published?.length ? `${I.globe} Published` : ''}</span>` : '<span class="muted">Local only</span>'}</td>
+        <td>${p.comments ? p.comments + (p.tasks ? ` <span style="color:var(--accent)">· ${p.tasks} for agent</span>` : '') : '<span class="muted">—</span>'}</td>
+        <td class="muted ${dir ? '' : 'mono'}" ${dir ? '' : 'style="font-size:12px"'}>${dir ? esc((p.devices || []).join(' + ')) : esc(p.folder.replace(/^\/Users\/[^/]+/, '~'))}</td>
+        <td class="muted">${p.missing ? '—' : ago(p.opened).replace('Opened ', '')}</td></tr>`).join('')}</tbody></table>`;
+  } else if (dir && !q) {
+    body = where(dir) + (sub.length ? `<div class="section-title">${I.folder} Folders</div><div class="grid ftiles">${sub.map((d) => {
+        const inside = S.projects.filter((p) => p.folder === d || p.folder.startsWith(d + '/')), k = kids(d).length;
+        return `<div class="ftile" data-filter="folder:${esc(d)}" data-drop="${esc(d)}"><div class="fi">${I.folder}</div><div><b>${esc(fname(d))}</b><span class="muted">${inside.length} project${inside.length === 1 ? '' : 's'}${k ? ` · ${k} folder${k === 1 ? '' : 's'}` : ''}</span></div><div class="mini">${inside.slice(0, 3).map((p) => `<span class="lg">${logo(p, 16)}</span>`).join('')}</div></div>`;
+      }).join('')}</div>` : '')
+      + (pick.length ? `<div class="section-title">${I.grid} Projects</div><div class="grid">${pick.map(card).join('')}</div>`
+        : sub.length ? '' : `<div class="fempty">${I.folder}<b>No projects here yet</b><span class="muted">Drag a card here, or use <b>Move to folder…</b> in its menu. The project's folder moves here on disk.</span></div>`);
+  } else if (f === 'recent' && !q) {
+    const live = pick.filter((p) => p.running || p.starting), rest = pick.filter((p) => !p.running && !p.starting);
+    body = (live.length ? `<div class="section-title">${I.play} Running now</div><div class="grid">${live.map(card).join('')}</div>` : '')
+      + (rest.length ? `<div class="section-title">${I.clock} ${live.length ? 'Earlier' : 'Recent'}</div><div class="grid">${rest.map(card).join('')}</div>` : '');
+  } else body = pick.length ? `<div class="grid">${pick.map(card).join('')}</div>` : `<p class="muted">${q ? 'No project matches.' : 'Nothing here.'}</p>`;
+  const title = q ? 'Search' : { recent: 'Recent', running: 'Running', hosted: 'Hosted on your network', tasks: 'Agent tasks waiting', attention: 'Needs attention' }[f]
+    || (dir ? trail(dir).map((d, i, a) => i < a.length - 1 ? `<a class="crumb" data-filter="folder:${esc(d)}">${esc(fname(d))}</a><span class="sep">/</span>` : esc(fname(d))).join('') : 'Recent');
+  const count = dir && !q ? countIn(dir) : pick.length;
+  return `<main class="main">
+    <div class="head"><h1>${title}</h1><span class="count">${loaded ? count : ''}</span>
+      <label class="search">${I.search}<input id="q" placeholder="Search projects" value="${esc(query)}" autocomplete="off"><kbd>⌘K</kbd></label>
+      <div class="seg"><button class="${view === 'grid' ? 'on' : ''}" data-view="grid" title="Grid">${I.grid}</button><button class="${view === 'list' ? 'on' : ''}" data-view="list" title="List">${I.rows}</button></div>
+      <button class="btn primary" data-go="#/new">${I.plus} New project</button>
+    </div>
+    <div class="body">${loaded ? body : '<div class="loading"><span class="spin"></span>Loading…</div>'}</div>
+  </main>`;
+}
+const where = (d) => `<div class="where mono">${esc(d.replace(/^\/Users\/[^/]+/, '~'))}<button class="copy" data-act="revealdir" data-path="${esc(d)}">Reveal in Finder</button></div>`;
+
+function paint() {
+  const root = $('#root');
+  const hadFocus = document.activeElement?.id === 'q';
+  const caret = hadFocus ? document.activeElement.selectionStart : 0;
+  const scroll = $('.body')?.scrollTop || 0, sideScroll = $('.side .tree')?.scrollTop || 0;
+  root.innerHTML = `<div class="shell">${sidebar()}${main()}</div>`;
+  $('.body') && ($('.body').scrollTop = scroll);
+  $('.side .tree') && ($('.side .tree').scrollTop = sideScroll);
+  if (hadFocus) { const q = $('#q'); q.focus(); q.setSelectionRange(caret, caret); }
+}
+
+// ---------- dialogs ----------
+const dlg = (inner, wide) => `<div class="scrim" data-scrim><div class="dlg ${wide ? 'wide' : ''}">${inner}</div></div>`;
+let dialogState = {};
+
+async function paintDialog() {
+  const r = route(), el = $('#dlg');
+  dialogState = { ...dialogState, route: r.name + '/' + (r.arg || '') };
+  const p = r.arg ? byId(r.arg) : null;
+  switch (r.name) {
+    case 'home': el.innerHTML = ''; return;
+    case 'open': return openDialog(p);
+    case 'new': {
+      el.innerHTML = dlg(`<h3>Add a project</h3>
+        <button class="choice" data-go="#/init"><span class="icon-badge acc">${I.plus}</span><span><b>New project</b><span class="muted">Start one from a template (HTML or React) in a folder you pick.</span></span></button>
+        <button class="choice" data-act="addfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Open a folder…</b><span class="muted">A folder with a <code>flowstage.json</code>. It gets the next free port and keeps it.</span></span></button>
+        <button class="choice" data-go="#/addloc"><span class="icon-badge acc">${I.search}</span><span><b>Find projects in a folder</b><span class="muted">Every <code>flowstage.json</code> under it shows up, under its real folders.</span></span></button>
+        <div class="acts"><button class="btn ghost" data-close>Cancel</button></div>`);
+      return;
+    }
+    case 'init': {
+      const parent = r.q.parent || folderOf() || S.locations[0] || '';
+      el.innerHTML = dlg(`<h3><span class="icon-badge acc">${I.plus}</span>New project</h3>
+        <label class="field"><span>Name</span><input type="text" id="i-name" value="My prototype" autofocus></label>
+        <label class="field"><span>Inside</span><select id="i-parent">${S.folders.map((f) => `<option value="${esc(f.path)}" ${f.path === parent ? 'selected' : ''}>${esc(f.display)}</option>`).join('')}</select></label>
+        <div class="field"><span>Start from</span><div class="seg2"><button class="btn on" data-stack="html">HTML · no build</button><button class="btn" data-stack="react">React · Vite</button></div></div>
+        <div class="err" id="i-err"></div>
+        <div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="init">Create project</button></div>`);
+      return;
+    }
+    case 'newfolder': {
+      const parent = r.q.parent || folderOf() || S.locations[0];
+      if (!S.locations.length) { el.innerHTML = dlg(`<h3>No location yet</h3><p>Add a location first: a folder Flowstage keeps an eye on.</p><div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-go="#/addloc">Add a location…</button></div>`); return; }
+      el.innerHTML = dlg(`<h3><span class="icon-badge acc">${I.folder}</span>New folder</h3>
+        <label class="field"><span>Name</span><input type="text" id="f-name" value="Untitled folder" autofocus></label>
+        <label class="field"><span>Inside</span><select id="f-parent">${S.folders.map((f) => `<option value="${esc(f.path)}" ${f.path === parent ? 'selected' : ''}>${esc(f.display)}</option>`).join('')}</select></label>
+        <div class="note">${I.folder}<span>Creates a real folder on disk.</span></div>
+        <div class="err" id="f-err"></div>
+        <div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="mkfolder">Create folder</button></div>`);
+      setTimeout(() => $('#f-name')?.select(), 0);
+      return;
+    }
+    case 'move': {
+      if (!p) return close();
+      const sel = r.q.sel || p.folder;
+      const rows = (d, depth) => `<label class="mrow ${sel === d ? 'sel' : ''}" style="padding-left:${12 + depth * 18}px" data-act="movesel" data-path="${esc(d)}"><input type="radio" ${sel === d ? 'checked' : ''}>${I.folder}<b class="${isLoc(d) ? 'mono' : ''}">${esc(fname(d))}</b>${p.folder === d ? '<span class="muted">Current</span>' : ''}<span class="n muted">${countIn(d) || ''}</span></label>` + kids(d).map((k) => rows(k, depth + 1)).join('');
+      const base = p.path.split('/').pop();
+      const conf = dialogState.moveConfirm;
+      el.innerHTML = dlg(`<h3>${lgBox(p)}Move ${esc(p.name)} to…</h3>
+        <div class="found mlist">${S.locations.map((l) => rows(l, 0)).join('')}</div>
+        ${sel !== p.folder ? `<div class="kv"><span class="k">From</span><span class="v">${esc(p.display)}</span><span></span><span class="k">To</span><span class="v">${esc((sel + '/' + base).replace(/^\/Users\/[^/]+/, '~'))}</span><span></span></div>` : ''}
+        ${conf ? conf.warnings.map((w) => `<div class="warnbox">${I.warn}<span>${esc(w)}</span></div>`).join('') : `<div class="note">${I.warn}<span>This moves the folder on disk. Its port, comments and git history go with it.</span></div>`}
+        <div class="err" id="m-err"></div>
+        <div class="acts"><button class="btn left" data-go="#/newfolder?parent=${encodeURIComponent(sel)}">${I.plus} New folder</button><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="domove" data-id="${p.id}" data-path="${esc(sel)}" ${sel === p.folder ? 'disabled' : ''}>${conf ? 'Move anyway' : 'Move folder'}</button></div>`, true);
+      return;
+    }
+    case 'host': {
+      if (!p) return close();
+      const on = !!p.hosting, terminal = p.running && !p.owned;
+      const lan = S.home.lan?.[0];
+      const link = on && lan ? `http://${lan}:${portOf(p)}/${p.key ? `?key=${p.key}` : ''}` : null;
+      el.innerHTML = dlg(`<h3>${lgBox(p)}Host ${esc(p.name)} on your network</h3>
+        <div class="toggle-row"><div class="t"><b>Share on network</b><span>${terminal ? 'It was started in a terminal: run <code>flowstage dev --host</code> there, or stop it and turn this on here.' : on ? 'People on your Wi-Fi (or a tunnel) can open it with the key. They can look and comment.' : p.running ? `Restarts it on :${p.port} with sharing on.` : `Starts it on :${p.port} with sharing on.`}</span></div>
+          <button class="switch ${on ? 'on' : ''}" data-act="hosttoggle" data-id="${p.id}" ${terminal ? 'disabled' : ''}></button></div>
+        ${link ? `<div class="kv"><span class="k">Link</span><span class="v"><a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a></span><button class="copy" data-act="copytext" data-text="${esc(link)}">Copy</button>${p.key ? `<span class="k">Access key</span><span class="v">${esc(p.key)}</span><span></span>` : ''}</div>` : ''}
+        ${dialogState.busy ? '<div class="loading"><span class="spin"></span>Restarting…</div>' : ''}
+        <div class="note">${I.wifi}<span>Only <b>${esc(p.name)}</b> is shared. Other projects stay on this computer.</span></div>
+        <div class="acts"><button class="btn primary" data-close>Done</button></div>`);
+      return;
+    }
+    case 'publish': return publishDialog(p);
+    case 'addloc': return addlocDialog(r);
+    case 'missing': {
+      if (!p) return close();
+      el.innerHTML = dlg(`<h3><span class="icon-badge warn">${I.warn}</span>Can't find ${esc(p.name)}</h3>
+        <p>Nothing at <code>${esc(p.display)}</code>. It was moved, renamed or deleted, or it's on a drive that isn't connected. Its port stays saved here.</p>
+        <div class="err" id="x-err"></div>
+        <div class="acts"><button class="btn danger left" data-act="remove" data-id="${p.id}">Remove from list</button><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="locate" data-id="${p.id}">Locate folder…</button></div>`);
+      return;
+    }
+  }
+  el.innerHTML = '';
+}
+
+// Opening: start its own server (or go straight there), show the steps, then go to it.
+async function openDialog(p) {
+  const el = $('#dlg');
+  if (!p) { if (!loaded) return; return close(); }
+  if (p.missing) return go(`#/missing/${p.id}`);
+  if (p.running) { location.href = urlOf(p); return; }
+  const r = route();
+  const conflict = dialogState.conflict?.id === p.id ? dialogState.conflict : null;
+  if (conflict) {
+    const c = conflict.data;
+    el.innerHTML = dlg(`<h3><span class="icon-badge warn">${I.warn}</span>Port :${c.port} is taken</h3>
+      <p>${esc(p.name)} always opens on <b>:${c.port}</b>, but another program is using it right now${c.who ? ':' : '.'}</p>
+      ${c.who ? `<div class="kv"><span class="k">Program</span><span class="v">${esc(c.who.command || '?')}</span><span></span><span class="k">PID</span><span class="v">${esc(c.who.pid || '?')}</span><span></span>${c.who.cwd ? `<span class="k">Folder</span><span class="v">${esc(c.who.cwd)}</span><span></span>` : ''}</div>` : ''}
+      <div class="note">${I.wifi}<span>Changing its port breaks links you've shared and resets its layout in the browser.</span></div>
+      <div class="acts"><button class="btn ghost left" data-close>Cancel</button><button class="btn" data-act="startport" data-id="${p.id}" data-port="${c.alt}" data-save="1">Save :${c.alt} as its port</button><button class="btn primary" data-act="startport" data-id="${p.id}" data-port="${c.alt}">Use :${c.alt} this time</button></div>`);
+    return;
+  }
+  if (dialogState.booting !== p.id) {
+    dialogState.booting = p.id;
+    el.innerHTML = dlg(`<h3>${lgBox(p)}Opening ${esc(p.name)}</h3><div class="loading"><span class="spin"></span>Starting…</div>`);
+    try {
+      const o = await api(`projects/${p.id}/start`, r.q.port ? { port: Number(r.q.port), save: r.q.save === '1' } : {});
+      if (o.conflict) { dialogState.booting = null; dialogState.conflict = { id: p.id, data: o.conflict }; return openDialog(p); }
+      if (o.running) { location.href = o.url; return; }
+    } catch (e) {
+      dialogState.booting = null;
+      el.innerHTML = dlg(`<h3>${lgBox(p)}Couldn't open ${esc(p.name)}</h3><p class="err">${esc(e.message)}</p><div class="acts"><button class="btn primary" data-close>OK</button></div>`);
+      return;
+    }
+  }
+  const poll = async () => {
+    if (route().name !== 'open' || route().arg !== p.id) { dialogState.booting = null; return; }
+    let b; try { b = await api(`projects/${p.id}/boot`); } catch { b = null; }
+    if (b) {
+      const done = b.steps.filter((s) => s.done).length;
+      el.innerHTML = dlg(`<h3>${lgBox(p)}Opening ${esc(p.name)}</h3>
+        <div class="bar"><i style="width:${(done / b.steps.length) * 100}%"></i></div>
+        <div class="steps">${b.steps.map((s, i) => { const now = !s.done && (i === 0 || b.steps[i - 1].done); return `<div class="s ${s.done ? 'done' : now ? 'now' : 'todo'}"><span class="ic">${s.done ? I.check : ''}</span>${esc(s.label)}<span class="r">${esc(s.detail || '')}</span></div>`; }).join('')}</div>
+        ${b.error ? `<p class="err">${esc(b.error)}</p><pre class="log">${esc(b.log.join('\n'))}</pre>` : ''}
+        <div class="acts"><button class="btn ghost" data-close>${b.error ? 'Close' : 'Keep it running in the background'}</button></div>`);
+      if (b.ready && b.url) { dialogState.booting = null; location.href = b.url; return; }
+      if (b.error) { dialogState.booting = null; return; }
+    }
+    setTimeout(poll, 400);
+  };
+  poll();
+}
+
+const HOSTS = [
+  { id: 'cloudflare', name: 'Cloudflare', sub: 'workers.dev · access code · comments · live cursors', live: true },
+  { id: 'netlify', name: 'Netlify', sub: 'netlify.app · access code · comments', live: true },
+  { id: 'vercel', name: 'Vercel', sub: 'vercel.app · access code · comments (Upstash)', live: true },
+  { id: 'github', name: 'GitHub Pages', sub: 'github.io · open link · view only', repo: 'https://github.com/you/repo.git' },
+  { id: 'gitlab', name: 'GitLab Pages', sub: 'gitlab.io · open link · view only', repo: 'https://gitlab.com/you/project.git' },
+];
+async function publishDialog(p) {
+  const el = $('#dlg');
+  if (!p) return close();
+  const r = route();
+  const via = r.q.via || p.published?.[0]?.to || 'cloudflare';
+  const host = HOSTS.find((h) => h.id === via) || HOSTS[0];
+  let job = {};
+  try { job = await api(`projects/${p.id}/job`); } catch {}
+  const site = p.published?.find((x) => x.to === via);
+  const link = site ? (site.code ? `${site.url.replace(/\/$/, '')}/?code=${site.code}` : site.url) : null;
+  el.innerHTML = dlg(`<h3>${lgBox(p)}${site ? `${esc(p.name)} on ${host.name}` : `Publish ${esc(p.name)} to the web`}</h3>
+    <p>Puts a copy of Prototype, Canvas and Flow online. Anyone with the link${host.live ? ' and code' : ''} can click through it${host.live ? ' and leave comments, which come back to this project' : ''}.</p>
+    <div class="found">${HOSTS.map((h) => { const s = p.published?.find((x) => x.to === h.id); return `<label data-act="via" data-via="${h.id}"><input type="radio" name="via" ${h.id === via ? 'checked' : ''}><b>${h.name}</b>${s ? '<span class="chip" style="height:18px">Published</span>' : ''}<span class="path">${h.sub}</span></label>`; }).join('')}</div>
+    ${host.repo ? `<label class="field"><span>${host.name.split(' ')[0]} repo (the copy goes to its own branch)</span><input type="text" id="p-repo" placeholder="${host.repo}" value="${esc(dialogState.repo?.[via] || '')}"></label>` : ''}
+    ${host.live && !site ? `<div class="toggle-row"><div class="t"><b>Ask for an access code</b><span>People need the code to open the link.</span></div><button class="switch ${dialogState.open ? '' : 'on'}" data-act="codetoggle"></button></div>` : ''}
+    ${link ? `<div class="kv"><span class="k">Link</span><span class="v"><a href="${esc(link)}" target="_blank" rel="noopener">${esc(site.url)}</a></span><button class="copy" data-act="copytext" data-text="${esc(link)}">Copy</button>${site.code ? `<span class="k">Access code</span><span class="v">${esc(site.code)}</span><span></span>` : ''}</div>` : ''}
+    ${job.running ? `<div class="loading"><span class="spin"></span>${job.kind === 'login' ? `Logging in to ${host.name}: finish in the browser.` : 'Publishing…'}</div><pre class="log">${esc((job.log || []).slice(-4).join('\n'))}</pre>` : ''}
+    ${!job.running && job.error ? `<p class="err">${esc(job.needsLogin ? `Log in to ${host.name} first.` : job.error)}</p><pre class="log">${esc((job.log || []).slice(-4).join('\n'))}</pre>` : ''}
+    <div class="note">${I.bot}<span>Runs <code>flowstage publish --to ${via}</code> with your own login on ${host.name}.</span></div>
+    <div class="acts">${job.running ? `<button class="btn ghost left" data-act="pubcancel" data-id="${p.id}">Cancel</button>` : ''}
+      <button class="btn ghost" data-close>Close</button>
+      ${!job.running && job.needsLogin && host.live ? `<button class="btn" data-act="publogin" data-id="${p.id}" data-via="${via}">Log in to ${host.name}</button>` : ''}
+      <button class="btn primary" data-act="pubgo" data-id="${p.id}" data-via="${via}" ${job.running ? 'disabled' : ''}>${I.globe} ${site ? 'Publish again' : 'Publish'}</button></div>`, true);
+  if (job.running) setTimeout(() => { if (route().name === 'publish' && route().arg === p.id) { refresh().then(paintDialog); } }, 1200);
+}
+
+async function addlocDialog(r) {
+  const el = $('#dlg');
+  const pick = r.q.pick;
+  if (!dialogState.suggest) {
+    el.innerHTML = dlg(`<h3><span class="icon-badge acc">${I.folder}</span>Add a location</h3><div class="loading"><span class="spin"></span>Looking for folders with projects…</div>`, true);
+    try { dialogState.suggest = (await api('locations/suggest')).suggestions; } catch { dialogState.suggest = []; }
+    if (route().name !== 'addloc') return;
+  }
+  let found = null;
+  if (pick) {
+    if (dialogState.scan?.path !== pick) {
+      el.innerHTML = dlg(`<h3><span class="icon-badge acc">${I.folder}</span>Add a location</h3><div class="loading"><span class="spin"></span>Scanning ${esc(pick)}…</div>`, true);
+      try { dialogState.scan = { path: pick, ...(await api('locations/scan', { path: pick })) }; } catch (e) { dialogState.scan = { path: pick, error: e.message, found: [] }; }
+      dialogState.unchecked = new Set();
+      if (route().q.pick !== pick) return;
+    }
+    found = dialogState.scan;
+  }
+  const already = pick && S.locations.includes(pick);
+  const sugg = dialogState.suggest.filter((s) => s.path !== pick);
+  const rows = [...(pick && !dialogState.suggest.some((s) => s.path === pick) ? [{ path: pick, display: found?.display || pick, found: found?.found || [] }] : []), ...dialogState.suggest];
+  const toAdd = found ? found.found.filter((f) => !f.added && !dialogState.unchecked.has(f.path)) : [];
+  el.innerHTML = dlg(`<h3><span class="icon-badge acc">${I.folder}</span>Add a location</h3>
+    <p>A location is a folder Flowstage keeps an eye on. Every <code>flowstage.json</code> inside it shows up here, under its real folders, each project with its own port.</p>
+    <div class="found">${rows.map((s) => `<label class="mrow ${pick === s.path ? 'sel' : ''}" data-act="locpick" data-path="${esc(s.path)}"><input type="radio" ${pick === s.path ? 'checked' : ''}>${I.folder}<b class="mono">${esc(s.display)}</b><span class="n muted">${S.locations.includes(s.path) ? 'Added' : s.found.length ? `${s.found.length} project${s.found.length === 1 ? '' : 's'}` : 'no projects yet'}</span></label>`).join('')}
+      <label class="mrow" data-act="locchoose"><input type="radio" disabled>${I.search}<b>Choose another folder…</b><span class="n muted">${S.home.platform === 'darwin' ? 'opens Finder' : ''}</span></label></div>
+    ${found ? (found.error ? `<p class="err">${esc(found.error)}</p>` : found.found.length ? `<div class="section-title" style="margin:0">Found in <span class="mono">&nbsp;${esc(found.display)}</span></div><div class="found mlist">${found.found.map((f) => `<label data-act="loccheck" data-path="${esc(f.path)}"><input type="checkbox" ${f.added ? 'checked disabled' : dialogState.unchecked.has(f.path) ? '' : 'checked'}><b>${esc(f.name)}</b><span class="mono muted">${f.added ? 'on the list' : `→ :${f.port}`}</span><span class="path">${esc(f.rel || '.')}</span></label>`).join('')}</div>`
+      : `<div class="note">${I.folder}<span>No projects in <code>${esc(found.display)}</code> yet. It's added anyway, and projects you make there show up.</span></div>`) : ''}
+    <div class="err" id="l-err"></div>
+    <div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="locadd" data-path="${esc(pick || '')}" ${!pick || (already && !toAdd.length) ? 'disabled' : ''}>${already ? `Add ${toAdd.length} project${toAdd.length === 1 ? '' : 's'}` : pick ? `Add ${esc(found?.display || pick)}` : 'Add location'}</button></div>`, true);
+}
+
+// ---------- actions ----------
+function toast(msg, err) {
+  const t = $('#toast');
+  t.innerHTML = `<div class="toast" style="position:fixed;${err ? 'background:var(--danger);color:#fff' : ''}">${err ? I.warn : I.check} ${esc(msg)}</div>`;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.innerHTML = ''), 3200);
+}
+function setFilter(f) { store.set('filter', f); query = ''; menuFor = null; paint(); }
+function openProject(id, newTab) {
+  const p = byId(id);
+  if (!p) return;
+  if (p.missing) return go(`#/missing/${id}`);
+  if (p.running) { if (newTab) window.open(urlOf(p), '_blank'); else location.href = urlOf(p); return; }
+  if (newTab) window.open(`#/open/${id}`, '_blank'); else go(`#/open/${id}`);
+}
+const errIn = (sel, e) => { const x = $(sel); if (x) x.textContent = e.message; else toast(e.message, true); };
+
+async function act(a, el) {
+  const id = el.dataset.id, p = id ? byId(id) : null;
+  switch (a) {
+    case 'open': menuFor = null; return openProject(id);
+    case 'newtab': menuFor = null; paint(); return openProject(id, true);
+    case 'start': menuFor = null; try { const o = await api(`projects/${id}/start`, {}); if (o.conflict) { dialogState.conflict = { id, data: o.conflict }; return go(`#/open/${id}`); } toast(`${p.name} is starting on :${o.port || p.port}`); } catch (e) { toast(e.message, true); } return refresh();
+    case 'stop': menuFor = null; try { await api(`projects/${id}/stop`, {}); toast(`${p.name} stopped`); } catch (e) { toast(e.message, true); } return refresh();
+    case 'host': menuFor = null; paint(); return go(`#/host/${id}`);
+    case 'publish': menuFor = null; paint(); return go(`#/publish/${id}`);
+    case 'move': menuFor = null; paint(); dialogState.moveConfirm = null; return go(`#/move/${id}`);
+    case 'reveal': menuFor = null; paint(); return api(`projects/${id}/reveal`, {}).catch((e) => toast(e.message, true));
+    case 'revealdir': return api('reveal', { path: el.dataset.path }).catch((e) => toast(e.message, true));
+    case 'copy': menuFor = null; paint(); try { await navigator.clipboard.writeText(p.path); toast('Path copied'); } catch { toast(p.path); } return;
+    case 'copytext': try { await navigator.clipboard.writeText(el.dataset.text); el.textContent = 'Copied ✓'; } catch { toast(el.dataset.text); } return;
+    case 'remove': menuFor = null; await api(`projects/${id}/remove`, {}).catch((e) => toast(e.message, true)); toast(`${p.name} removed from the list (nothing on disk changed)`); await refresh(); return close();
+    case 'locate': {
+      menuFor = null; paint();
+      try { const o = await api(`projects/${id}/locate`, {}); if (o.cancelled) return; toast(`${p.name} found at ${o.path}`); await refresh(); close(); } catch (e) { errIn('#x-err', e); }
+      return;
+    }
+    case 'hostlink': { const lan = S.home.lan?.[0] || 'localhost'; window.open(`http://${lan}:${portOf(p)}/${p.key ? `?key=${p.key}` : ''}`, '_blank'); return; }
+    case 'publink': window.open(p.published[0].code ? `${p.published[0].url.replace(/\/$/, '')}/?code=${p.published[0].code}` : p.published[0].url, '_blank'); return;
+    case 'fmenu': folderMenu = folderMenu === el.dataset.path ? null : el.dataset.path; menuFor = null; return paint();
+    case 'fnew': folderMenu = null; paint(); return go(`#/newfolder?parent=${encodeURIComponent(el.dataset.path)}`);
+    case 'fhide': {
+      folderMenu = null;
+      const d = el.dataset.path, hide = el.dataset.hidden === '1';
+      try { await api('folders/hide', { path: d, hidden: hide }); } catch (e) { return toast(e.message, true); }
+      if (hide && folderOf() && (folderOf() === d || folderOf().startsWith(d + '/'))) store.set('filter', 'recent');
+      toast(hide ? `Hidden: ${fname(d)}. "Show hidden folders" at the bottom brings it back.` : `${fname(d)} is back`);
+      return refresh();
+    }
+    case 'showhidden': showHidden = !showHidden; store.set('showHidden', showHidden); return paint();
+    case 'ftrash': {
+      folderMenu = null; const d = el.dataset.path;
+      try {
+        let o = await api('folders/trash', { path: d });
+        if (o.confirm) { if (!confirm(`${fname(d)} has ${o.count} item${o.count === 1 ? '' : 's'} in it (no projects). Move it to the Trash?`)) return paint(); o = await api('folders/trash', { path: d, confirm: true }); }
+        if (folderOf() === d) store.set('filter', 'recent');
+        toast(`${fname(d)} moved to the Trash`);
+      } catch (e) { toast(e.message, true); }
+      return refresh();
+    }
+    case 'locremove': {
+      folderMenu = null; const d = el.dataset.path;
+      if (!confirm(`Stop watching ${fname(d)}? Its projects stay on disk and on the list; only the folder leaves the sidebar.`)) return paint();
+      try { await api('locations/remove', { path: d }); if (folderOf()?.startsWith(d)) store.set('filter', 'recent'); toast(`No longer watching ${fname(d)}`); } catch (e) { toast(e.message, true); }
+      return refresh();
+    }
+    case 'toggle': { const d = el.dataset.path; collapsed.has(d) ? collapsed.delete(d) : collapsed.add(d); store.set('collapsed', [...collapsed]); return paint(); }
+    case 'hosttoggle': {
+      dialogState.busy = true; paintDialog();
+      try { await api(`projects/${id}/host`, { on: !p.hosting }); for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 300)); await refresh(); if (!!byId(id)?.hosting === !p.hosting && byId(id)?.running) break; if (p.hosting && !byId(id)?.running) break; } }
+      catch (e) { toast(e.message, true); }
+      dialogState.busy = false; return paintDialog();
+    }
+    case 'movesel': { const r = route(); dialogState.moveConfirm = null; return go(`#/move/${r.arg}?sel=${encodeURIComponent(el.dataset.path)}`); }
+    case 'domove': {
+      try {
+        const o = await api(`projects/${id}/move`, { to: el.dataset.path, confirm: !!dialogState.moveConfirm });
+        if (o.confirm) { dialogState.moveConfirm = o; return paintDialog(); }
+        dialogState.moveConfirm = null; toast(`Moved ${p.name} to ${o.path}`);
+        store.set('filter', 'folder:' + el.dataset.path); await refresh(); return close();
+      } catch (e) { return errIn('#m-err', e); }
+    }
+    case 'mkfolder': {
+      try { const o = await api('folders', { parent: $('#f-parent').value, name: $('#f-name').value }); store.set('filter', 'folder:' + o.path); toast('Folder created'); await refresh(); return close(); }
+      catch (e) { return errIn('#f-err', e); }
+    }
+    case 'init': {
+      const stack = $('.seg2 .on')?.dataset.stack || 'html';
+      el.disabled = true;
+      try { const o = await api('init', { parent: $('#i-parent').value, name: $('#i-name').value, stack }); await refresh(); return go(`#/open/${o.id}`); }
+      catch (e) { el.disabled = false; return errIn('#i-err', e); }
+    }
+    case 'addfolder': {
+      try {
+        const { path } = await api('pick-folder', { prompt: 'Pick a project folder (with flowstage.json) or a folder of projects' });
+        if (!path) return;
+        try { const o = await api('projects/add', { path }); toast('Added'); await refresh(); return go(`#/open/${o.added[0]}`); }
+        catch { return go(`#/addloc?pick=${encodeURIComponent(path)}`); } // not a project: look inside it
+      } catch (e) { return toast(e.message, true); }
+    }
+    case 'via': { const r = route(); return go(`#/publish/${r.arg}?via=${el.dataset.via}`); }
+    case 'codetoggle': dialogState.open = !dialogState.open; return paintDialog();
+    case 'pubgo': {
+      const via = el.dataset.via, repo = $('#p-repo')?.value.trim();
+      if (repo) dialogState.repo = { ...dialogState.repo, [via]: repo };
+      if (HOSTS.find((h) => h.id === via)?.repo && !repo) { $('#p-repo')?.focus(); return toast('Which repo? Paste its git URL.', true); }
+      try { await api(`projects/${id}/publish`, { to: via, open: !!dialogState.open, repo: repo || undefined }); } catch (e) { toast(e.message, true); }
+      return paintDialog();
+    }
+    case 'publogin': try { await api(`projects/${id}/publish`, { to: el.dataset.via, action: 'login' }); } catch (e) { toast(e.message, true); } return paintDialog();
+    case 'pubcancel': await api(`projects/${id}/publish`, { action: 'cancel' }).catch(() => {}); return paintDialog();
+    case 'locpick': return go(`#/addloc?pick=${encodeURIComponent(el.dataset.path)}`);
+    case 'locchoose': { try { const { path } = await api('pick-folder', { prompt: 'Pick a folder to keep an eye on' }); if (path) go(`#/addloc?pick=${encodeURIComponent(path)}`); } catch (e) { errIn('#l-err', e); } return; }
+    case 'loccheck': { const f = el.dataset.path; if (el.querySelector('input').disabled) return; dialogState.unchecked.has(f) ? dialogState.unchecked.delete(f) : dialogState.unchecked.add(f); return paintDialog(); }
+    case 'locadd': {
+      const path = el.dataset.path, add = (dialogState.scan?.found || []).filter((f) => !f.added && !dialogState.unchecked.has(f.path)).map((f) => f.path);
+      try { await api('locations', { path, add }); toast(add.length ? `Added ${add.length} project${add.length === 1 ? '' : 's'}` : 'Location added'); dialogState.suggest = null; dialogState.scan = null; store.set('filter', 'folder:' + path); await refresh(); return close(); }
+      catch (e) { return errIn('#l-err', e); }
+    }
+    case 'startport': { const r = el.dataset; dialogState.conflict = null; dialogState.booting = null; return go(`#/open/${r.id}?port=${r.port}${r.save ? '&save=1' : ''}`); }
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  const el = t.closest('[data-act],[data-go],[data-close],[data-menu],[data-open],[data-filter],[data-view],[data-stack],[data-scrim]');
+  if (!el) { if (menuFor || folderMenu) { menuFor = null; folderMenu = null; paint(); } return; }
+  if (el.dataset.scrim !== undefined) { if (t === el) close(); return; }
+  if (el.dataset.act) { e.preventDefault(); e.stopPropagation(); return act(el.dataset.act, el); }
+  if (el.dataset.go) { menuFor = null; return go(el.dataset.go); }
+  if (el.dataset.close !== undefined) return close();
+  if (el.dataset.stack) { el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); return; }
+  if (el.dataset.menu) { e.stopPropagation(); menuFor = menuFor === el.dataset.menu ? null : el.dataset.menu; return paint(); }
+  if (el.dataset.view) { view = el.dataset.view; store.set('view', view); return paint(); }
+  if (el.dataset.filter) { if (folderMenu) { folderMenu = null; return paint(); } return setFilter(el.dataset.filter); }
+  if (el.dataset.open) { if (menuFor) { menuFor = null; return paint(); } return openProject(el.dataset.open, e.metaKey || e.ctrlKey); }
+});
+document.addEventListener('contextmenu', (e) => { const r = e.target.closest?.('[data-fmenu-at]'); if (!r) return; e.preventDefault(); folderMenu = r.dataset.fmenuAt; menuFor = null; paint(); });
+document.addEventListener('input', (e) => { if (e.target.id === 'q') { query = e.target.value; paint(); } });
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#q')?.focus(); }
+  if (e.key === 'Escape') { if (route().name !== 'home') close(); else if (menuFor) { menuFor = null; paint(); } else if (query) { query = ''; paint(); } }
+  if (e.key === 'Enter' && e.target.closest?.('.dlg') && e.target.tagName === 'INPUT') { const b = e.target.closest('.dlg').querySelector('.acts .btn.primary'); b?.click(); }
+});
+// Drag a card onto a folder: it asks before moving anything on disk.
+let dragging = null;
+document.addEventListener('dragstart', (e) => { const c = e.target.closest?.('[data-drag]'); if (!c) return; dragging = c.dataset.drag; e.dataTransfer.setData('text/plain', dragging); c.classList.add('dragging'); });
+document.addEventListener('dragend', () => { dragging = null; document.querySelectorAll('.dragging,.drop').forEach((x) => x.classList.remove('dragging', 'drop')); });
+document.addEventListener('dragover', (e) => { const t = e.target.closest?.('[data-drop]'); if (!t || !dragging) return; e.preventDefault(); document.querySelectorAll('.drop').forEach((x) => x !== t && x.classList.remove('drop')); t.classList.add('drop'); });
+document.addEventListener('drop', (e) => { const t = e.target.closest?.('[data-drop]'); if (!t || !dragging) return; e.preventDefault(); dialogState.moveConfirm = null; go(`#/move/${dragging}?sel=${encodeURIComponent(t.dataset.drop)}`); });
+
+window.addEventListener('hashchange', () => { dialogState.booting = route().name === 'open' ? dialogState.booting : null; paintDialog(); });
+const mq = matchMedia('(prefers-color-scheme: dark)');
+const theme = () => document.documentElement.classList.toggle('dark', mq.matches);
+mq.addEventListener('change', theme); theme();
+
+await refresh();
+paintDialog();
+// Status comes from the projects' own files: poll it (cheap), but not while a form is being filled in.
+setInterval(() => { const r = route().name; if (!['init', 'newfolder', 'move', 'addloc'].includes(r) && !document.hidden) refresh(); }, 3000);

@@ -2,7 +2,7 @@
 // flowstage comments pull: bring the comments people left there into comments.json (and send yours back).
 //
 // Hosts: cloudflare (a Worker: static assets + KV + a Durable Object room for live cursors and presence), netlify (Edge Function + Blobs), vercel (Routing Middleware + Upstash Redis),
-// github (Pages: static only, an open link, comments by file). Each runs its own CLI through npx with your login.
+// github and gitlab (Pages: static only, an open link, comments by file). Each runs its own CLI through npx with your login.
 // What a publish needs next time (site names, storage ids, the code, the owner token) is in .flowstage/published.json.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -14,7 +14,8 @@ import { applyOps, readStore } from '../host/comments-core.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHARE = path.join(ROOT, 'share');
-export const HOSTS = ['cloudflare', 'netlify', 'vercel', 'github'];
+export const HOSTS = ['cloudflare', 'netlify', 'vercel', 'github', 'gitlab'];
+const PAGES_NAME = { github: 'GitHub Pages', gitlab: 'GitLab Pages' };
 const LIVE = new Set(['cloudflare', 'netlify', 'vercel']); // hosts that save comments and check the code
 
 // Logging in to a host: its CLI opens the browser and waits (no questions in the terminal), so a button can start it.
@@ -29,11 +30,12 @@ const NEEDS_LOGIN = {
   netlify: /not logged in|netlify login|NETLIFY_AUTH_TOKEN|Unauthorized|must be logged in/i,
   vercel: /no existing credentials|vercel login|not logged in|token is not valid|VERCEL_TOKEN/i,
   github: /authentication failed|could not read username|permission denied|403|terminal prompts disabled/i,
+  gitlab: /authentication failed|could not read username|permission denied|access denied|403|terminal prompts disabled/i,
 };
 export const LOGIN_MARK = 'FLOWSTAGE_NEEDS_LOGIN';
 export function loginCmd(to) {
   const l = LOGIN[to];
-  if (!l) throw new Error(`No login step for ${to}${to === 'github' ? ' (git uses your own credentials: push once from the terminal, or set up gh/ssh)' : ''}.`);
+  if (!l) throw new Error(`No login step for ${to}${PAGES_NAME[to] ? ` (git uses your own credentials: push once from the terminal, or set up ${to === 'github' ? 'gh' : 'glab'}/ssh)` : ''}.`);
   return npxSpawnArgs(l[0], l[1]);
 }
 const npxSpawnArgs = (pkg, args) => [process.platform === 'win32' ? 'npx.cmd' : 'npx', ['-y', pkg, ...args]];
@@ -91,7 +93,7 @@ async function writeLib(libDir, cfg) {
 }
 
 /**
- * flowstage publish [dir] --to cloudflare|netlify|vercel|github [--name site] [--code X | --open | --new-code]
+ * flowstage publish [dir] --to cloudflare|netlify|vercel|github|gitlab [--name site] [--code X | --open | --new-code]
  *   [--pictures] [--app <build>] [--repo <git remote>] [--dry-run]
  * deps: { exportProject, readManifest, c }
  */
@@ -106,7 +108,7 @@ export async function publishCmd(args, deps) {
   const live = LIVE.has(to);
 
   // The access code: the one from last time (the link and code stay the same), a new one, yours, or none.
-  if (!live && !args.open) throw new Error(`GitHub Pages can't check an access code or save comments: the link would be open to anyone who has it. Run again with --open if that's fine, or publish --to cloudflare|netlify|vercel.`);
+  if (!live && !args.open) throw new Error(`${PAGES_NAME[to]} can't check an access code or save comments: the link would be open to anyone who has it. Run again with --open if that's fine, or publish --to cloudflare|netlify|vercel.`);
   const code = args.open ? null : typeof args.code === 'string' && args.code.trim() ? args.code.trim() : !args['new-code'] && prev.code !== undefined && prev.code !== null ? prev.code : newCode();
   const owner = prev.owner || crypto.randomBytes(24).toString('base64url');
   const site = slug(typeof args.name === 'string' ? args.name : prev.name || `${m.name || path.basename(dir)}-flowstage`);
@@ -211,6 +213,27 @@ export async function publishCmd(args, deps) {
     url = gm ? `https://${gm[1].toLowerCase()}.github.io/${gm[2]}/` : url;
     await save({ repo: remote });
     console.log(c.dim('First time? In the repo: Settings › Pages › Deploy from branch › gh-pages. The link works a minute after.'));
+  } else if (to === 'gitlab') {
+    // GitLab Pages publishes what a CI job named "pages" leaves in public/. The copy goes to its own branch with that job.
+    const BRANCH = 'flowstage-pages';
+    const repoDir = path.join(work, 'gitlab');
+    await fsp.rm(repoDir, { recursive: true, force: true });
+    await fsp.mkdir(repoDir, { recursive: true });
+    await fsp.cp(path.join(work, 'site'), path.join(repoDir, 'public'), { recursive: true });
+    await fsp.writeFile(path.join(repoDir, '.gitlab-ci.yml'), gitlabCi(BRANCH));
+    let remote = typeof args.repo === 'string' ? args.repo : prev.repo;
+    if (!remote) { try { remote = execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim(); } catch {} }
+    if (!remote) throw new Error(`flowstage publish --to gitlab --open --repo <git remote url>  (a GitLab project; the copy goes to its ${BRANCH} branch)`);
+    if (args['dry-run']) { await save({ repo: remote }); return dry(repoDir, c); }
+    const g = (...a) => execFileSync('git', ['-C', repoDir, ...a], { stdio: ['ignore', 'pipe', 'inherit'] });
+    g('init', '-q'); g('checkout', '-q', '-B', BRANCH); g('add', '-A');
+    g('-c', 'user.name=flowstage', '-c', 'user.email=flowstage@localhost', 'commit', '-qm', `Flowstage copy of ${m.name || site}`);
+    console.log(c.dim(`Pushing to the ${BRANCH} branch of ${remote}…`));
+    try { execFileSync('git', ['-C', repoDir, 'push', '-qf', remote, BRANCH], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }); }
+    catch (e) { throw Object.assign(new Error(`git push to ${BRANCH} failed`), { out: `${e.stdout || ''}${e.stderr || ''}` }); }
+    url = gitlabPagesUrl(remote) || url;
+    await save({ repo: remote, branch: BRANCH });
+    console.log(c.dim(`GitLab runs the "pages" job on ${BRANCH}; the link works when it finishes (Build › Pipelines). The address is under Deploy › Pages${url ? '' : ' (a self-managed GitLab has its own Pages domain)'}.`));
   }
   } catch (e) {
     // Not logged in: say so in a way the Share panel (and a person) can act on.
@@ -254,6 +277,34 @@ export async function publishCmd(args, deps) {
     else console.log(c.dim(`  Comments people leave there save on ${to}. Bring them in: flowstage comments pull (flowstage dev does it every 2 minutes).`));
   } else console.log(c.dim('  Comments people leave there stay in their browser: they download them and send you the file (flowstage comments import).'));
   return { to, url, code };
+}
+
+/** The CI file that makes GitLab publish public/ from the Flowstage branch. */
+export function gitlabCi(branch) {
+  return `# Written by flowstage publish: GitLab Pages serves public/ from this branch.
+pages:
+  stage: deploy
+  image: alpine:latest
+  script:
+    - echo "Flowstage shared copy"
+  artifacts:
+    paths:
+      - public
+  rules:
+    - if: $CI_COMMIT_BRANCH == "${branch}"
+`;
+}
+
+/** https://<namespace>.gitlab.io/<rest of the path>/ for a gitlab.com remote (https or ssh); null for a self-managed GitLab. */
+export function gitlabPagesUrl(remote) {
+  const m = String(remote || '').match(/gitlab\.com[:/]+(.+?)(?:\.git)?\/?$/i);
+  if (!m) return null;
+  const [ns, ...rest] = m[1].split('/').filter(Boolean);
+  if (!ns || !rest.length) return null;
+  const project = rest.join('/');
+  // A project named <namespace>.gitlab.io is served at the root of that address.
+  if (rest.length === 1 && project.toLowerCase() === `${ns.toLowerCase()}.gitlab.io`) return `https://${ns.toLowerCase()}.gitlab.io/`;
+  return `https://${ns.toLowerCase()}.gitlab.io/${project}/`;
 }
 
 function dry(work, c) {
