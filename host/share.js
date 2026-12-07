@@ -132,12 +132,25 @@ export function createShare(ctx) {
     loadPub();
   }
 
+  /** The access code: one click copies it (and it selects whole if you double-click). */
+  function codeChip(code) {
+    const b = h('b', { class: 'sh-codeval', title: 'Click to copy the code', tabindex: '0', role: 'button' }, code);
+    const copy = async () => {
+      try { await navigator.clipboard.writeText(code); } catch { const r = document.createRange(); r.selectNodeContents(b); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); try { document.execCommand('copy'); } catch {} }
+      b.classList.add('done'); b.textContent = 'Copied ✓'; setTimeout(() => { b.classList.remove('done'); b.textContent = code; }, 1400);
+    };
+    b.addEventListener('click', copy);
+    b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copy(); } });
+    return h('span', { class: 'muted' }, 'Code ', b);
+  }
+
   function hostCard(x) {
     const site = pub?.sites?.[x.id];
     const job = pub?.jobs?.[x.id];
     const running = !!job?.running;
     const anyRunning = Object.values(pub?.jobs || {}).some((j) => j.running);
-    const failed = job && !job.running && job.ok === false;
+    // An old failure stops showing once a newer publish went through (from the terminal, say).
+    const failed = job && !job.running && job.ok === false && !(site?.at && job.done && Date.parse(site.at) > job.done);
     const tookDown = job && job.kind === 'unpublish' && !job.running && job.ok;
     const loggedIn = job && job.kind === 'login' && !job.running && job.ok;
     const btn = h('button', { class: 'btn' + (site?.url ? '' : ' primary'), disabled: anyRunning, onclick: () => startJob(x.id, 'publish') },
@@ -153,7 +166,7 @@ export function createShare(ctx) {
       copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(link); copy.textContent = 'Copied ✓'; setTimeout(() => (copy.textContent = 'Copy link'), 1500); } catch { ctx.toast(link, 'info', 8000); } });
       card.append(h('div', { class: 'sh-row sh-link' },
         h('a', { href: link, target: '_blank', rel: 'noopener', class: 'sh-url', title: link }, site.url.replace(/^https?:\/\//, '').replace(/\/$/, '')),
-        h('div', { class: 'grow' }), site.code ? h('span', { class: 'muted' }, 'Code ', h('b', null, site.code)) : h('span', { class: 'chip warn' }, 'Open'), copy));
+        h('div', { class: 'grow' }), site.code ? codeChip(site.code) : h('span', { class: 'chip warn' }, 'Open'), copy));
       card.append(h('div', { class: 'sh-row sh-down' },
         confirmDown === x.id
           ? [h('small', { class: 'muted' }, GIT[x.id] ? 'Take it down? The link stops working for everyone.' : `${x.name} keeps live data, so you finish this one there; Flowstage shows how.`), h('div', { class: 'grow' }),

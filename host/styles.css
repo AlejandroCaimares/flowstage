@@ -936,3 +936,6 @@ html[data-app-theme="dark"] .switcher { --bg: #26262c; --bg2: #323239; --line: #
 .btn.danger { background: var(--danger); color: #fff; border-color: transparent; }
 .btn.danger:hover:not(:disabled) { background: #c93a3f; }
 .sh-note { margin: 6px 0 0; color: var(--ok); font-weight: 500; }
+.sh-codeval { user-select: all; -webkit-user-select: all; cursor: copy; color: var(--text); padding: 1px 5px; border-radius: 5px; background: var(--bg2); font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.sh-codeval:hover { background: var(--accent-bg); }
+.sh-codeval.done { color: var(--ok); }

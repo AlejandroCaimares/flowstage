@@ -495,7 +495,11 @@ async function dev(args) {
             job.running = false; job.ok = code === 0 && !job.cancelled; job.done = Date.now();
             if (job.cancelled) job.error = 'Cancelled.';
             else if (job.timedOut) job.error = 'The login timed out. Try again.';
-            else if (code !== 0) job.error = [...job.log].reverse().find((l) => /error|failed|log in/i.test(l)) || (job.kind === 'unpublish' && job.log.at(-1)) || `exit ${code}`;
+            else if (code !== 0) {
+              // The CLI prints why it stopped as its last line ("the copy needs its static build…"): show that, not "exit 1".
+              const last = [...job.log].reverse().find((l) => l.trim() && !/^\[?exited/i.test(l));
+              job.error = job.kind === 'login' ? ([...job.log].reverse().find((l) => /error|failed|log in/i.test(l)) || `exit ${code}`) : last || `exit ${code}`;
+            }
             broadcast('publish');
           });
           broadcast('publish');

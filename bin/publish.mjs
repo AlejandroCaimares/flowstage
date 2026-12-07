@@ -118,6 +118,7 @@ export async function publishCmd(args, deps) {
   const owner = prev.owner || crypto.randomBytes(24).toString('base64url');
   const site = slug(typeof args.name === 'string' ? args.name : prev.name || `${m.name || path.basename(dir)}-flowstage`);
 
+  await acquirePublishLock(dir, to);
   const work = path.join(dir, '.flowstage', 'publish', to, site);
   await fsp.rm(path.join(work, 'site'), { recursive: true, force: true });
   await fsp.mkdir(work, { recursive: true });
@@ -315,6 +316,7 @@ export async function unpublishCmd(args, deps) {
 
   if (!args.yes) throw new Error(`This takes ${s.url || to} down for everyone who has the link. Run it again with --yes to go ahead.`);
 
+  await acquirePublishLock(dir, to);
   const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
   try {
     if (to === 'github') {
@@ -360,6 +362,23 @@ export async function unpublishCmd(args, deps) {
   await writePublished(dir, rec);
   await fsp.rm(path.join(dir, '.flowstage', 'publish', to), { recursive: true, force: true });
   return { to, unpublished: true };
+}
+
+/** One publish (or takedown) of a project's host at a time: two at once wipe each other's working folder. Returns a release function. */
+async function acquirePublishLock(dir, to) {
+  const file = path.join(dir, '.flowstage', 'publish', `${to}.lock`);
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  try {
+    const pid = Number(await fsp.readFile(file, 'utf8'));
+    let alive = false;
+    if (pid && pid !== process.pid) { try { process.kill(pid, 0); alive = true; } catch (e) { alive = e.code === 'EPERM'; } }
+    if (alive) throw new Error(`Another publish to ${to} from this project is still running (process ${pid}). Wait for it to finish, then try again.`);
+  } catch (e) { if (/Another publish/.test(e.message)) throw e; }
+  await fsp.writeFile(file, String(process.pid));
+  let done = false;
+  const release = () => { if (done) return; done = true; try { fs.rmSync(file, { force: true }); } catch {} };
+  process.on('exit', release);
+  return release;
 }
 
 /** A link that opens with the code filled in. A locked copy reads it from the #hash, which never reaches the host. */
