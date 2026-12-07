@@ -45,3 +45,17 @@ export function fitScale(frames, W, H) {
   for (let i = 0; i < 24 && width(s) > W && s > 0.05; i++) s *= 0.96;
   return s;
 }
+
+/** Copy text to the clipboard. The async API when the page may use it, else a hidden textarea + execCommand (works without focus rules). Returns true if it copied. */
+export async function copyText(text) {
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(text); return true; } } catch { /* fall through */ }
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none';
+  const keep = document.activeElement;
+  document.body.append(ta); ta.select(); ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  ta.remove();
+  try { keep && keep.focus && keep.focus({ preventScroll: true }); } catch {}
+  return ok;
+}

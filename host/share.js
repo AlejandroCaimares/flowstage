@@ -1,5 +1,5 @@
 // Share: export a shared copy from the host (the same as `flowstage export`), download it as a zip, preview it.
-import { h } from './util.js';
+import { h, copyText } from './util.js';
 import { HOST_LOGOS } from './host-logos.js';
 
 export const SHARE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 10V2.5M5.2 5.2 8 2.4l2.8 2.8"/><path d="M3 8.5v3.8c0 .7.6 1.2 1.2 1.2h7.6c.7 0 1.2-.5 1.2-1.2V8.5"/></svg>';
@@ -136,8 +136,10 @@ export function createShare(ctx) {
   function codeChip(code) {
     const b = h('b', { class: 'sh-codeval', title: 'Click to copy the code', tabindex: '0', role: 'button' }, code);
     const copy = async () => {
-      try { await navigator.clipboard.writeText(code); } catch { const r = document.createRange(); r.selectNodeContents(b); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); try { document.execCommand('copy'); } catch {} }
-      b.classList.add('done'); b.textContent = 'Copied ✓'; setTimeout(() => { b.classList.remove('done'); b.textContent = code; }, 1400);
+      const ok = await copyText(code);
+      if (!ok) { const r = document.createRange(); r.selectNodeContents(b); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } // selected: Cmd+C finishes it
+      b.classList.add('done'); b.textContent = ok ? 'Copied ✓' : 'Selected: press ⌘C';
+      setTimeout(() => { b.classList.remove('done'); b.textContent = code; }, ok ? 1400 : 3500);
     };
     b.addEventListener('click', copy);
     b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); copy(); } });
@@ -163,7 +165,7 @@ export function createShare(ctx) {
     if (site?.url) {
       const link = site.code ? `${site.url.replace(/\/$/, '')}/${site.locked ? '#code=' : '?code='}${encodeURIComponent(site.code)}` : site.url;
       const copy = h('button', { class: 'btn ghost' }, 'Copy link');
-      copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(link); copy.textContent = 'Copied ✓'; setTimeout(() => (copy.textContent = 'Copy link'), 1500); } catch { ctx.toast(link, 'info', 8000); } });
+      copy.addEventListener('click', async () => { if (await copyText(link)) { copy.textContent = 'Copied ✓'; setTimeout(() => (copy.textContent = 'Copy link'), 1500); } else ctx.toast(link, 'info', 8000); });
       card.append(h('div', { class: 'sh-row sh-link' },
         h('a', { href: link, target: '_blank', rel: 'noopener', class: 'sh-url', title: link }, site.url.replace(/^https?:\/\//, '').replace(/\/$/, '')),
         h('div', { class: 'grow' }), site.code ? codeChip(site.code) : h('span', { class: 'chip warn' }, 'Open'), copy));
