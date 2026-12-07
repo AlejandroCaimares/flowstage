@@ -97,7 +97,7 @@ function statusChip(p) {
   return p.running ? `<span class="chip" title="${p.owned ? 'Started here' : 'Started in a terminal'}"><span class="dot"></span>Running</span>` : '<span class="chip stopped"><span class="dot"></span>Stopped</span>';
 }
 function cover(p) {
-  if (p.cover) return `<img class="shot" src="/api/projects/${p.id}/cover" alt="" loading="lazy">`;
+  if (p.cover) return `<div class="shotbox" style="--h:${hue(p.name)}"><img class="shot" src="/api/projects/${p.id}/cover?v=${p.cover}" alt="" loading="lazy"></div>`;
   const h = hue(p.name), kind = kindOf(p.devices?.[0]);
   return `<div class="gen" style="--h:${h}"><span class="dev ${kind}"></span><span class="big">${logo(p, 56)}</span><span class="stats">${p.screens || 0} screens · ${p.flows || 0} flows</span></div>`;
 }
@@ -127,7 +127,8 @@ function menu(p) {
     ${p.running ? `<button data-act="stop" data-id="${p.id}" ${terminal ? 'title="Started in a terminal: stop it there"' : ''}>${terminal ? 'Running in a terminal' : 'Stop'}</button>` : `<button data-act="start" data-id="${p.id}">Start in the background</button>`}
     <button data-act="host" data-id="${p.id}">${I.wifi} ${p.hosting ? 'Hosting…' : 'Host on network…'}</button>
     <button data-act="publish" data-id="${p.id}">${I.globe} ${p.published?.length ? 'Published…' : 'Publish to the web…'}</button>
-    <button data-act="move" data-id="${p.id}">${I.folder} Move to folder…</button><hr>
+    <button data-act="move" data-id="${p.id}">${I.folder} Move to folder…</button>
+    <button data-act="cover" data-id="${p.id}">${p.cover ? 'Update cover' : 'Take a cover picture'}</button><hr>
     <button data-act="reveal" data-id="${p.id}">Reveal in Finder</button>
     <button data-act="copy" data-id="${p.id}">Copy path</button><hr>
     <button class="danger" data-act="remove" data-id="${p.id}">Remove from list</button></div>`;
@@ -523,6 +524,11 @@ async function act(a, el) {
     case 'wdone': welcome = null; paintWelcome(); return paint();
     case 'dadd': { const paths = found.map((f) => f.path); found = null; paint(); try { const o = await api('discover', { add: true, paths }); toast(`Added ${o.added} project${o.added === 1 ? '' : 's'}`); } catch (e) { toast(e.message, true); } return refresh(); }
     case 'dignore': { const paths = found.map((f) => f.path); found = null; paint(); try { await api('discover', { ignore: true, paths }); } catch {} return; }
+    case 'cover': {
+      menuFor = null; paint(); toast(p.running ? `Taking ${p.name}'s picture…` : `Starting ${p.name} for a moment to take its picture…`);
+      try { await api(`projects/${id}/cover`, {}); toast(`${p.name} has a new cover`); } catch (e) { toast(e.message, true); }
+      return refresh();
+    }
     case 'fmenu': folderMenu = folderMenu === el.dataset.path ? null : el.dataset.path; menuFor = null; return paint();
     case 'fnew': folderMenu = null; paint(); return go(`#/newfolder?parent=${encodeURIComponent(el.dataset.path)}`);
     case 'fhide': {

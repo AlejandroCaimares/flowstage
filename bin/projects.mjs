@@ -67,14 +67,14 @@ export function portBusy(port) {
   });
 }
 
-/** The next port from FIRST_PORT that no project has saved and nothing is using now. */
-export async function nextPort(list, { skip = [] } = {}) {
+/** The next port (from FIRST_PORT, or `from`) that no project has saved and nothing is using now. */
+export async function nextPort(list, { skip = [], from = FIRST_PORT } = {}) {
   const taken = new Set([list.homePort || HOME_PORT, ...list.projects.map((p) => p.port), ...skip]);
-  for (let p = FIRST_PORT; p < FIRST_PORT + 2000; p++) {
+  for (let p = from; p < from + 2000; p++) {
     if (taken.has(p)) continue;
     if (!(await portBusy(p))) return p;
   }
-  throw new Error('No free port between 4401 and 6400.');
+  throw new Error(`No free port from ${from}.`);
 }
 
 /** Add a project folder (or return it if it's there). Its port is picked once and kept. */
@@ -165,7 +165,7 @@ export function defaultLocations() {
 }
 
 // ---------- scanning a folder for flowstage.json ----------
-const SKIP = new Set(['node_modules', '.git', '.flowstage', 'dist', 'build', 'out', '.next', '.cache', 'Library', 'vendor', 'Pods', 'DerivedData', 'target', '.venv', 'venv', '__pycache__', 'flowstage-export']);
+export const SKIP_DIRS = new Set(['node_modules', '.git', '.flowstage', 'dist', 'build', 'out', '.next', '.cache', 'Library', 'vendor', 'Pods', 'DerivedData', 'target', '.venv', 'venv', '__pycache__', 'flowstage-export']);
 
 /** Folders under `root` (to `depth` levels) that hold a flowstage.json. Scaffold templates are left out. */
 export async function scan(root, { depth = 4, limit = 400, deadline = Date.now() + 8000 } = {}) {
@@ -182,7 +182,7 @@ export async function scan(root, { depth = 4, limit = 400, deadline = Date.now()
     }
     if (d >= depth) return;
     for (const e of ents) {
-      if (!e.isDirectory() || e.name.startsWith('.') || SKIP.has(e.name)) continue;
+      if (!e.isDirectory() || e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
       await walk(path.join(dir, e.name), d + 1);
     }
   };
@@ -219,8 +219,10 @@ export function serverOf(dir) {
   } catch { return null; }
 }
 
-/** The newest canvas picture, as the card's cover. */
+/** The card's picture: .flowstage/cover.png (taken by the dev server), else the newest canvas picture. */
 function coverOf(dir) {
+  const own = path.join(dir, '.flowstage', 'cover.png');
+  if (fs.existsSync(own)) return own;
   const d = path.join(dir, '.flowstage', 'shots');
   try {
     let best = null;
@@ -261,7 +263,9 @@ export async function statusOf(p) {
     const rec = JSON.parse(await fsp.readFile(path.join(dir, '.flowstage', 'published.json'), 'utf8'));
     out.published = Object.entries(rec.sites || {}).filter(([, x]) => x.url).map(([to, x]) => ({ to, url: x.url, code: x.code || null, at: x.at || null }));
   } catch { out.published = []; }
-  out.cover = !!coverOf(dir);
+  const cov = coverOf(dir);
+  out.cover = cov ? Math.round(fs.statSync(cov).mtimeMs) : 0; // its time: the page's cache key
+  out.coverScreen = m.cover || null;
   return out;
 }
 export { coverOf };

@@ -904,3 +904,9 @@ html[data-app-theme="dark"] .ds-banner { background: #3a2f1a; color: #f5d39a; }
 .sw-lbl { font-size: 11px; color: var(--sub); font-weight: 600; padding: 6px 9px 2px; text-transform: uppercase; letter-spacing: .04em; }
 .sw-none { padding: 8px 9px; color: var(--sub); }
 html[data-app-theme="dark"] .switcher { --bg: #26262c; --bg2: #323239; --line: #3a3a42; --line2: #4a4a54; --text: #f0f0f4; --sub: #a0a0ac; --accent-bg: #34345e; background: var(--bg); color: var(--text); }
+
+/* canvas: the screen that is the project's picture in the projects home */
+.cv-cover { margin-left: auto; border: 0; background: transparent; color: var(--sub); font: 500 11px/1 inherit; padding: 4px 7px; border-radius: 6px; cursor: pointer; opacity: 0; transition: opacity .15s; }
+.cv-card:hover .cv-cover, .cv-cover.on { opacity: 1; }
+.cv-cover:hover { background: var(--bg2); color: var(--text); }
+.cv-cover.on { cursor: default; color: var(--accent); background: var(--accent-bg); font-weight: 600; }

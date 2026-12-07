@@ -7,6 +7,7 @@ Edits reload the host live; `flowstage check` validates the file.
 {
   "name": "Brew",
   "logo": "logo.svg",    // optional mark in the header + tab icon
+  "cover": "menu",       // optional: the screen pictured on its card in the projects home
   "app": { … },          // where the app runs
   "defaults": { … },     // starting device and theme
   "themes": ["light", "dark"],
@@ -24,6 +25,10 @@ Edits reload the host live; `flowstage check` validates the file.
 
 Optional. The mark shown beside the project name in the header (and as the tab icon). One of:
 an image file next to `flowstage.json` (`"logo.svg"`, png, jpg, webp), an `http(s)` or `data:` URL, inline SVG (`"<svg …>…</svg>"`), or a short emoji or letters (`"☕"`). Square marks read best; it renders about 20px tall. Without it Flowstage shows its own two-tone square. An agent can draw the SVG and save it next to the manifest.
+
+## cover
+
+Optional. The id of the screen shown as the project's picture on its card in the projects home (`flowstage home`). Without it, the first screen of the canvas. The dev server takes the picture in the background (it needs Chrome, like canvas pictures) a moment after it starts and again after changes, into `.flowstage/cover.png`. On the canvas, **Set as cover** on a screen's title writes this field.
 
 ## app
 

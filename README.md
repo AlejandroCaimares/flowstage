@@ -60,7 +60,7 @@ flowstage scan ~/Projects --add       # find the ones already on disk
 flowstage add ./my-app · flowstage remove ./my-app
 ```
 
-The home page shows each project's status, comments and agent tasks, and how it's shared. It shows the folders as they are on disk: **New folder** makes a real folder, and **Move to folder…** (or dragging a card onto a folder) moves the project's folder, after you confirm. **Add a location** watches another folder (`~/Code`). From a card's menu you can start or stop a project in the background, host it on your network, or publish it. Each project still runs as its own `flowstage dev` on its own port. Inside a project, click its name in the header to switch to another one (⌘⇧P: all projects).
+The home page shows each project's status, comments and agent tasks, and how it's shared. Each card shows a picture of one of its screens (the dev server takes it in the background; **Set as cover** on the canvas picks which one). It shows the folders as they are on disk: **New folder** makes a real folder, and **Move to folder…** (or dragging a card onto a folder) moves the project's folder, after you confirm. **Add a location** watches another folder (`~/Code`). From a card's menu you can start or stop a project in the background, host it on your network, or publish it. Each project still runs as its own `flowstage dev` on its own port. Inside a project, click its name in the header to switch to another one (⌘⇧P: all projects).
 
 If something else holds a project's port, home tells you which program, and offers the next free port for this time only. Projects started in a terminal stay yours to stop there.
 

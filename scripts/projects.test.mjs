@@ -253,3 +253,21 @@ test('a project outside every location gets its folder watched (not the home fol
     assert.ok(!(await readList()).locations.includes(fakeHome));
   } finally { process.env.HOME = was; }
 });
+
+test('cover: flowstage.json "cover" must name a screen; the dev server sets it (and takes it, when Chrome is here)', async () => {
+  const dir = project('covers/eps', 'Eps');
+  const m = JSON.parse(fs.readFileSync(path.join(dir, 'flowstage.json'), 'utf8'));
+  fs.writeFileSync(path.join(dir, 'flowstage.json'), JSON.stringify({ ...m, cover: 'nope' }));
+  assert.match(spawnSync(process.execPath, [CLI, 'check', dir], { encoding: 'utf8', env: process.env }).stdout, /cover is unknown screen "nope"/);
+  fs.writeFileSync(path.join(dir, 'flowstage.json'), JSON.stringify(m));
+  const port = await nextPort(await readList());
+  const srv = spawn(process.execPath, [CLI, 'dev', dir, '--port', String(port), '--no-cover'], { stdio: 'ignore', env: { ...process.env, FLOWSTAGE_NO_WELCOME: '1' } });
+  children.push(srv);
+  for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://localhost:${port}/__fs/manifest`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
+  assert.equal((await fetch(`http://localhost:${port}/__fs/cover`, { method: 'POST', body: JSON.stringify({ screen: 'nope' }) })).status, 400);
+  const r = await fetch(`http://localhost:${port}/__fs/cover`, { method: 'POST', body: JSON.stringify({ screen: 'a' }) });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'flowstage.json'), 'utf8')).cover, 'a');
+  // With Chrome the picture is taken (200 + cover.png); without it the answer says covers need Chrome (503).
+  if (r.status === 200) assert.ok(fs.statSync(path.join(dir, '.flowstage', 'cover.png')).size > 1000);
+  else assert.match((await r.json()).error, /Chrome/);
+});

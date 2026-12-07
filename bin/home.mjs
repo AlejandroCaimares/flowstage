@@ -12,14 +12,14 @@ import { fileURLToPath } from 'node:url';
 import {
   MANIFEST, HOME_PORT, homeDir, logDir, tilde, untilde, readList, updateList, findProject, addProject, removeProject, setProject,
   addLocation, removeLocation, defaultLocations, scan, suggestLocations, statusOf, serverOf, coverOf, portBusy, nextPort, ensureLocationFor, discover,
+  SKIP_DIRS,
 } from './projects.mjs';
+import { MIME, readBody, lanAddresses } from './net.mjs';
 import { HOSTS, loginCmd, LOGIN_MARK } from './publish.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'bin', 'flowstage.mjs');
 const UI = path.join(ROOT, 'home');
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon' };
-const SKIP_DIRS = new Set(['node_modules', '.git', '.flowstage', 'dist', 'build', 'out', '.next', '.cache', 'Library', 'vendor', 'Pods', 'target', '.venv', 'venv', '__pycache__', 'flowstage-export']);
 const isMac = process.platform === 'darwin';
 
 // ---------- projects home owns the dev servers it started (and only those) ----------
@@ -36,9 +36,6 @@ function ownedPid(p) {
 const boots = {};   // id -> { port, log, startedAt, error }
 const jobs = {};    // id -> publish job
 
-function lanAddresses() {
-  return Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
-}
 
 /** What is listening on a port (best effort; macOS and Linux have lsof). */
 function whoListens(port) {
@@ -52,12 +49,6 @@ function whoListens(port) {
   } catch { return null; }
 }
 
-async function portForOnce(list, saved) {
-  // The next free port after the saved one that no other project has saved.
-  const taken = new Set([list.homePort || HOME_PORT, ...list.projects.map((x) => x.port)]);
-  for (let p = saved + 1; p < saved + 500; p++) if (!taken.has(p) && !(await portBusy(p))) return p;
-  return nextPort(list);
-}
 
 /** Start a project's own dev server, detached, logging to ~/.flowstage/logs/<id>.log. */
 async function startProject(p, { port, host = false } = {}) {
@@ -157,7 +148,7 @@ async function state() {
 }
 
 const json = (res, code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
-const readBody = (req) => new Promise((resolve, reject) => { let b = ''; req.on('data', (d) => { b += d; if (b.length > 1e6) req.destroy(); }); req.on('end', () => { try { resolve(b ? JSON.parse(b) : {}); } catch (e) { reject(e); } }); });
+const readJson = async (req) => { const b = await readBody(req, 1e6); return b ? JSON.parse(b) : {}; };
 
 function insideLocations(list, dir) { return list.locations.some((l) => dir === l || dir.startsWith(l + path.sep)); }
 const badName = (n) => !n || /[\/\\:\0]/.test(n) || n.startsWith('.') || n.length > 120;
@@ -179,7 +170,7 @@ async function api(req, res, url, homePort) {
   const parts = url.pathname.split('/').filter(Boolean).slice(1); // after "api"
   const list = await readList();
   const proj = parts[0] === 'projects' && parts[1] && parts[1] !== 'add' ? findProject(list, parts[1]) : null;
-  const body = req.method === 'POST' ? await readBody(req) : {};
+  const body = req.method === 'POST' ? await readJson(req) : {};
   const sub = parts[2];
 
   if (req.method === 'GET' && parts[0] === 'state') return json(res, 200, await state());
@@ -216,7 +207,7 @@ async function api(req, res, url, homePort) {
           port = Number(body.port);
           if (body.save) { await setProject(proj.id, { port }); proj.port = port; }
         } else if (await portBusy(port)) {
-          return json(res, 409, { conflict: { port, alt: await portForOnce(list, port), who: whoListens(port) } });
+          return json(res, 409, { conflict: { port, alt: await nextPort(list, { from: port + 1 }), who: whoListens(port) } });
         }
         await addProject(proj.path, { touch: true });
         await startProject(proj, { port, host: !!body.host });
@@ -236,6 +227,20 @@ async function api(req, res, url, homePort) {
         const fresh = findProject(await readList(), proj.id);
         await startProject(fresh, { port: fresh.port, host: !!body.on });
         return json(res, 200, { starting: true, port: fresh.port, key: body.on ? fresh.key || findProject(await readList(), proj.id).key : null });
+      }
+      case 'cover': {
+        // Retake the card picture: through its running dev server, or start it in the background for a moment.
+        if (!m) return json(res, 409, { error: 'flowstage.json is missing.' });
+        const ask = async (port) => { const r = await fetch(`http://localhost:${port}/__fs/cover`, { method: 'POST', body: '{}', signal: AbortSignal.timeout(90000) }); return r.json().catch(() => ({ error: `HTTP ${r.status}` })); };
+        let srv = serverOf(proj.path);
+        if (srv) return json(res, 200, await ask(srv.port));
+        if (await portBusy(proj.port)) return json(res, 409, { error: `Its port :${proj.port} is taken: open it once to pick another.` });
+        await startProject(proj, { port: proj.port });
+        for (let i = 0; i < 300 && !(srv = serverOf(proj.path)); i++) await new Promise((r) => setTimeout(r, 100));
+        for (let i = 0; i < 600 && srv && !bootState(proj, m).ready && !bootState(proj, m).error; i++) await new Promise((r) => setTimeout(r, 100));
+        const out = srv ? await ask(srv.port).catch((e) => ({ error: e.message })) : { error: 'It did not start.' };
+        await stopProject(proj);
+        return json(res, out.ok ? 200 : 500, out);
       }
       case 'remove': await removeProject(proj.id); return json(res, 200, { ok: true });
       case 'reveal': reveal(proj.path); return json(res, 200, { ok: true });
@@ -420,7 +425,7 @@ export async function homeCmd(args, { c }) {
   catch (e) {
     if (e.code !== 'EADDRINUSE' || args.port) throw e.code === 'EADDRINUSE' ? new Error(`Port ${port} is taken by something else. Run flowstage home --port <another>.`) : e;
     // Its usual port is taken by something else: take the next free one and remember it (switchers find it there).
-    const alt = await portForOnce(list, port);
+    const alt = await nextPort(list, { from: port + 1 });
     console.log(c.yellow(`  :${port} is taken by something else; home moves to :${alt}.`));
     server = await homeServer({ port: alt });
     await updateList((l) => { l.homePort = alt; return l; });

@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
 import { publishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
 import { addProject, ensureLocationFor } from './projects.mjs';
+import { MIME, readBody, lanAddresses } from './net.mjs';
 import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
 import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, isSent, TASK_LABEL } from '../host/comments-core.js';
 
@@ -24,14 +25,6 @@ const MANIFEST = 'flowstage.json';
 const COMMENTS = 'comments.json';
 const EXPORT_MARK = '.flowstage-export';
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
-  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
-  '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
-  '.wasm': 'application/wasm', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.txt': 'text/plain; charset=utf-8',
-  '.map': 'application/json',
-};
 
 // ---------- args ----------
 function parseArgs(argv) {
@@ -79,6 +72,7 @@ function checkManifest(m) {
   for (const sec of (m.canvas && m.canvas.sections) || []) {
     for (const id of sec.screens || []) if (!screens.has(id)) errs.push(`canvas section "${sec.title}" lists unknown screen "${id}"`);
   }
+  if (m.cover && !screens.has(m.cover)) errs.push(`cover is unknown screen "${m.cover}"`);
   const ACTIONS = ['goto', 'tap', 'type', 'drag', 'scroll', 'cmd', 'wait', 'tweak', 'reset', 'point'];
   (m.flows || []).forEach((f) => {
     if (!f.id) errs.push('a flow has no id');
@@ -149,7 +143,6 @@ async function writeComments(dir, store) {
 function gitName(dir) {
   try { return execFileSync('git', ['config', 'user.name'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null; } catch { return null; }
 }
-const readBody = (req) => new Promise((r, j) => { let s = ''; req.on('data', (d) => (s += d)); req.on('end', () => r(s)); req.on('error', j); });
 
 // ---------- hosting: other people on the network (or a tunnel) open the dev server ----------
 /** A request from this machine, not forwarded by a tunnel or proxy (those arrive on loopback too). */
@@ -160,9 +153,6 @@ function isLocal(req) {
   return loop && !fwd;
 }
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).find((x) => x.startsWith(name + '=')) || '').slice(name.length + 1);
-function lanAddresses() {
-  return Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
-}
 const sameKey = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 // ---------- dev ----------
@@ -229,7 +219,7 @@ async function dev(args) {
     if (name !== MANIFEST) return;
     clearTimeout(t1);
     t1 = setTimeout(async () => {
-      try { manifest = await readManifest(dir); console.log(c.dim('manifest changed')); report(manifest); broadcast('manifest'); }
+      try { manifest = await readManifest(dir); console.log(c.dim('manifest changed')); report(manifest); broadcast('manifest'); coverSoon(5000); }
       catch (e) { console.log(c.red(e.message)); broadcast('error', { message: e.message }); }
     }, 120);
   });
@@ -240,7 +230,7 @@ async function dev(args) {
   if (watchDir) {
     try {
       fs.watch(watchDir, { recursive: true }, () => {
-        clearTimeout(t2); t2 = setTimeout(async () => { if (shooter) await shooter.clear(); broadcast('app'); }, 150);
+        clearTimeout(t2); t2 = setTimeout(async () => { if (shooter) await shooter.clear(); broadcast('app'); coverSoon(20000); }, 150);
       });
     } catch {}
   }
@@ -256,6 +246,8 @@ async function dev(args) {
   const peers = new Map(); // session id -> { id, name, color, ... , seen }
   const exportInfo = (r) => ({ out: r.out, rel: path.relative(dir, r.out) || '.', size: r.size, zipSize: r.zipSize, comments: r.comments, pictures: r.pictures, at: new Date().toISOString() });
   let shooter = null; // canvas pictures (canvas.render "image"), made once the host has a URL
+  let takeCover = async () => false, coverT = null;
+  const coverSoon = (ms) => { clearTimeout(coverT); coverT = setTimeout(() => takeCover(), ms); coverT.unref?.(); };
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -278,7 +270,7 @@ async function dev(args) {
           }
         }
         // Guests look and comment; only this machine writes the project.
-        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/shots/clear', '/__fs/export', '/__fs/edits'].includes(p)) {
+        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
         }
       }
@@ -371,6 +363,20 @@ async function dev(args) {
         try { edits = JSON.parse(await fsp.readFile(file, 'utf8')).edits || []; } catch {}
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify({ edits }));
+      }
+      // The projects home's card picture: { screen } picks the screen (flowstage.json "cover"); { refresh } retakes it now.
+      if (req.method === 'POST' && p === '/__fs/cover') {
+        const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+        const body = JSON.parse((await readBody(req)) || '{}');
+        if (body.screen !== undefined) {
+          const m = await readManifest(dir);
+          if (body.screen && !(m.screens || []).some((s) => s.id === body.screen)) return json(400, { error: 'No such screen.' });
+          if (body.screen) m.cover = body.screen; else delete m.cover;
+          await fsp.writeFile(path.join(dir, MANIFEST), JSON.stringify(m, null, 2) + '\n');
+          manifest = m;
+        }
+        const ok = await takeCover();
+        return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : 'Covers need Google Chrome (CHROME_PATH to point at it).' });
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
       if (req.method === 'POST' && (p === '/__fs/tweak-defaults' || p === '/__fs/flows')) {
@@ -603,6 +609,22 @@ async function dev(args) {
     shooter = createShooter({ chrome: chromePath, hostUrl: () => hostUrl, cacheDir: path.join(assetsDir, 'shots'), concurrency: manifest.canvas?.concurrency || 3 });
     process.on('exit', () => shooter.stop()); // stop() below exits after killing the app
   }
+  // The card picture on the projects home: one screen in its device (flowstage.json "cover", else the canvas's first),
+  // taken in the background after start and after changes, into .flowstage/cover.png. Chrome is stopped after,
+  // unless the canvas keeps using it for pictures.
+  takeCover = async () => {
+    if (!shooter) return false;
+    const id = manifest.cover || manifest.canvas?.sections?.[0]?.screens?.[0] || manifest.screens?.[0]?.id;
+    const sc = (manifest.screens || []).find((s) => s.id === id);
+    if (!sc) return false;
+    try {
+      const f = await shooter.get(sc, 'light', sc.tweaks || {});
+      await fsp.copyFile(f, path.join(assetsDir, 'cover.png'));
+      await fsp.writeFile(path.join(assetsDir, 'cover.json'), JSON.stringify({ screen: sc.id, at: new Date().toISOString() }) + '\n');
+      return true;
+    } catch { return false; }
+    finally { if (manifest.canvas?.render !== 'image') shooter.stop(); }
+  };
 
   // The app's own dev server, if the manifest says how to start it.
   // "{port}" in app.url / app.command = a free port Flowstage picks (from app.port, default 5180).
@@ -647,6 +669,7 @@ async function dev(args) {
   }
   if (args.open) { try { execFileSync('open', [hostUrl]); } catch {} }
 
+  if (!args['no-cover']) coverSoon(2500);
   const stop = () => { if (child) child.kill('SIGTERM'); process.exit(0); };
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
 }
@@ -1551,7 +1574,7 @@ async function watchCmd(args) {
 // ---------- main ----------
 const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app that runs in a browser
 
-  flowstage dev [dir] [--port <n>] [--open] [--no-app] [--host [--key code | --no-key]]
+  flowstage dev [dir] [--port <n>] [--open] [--no-app] [--no-cover] [--host [--key code | --no-key]]
       Serve the host for <dir>/flowstage.json on the project's saved port (picked once, from 4401); start app.command if it is set.
       --host lets people on your network (or a tunnel) join, with live cursors, presence and follow.
   flowstage init [dir] [--stack html|react|<other>] [--name "My app"]

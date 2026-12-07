@@ -58,7 +58,14 @@ export function mountCanvas(root, ctx, route) {
       frameBox.append(pins);
       const card = h('div', { class: 'cv-card', 'data-id': id, style: `width:${f.outerW}px` },
         h('div', { class: 'cv-title' }, h('span', { class: 'n' }, sc.number ?? String(n)), h('b', null, sc.title || sc.id),
-          sc.tag ? h('span', { class: 'chip ' + (sc.tagTone || '') }, sc.tag) : null),
+          sc.tag ? h('span', { class: 'chip ' + (sc.tagTone || '') }, sc.tag) : null,
+          // The picture on this project's card in the projects home.
+          !ctx.static && !ctx.guest ? (m.cover === id ? h('span', { class: 'cv-cover on', title: "This screen is the project's picture in the projects home" }, 'Cover')
+            : h('button', { class: 'cv-cover', title: 'Use this screen as the project\'s picture in the projects home', onclick: async (e) => {
+              e.stopPropagation();
+              const r = await fetch('__fs/cover', { method: 'POST', body: JSON.stringify({ screen: id }) }).then((x) => x.json()).catch(() => ({}));
+              ctx.toast(r.ok ? `“${sc.title || id}” is the cover now` : r.error || 'Could not set the cover', r.ok ? 'info' : 'error');
+            } }, 'Set as cover')) : null),
         frameBox,
         sc.notes ? h('div', { class: 'cv-notes', html: md(sc.notes) }) : null);
       // Designing, a click selects layers (on the screen) and never leaves the Canvas.
