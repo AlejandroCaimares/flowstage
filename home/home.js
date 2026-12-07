@@ -104,7 +104,7 @@ function cover(p) {
 function card(p) {
   const share = (p.hosting ? `<button class="c link" data-act="hostlink" data-id="${p.id}" title="Hosted on your network: open the link">${I.wifi}</button>` : '')
     + (p.published?.length ? `<button class="c link" data-act="publink" data-id="${p.id}" title="Published: ${esc(p.published[0].url)}">${I.globe}</button>` : '');
-  return `<div class="card ${p.missing ? 'missing' : ''} ${menuFor === p.id ? 'menu-open' : ''}" draggable="${p.missing ? 'false' : 'true'}" data-drag="${p.id}" data-open="${p.id}" title="${esc(p.display)}">
+  return `<div class="card ${p.missing ? 'missing' : ''} ${menuFor === p.id ? 'menu-open' : ''} ${welcome?.id === p.id && !welcome.stay ? 'opening' : ''}" draggable="${p.missing ? 'false' : 'true'}" data-drag="${p.id}" data-open="${p.id}" title="${esc(p.display)}">
     <div class="cover">${cover(p)}<div class="chips">${statusChip(p)}</div></div>
     <button class="more" data-menu="${p.id}" title="More">${I.dots}</button>
     <div class="info">
@@ -224,10 +224,54 @@ function main() {
       <div class="seg"><button class="${view === 'grid' ? 'on' : ''}" data-view="grid" title="Grid">${I.grid}</button><button class="${view === 'list' ? 'on' : ''}" data-view="list" title="List">${I.rows}</button></div>
       <button class="btn primary" data-go="#/new">${I.plus} New project</button>
     </div>
-    <div class="body">${loaded ? body : '<div class="loading"><span class="spin"></span>Loading…</div>'}</div>
+    <div class="body">${loaded ? discoverBar() + body : '<div class="loading"><span class="spin"></span>Loading…</div>'}</div>
   </main>`;
 }
 const where = (d) => `<div class="where mono">${esc(d.replace(/^\/Users\/[^/]+/, '~'))}<button class="copy" data-act="revealdir" data-path="${esc(d)}">Reveal in Finder</button></div>`;
+
+// ---------- more projects on disk (after the first time): a bar that offers them ----------
+let found = null;
+function discoverBar() {
+  if (!found?.length || welcome) return '';
+  const names = found.slice(0, 3).map((f) => esc(f.name)).join(', ') + (found.length > 3 ? ` and ${found.length - 3} more` : '');
+  const where = [...new Set(S.locations.filter((l) => found.some((f) => f.path.startsWith(l + '/'))).map((l) => S.folders.find((f) => f.path === l)?.display || l))].join(', ');
+  return `<div class="dbar">${I.search}<span><b>${found.length} project${found.length === 1 ? '' : 's'} in ${esc(where)}</b> ${found.length === 1 ? "isn't" : "aren't"} on your list: ${names}</span>
+    <button class="btn" data-act="dignore">Not now</button><button class="btn primary" data-act="dadd">Add ${found.length === 1 ? 'it' : 'them'}</button></div>`;
+}
+async function checkDiscover() { try { found = (await api('discover')).found; paint(); } catch {} }
+
+// ---------- the first time: a welcome on the way into the first project ----------
+let welcome = null;
+const safeBack = (b) => { try { const u = new URL(b); return u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname) ? u.href : null; } catch { return null; } };
+async function startWelcome(id, back) {
+  welcome = { id, back: safeBack(back), added: null, t0: Date.now() };
+  history.replaceState(null, '', '#/home'); // a reload is a normal visit
+  paintWelcome();
+  api('welcomed', {}).catch(() => {});
+  try { welcome.added = (await api('discover', { add: true })).added; } catch { welcome.added = 0; }
+  await refresh();
+  paintWelcome();
+  if (welcome?.id && welcome.back) {
+    await new Promise((r) => setTimeout(r, Math.max(0, 2600 - (Date.now() - welcome.t0))));
+    if (welcome && !welcome.stay) location.replace(welcome.back);
+  }
+}
+function paintWelcome() {
+  const el = $('#welcome');
+  if (!welcome) { el.innerHTML = ''; return; }
+  const p = welcome.id ? byId(welcome.id) : null;
+  const locs = S.locations.map((l) => S.folders.find((f) => f.path === l)?.display || l).join(', ');
+  const scanLine = welcome.added == null ? `<span class="spin"></span>Looking for your projects${locs ? ` in ${esc(locs)}` : ''}…`
+    : welcome.added ? `${I.check} Added ${welcome.added} project${welcome.added === 1 ? '' : 's'} from ${esc(locs)}`
+    : `${I.check} ${locs ? `No other projects in ${esc(locs)} yet` : 'Add a location to find your projects'}`;
+  el.innerHTML = `<div class="welcome">
+    <div class="wl-top"><span class="mark wl-mark"></span><div><b>Welcome to Flowstage</b><span>This is your projects home: every project on this computer, each on a port of its own.</span></div></div>
+    <div class="wl-line">${scanLine}</div>
+    ${p && welcome.back ? `<div class="wl-open"><span>Opening <b>${esc(p.name)}</b> on :${portOf(p)}…</span><div class="bar"><i class="${welcome.stay ? '' : 'run'}"></i></div></div>` : ''}
+    <div class="wl-hint">Come back any time: click a project's name at the top, or press <kbd>⌘⇧P</kbd>.</div>
+    <div class="acts">${p && welcome.back ? `<button class="btn ghost" data-act="wstay">Stay here</button><button class="btn primary" data-act="wgo">Open ${esc(p.name)} now</button>` : '<button class="btn primary" data-act="wdone">Got it</button>'}</div>
+  </div>`;
+}
 
 function paint() {
   const root = $('#root');
@@ -249,7 +293,7 @@ async function paintDialog() {
   dialogState = { ...dialogState, route: r.name + '/' + (r.arg || '') };
   const p = r.arg ? byId(r.arg) : null;
   switch (r.name) {
-    case 'home': el.innerHTML = ''; return;
+    case 'home': case 'welcome': el.innerHTML = ''; return;
     case 'open': return openDialog(p);
     case 'new': {
       el.innerHTML = dlg(`<h3>Add a project</h3>
@@ -474,6 +518,11 @@ async function act(a, el) {
     }
     case 'hostlink': { const lan = S.home.lan?.[0] || 'localhost'; window.open(`http://${lan}:${portOf(p)}/${p.key ? `?key=${p.key}` : ''}`, '_blank'); return; }
     case 'publink': window.open(p.published[0].code ? `${p.published[0].url.replace(/\/$/, '')}/?code=${p.published[0].code}` : p.published[0].url, '_blank'); return;
+    case 'wstay': welcome.stay = true; welcome = null; paintWelcome(); return paint();
+    case 'wgo': { const b = welcome.back; welcome = null; location.replace(b); return; }
+    case 'wdone': welcome = null; paintWelcome(); return paint();
+    case 'dadd': { const paths = found.map((f) => f.path); found = null; paint(); try { const o = await api('discover', { add: true, paths }); toast(`Added ${o.added} project${o.added === 1 ? '' : 's'}`); } catch (e) { toast(e.message, true); } return refresh(); }
+    case 'dignore': { const paths = found.map((f) => f.path); found = null; paint(); try { await api('discover', { ignore: true, paths }); } catch {} return; }
     case 'fmenu': folderMenu = folderMenu === el.dataset.path ? null : el.dataset.path; menuFor = null; return paint();
     case 'fnew': folderMenu = null; paint(); return go(`#/newfolder?parent=${encodeURIComponent(el.dataset.path)}`);
     case 'fhide': {
@@ -592,6 +641,12 @@ const theme = () => document.documentElement.classList.toggle('dark', mq.matches
 mq.addEventListener('change', theme); theme();
 
 await refresh();
+{
+  const r = route();
+  if (r.name === 'welcome') startWelcome(r.arg, r.q.back);
+  else if (!S.welcomed) startWelcome(null, null);
+  else checkDiscover();
+}
 paintDialog();
 // Status comes from the projects' own files: poll it (cheap), but not while a form is being filled in.
 setInterval(() => { const r = route().name; if (!['init', 'newfolder', 'move', 'addloc'].includes(r) && !document.hidden) refresh(); }, 3000);

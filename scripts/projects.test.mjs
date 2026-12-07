@@ -214,3 +214,42 @@ test('hide a folder (view only); the Trash refuses locations and folders with pr
   assert.equal((await post('/api/folders/trash', { path: LOC })).status, 400, 'never a location');
   assert.equal((await post('/api/folders/trash', { path: d })).status, 409, 'lab has Beta in it');
 });
+
+test('first visit: a project\'s host sends you through home once; after that, never', async () => {
+  const st = await (await fetch(base + '/api/state')).json();
+  assert.equal(st.welcomed, null);
+  const beta = st.projects.find((p) => p.name === 'Beta');
+  const w = await (await fetch(`http://localhost:${beta.port}/__fs/welcome`)).json();
+  assert.equal(w.id, beta.id);
+  assert.ok(w.home, JSON.stringify(w));
+  assert.ok((await (await post('/api/welcomed', {})).json()).ok);
+  assert.deepEqual(await (await fetch(`http://localhost:${beta.port}/__fs/welcome`)).json(), {}, 'only the first time');
+  const html = await (await fetch(`http://localhost:${beta.port}/app.js`)).text();
+  assert.match(html, /HeadlessChrome/, 'screenshots and agents (headless) never get the welcome');
+});
+
+test('projects on disk that are not on the list are offered; "not now" stops offering them', async () => {
+  project('later/gamma', 'Gamma');
+  const names = async () => (await (await fetch(base + '/api/discover')).json()).found.map((f) => f.name);
+  const gamma = (await (await fetch(base + '/api/discover')).json()).found.find((f) => f.name === 'Gamma');
+  assert.ok(gamma);
+  assert.ok((await (await post('/api/discover', { ignore: true, paths: [gamma.path] })).json()).ok);
+  assert.ok(!(await names()).includes('Gamma'));
+  const delta = project('later/delta', 'Delta');
+  assert.equal((await (await post('/api/discover', { add: true, paths: [delta] })).json()).added, 1);
+  assert.ok((await readList()).projects.some((p) => p.name === 'Delta'));
+});
+
+test('a project outside every location gets its folder watched (not the home folder)', async () => {
+  const { ensureLocationFor } = await import('../bin/projects.mjs');
+  const fakeHome = path.join(TMP, 'user');
+  const was = process.env.HOME;
+  process.env.HOME = fakeHome;
+  try {
+    const code = path.join(fakeHome, 'Code', 'app'), loose = path.join(fakeHome, 'loose');
+    for (const d of [code, loose]) { fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'flowstage.json'), '{"name":"x"}'); }
+    assert.equal(await ensureLocationFor(code), path.join(fakeHome, 'Code'));
+    assert.equal(await ensureLocationFor(loose), null);
+    assert.ok(!(await readList()).locations.includes(fakeHome));
+  } finally { process.env.HOME = was; }
+});

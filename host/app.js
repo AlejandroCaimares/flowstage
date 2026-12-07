@@ -314,7 +314,19 @@ async function loadManifest() {
   return true;
 }
 
+/** The very first time Flowstage is opened on this computer, show the projects home on the way in (it hands straight back). */
+async function welcomeOnce() {
+  if (ctx.static || window.top !== window || route().name === 'capture') return false;
+  if (navigator.webdriver || /HeadlessChrome/.test(navigator.userAgent) || /[?&]fs-no-welcome/.test(location.search)) return false; // shots, agents, tests
+  try {
+    const w = await (await fetch('__fs/welcome', { cache: 'no-store' })).json();
+    if (w.home && w.id) { location.replace(`${w.home}#/welcome/${w.id}?back=${encodeURIComponent(location.href)}`); return true; }
+  } catch {}
+  return false;
+}
+
 async function boot() {
+  if (await welcomeOnce()) return;
   if (!(await loadManifest())) return;
   tweaks = tweaksPanel(ctx, () => toggleTweaks());
   $('#tweaks').append(tweaks.el);

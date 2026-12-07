@@ -273,3 +273,20 @@ html.dark .cover .gen { background: hsl(var(--h) 22% 19%); color: hsl(var(--h) 5
 .frow.hid { opacity: .5; }
 .menu.fmenu { position: relative; margin: 2px 6px 6px 22px; min-width: 0; box-shadow: var(--shadow); z-index: 5; }
 .menu button[disabled] { opacity: .45; cursor: not-allowed; }
+
+/* first visit: the welcome card floats over the home, so the home is what you see */
+.welcome { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); width: min(460px, calc(100vw - 32px)); z-index: 50; background: var(--bg); border-radius: 16px; box-shadow: 0 24px 60px -16px rgba(0,0,0,.45), 0 0 0 1px rgba(0,0,0,.06); padding: 18px; display: flex; flex-direction: column; gap: 12px; animation: wl-in .35s cubic-bezier(.2,.8,.2,1); }
+@keyframes wl-in { from { opacity: 0; transform: translate(-50%, 16px); } }
+.wl-top { display: flex; gap: 12px; align-items: flex-start; } .wl-top b { display: block; font-size: 15px; margin-bottom: 2px; } .wl-top span { color: var(--sub); }
+.wl-mark { width: 32px; height: 32px; border-radius: 9px; flex: none; }
+.wl-line { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub); } .wl-line svg { color: var(--ok); }
+.wl-open { display: flex; flex-direction: column; gap: 7px; }
+.wl-open .bar i { width: 0; } .wl-open .bar i.run { animation: wl-bar 2.6s linear forwards; }
+@keyframes wl-bar { to { width: 100%; } }
+.wl-hint { font-size: 12px; color: var(--sub); } .wl-hint kbd { font: 11px ui-sans-serif, system-ui; border: 1px solid var(--line2); border-radius: 4px; padding: 0 4px; }
+.card.opening { box-shadow: 0 0 0 2px var(--accent), 0 8px 24px -10px rgba(91,91,247,.5); }
+/* projects on disk that aren't on the list */
+.dbar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin: -4px 0 18px; border-radius: 10px; background: var(--accent-bg); color: var(--text); font-size: 13px; }
+.dbar > svg { color: var(--accent); flex: none; } .dbar > span { flex: 1; min-width: 0; } .dbar .btn { height: 28px; }
+@media (prefers-reduced-motion: reduce) { .welcome { animation: none; } }
+.welcome .acts { display: flex; gap: 8px; justify-content: flex-end; }

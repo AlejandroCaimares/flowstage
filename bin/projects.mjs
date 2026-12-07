@@ -132,6 +132,32 @@ export async function removeLocation(dir) {
   await updateList((list) => { list.locations = list.locations.filter((l) => l !== abs); return list; });
 }
 
+/** Make sure some location covers a project folder: ~/Projects when it's in there, else its parent folder
+ *  (never the home folder itself or the disk's root: that would list everything). Returns the location or null. */
+export async function ensureLocationFor(dir) {
+  const abs = path.resolve(dir);
+  const list = await readList();
+  const covering = list.locations.find((l) => abs.startsWith(l + path.sep));
+  if (covering) return covering;
+  const projects = path.join(os.homedir(), 'Projects');
+  if (abs.startsWith(projects + path.sep) && fs.existsSync(projects)) return addLocation(projects);
+  const parent = path.dirname(abs);
+  if (parent === os.homedir() || parent === path.parse(parent).root || parent.split(path.sep).length < 3) return null;
+  return addLocation(parent);
+}
+
+/** Projects in the locations that aren't on the list yet (leaving out hidden folders, ones said no to, and `skip`). */
+export async function discover(list, { skip = [], deadline = Date.now() + 4000 } = {}) {
+  const listed = new Set(list.projects.map((p) => p.path));
+  const off = [...(list.hidden || []), ...(list.ignoredFound || []), ...skip];
+  const inOff = (p) => off.some((h) => p === h || p.startsWith(h + path.sep));
+  const out = [];
+  for (const l of list.locations) {
+    for (const f of await scan(l, { depth: 4, deadline })) if (!listed.has(f.path) && !inOff(f.path) && !f.broken) out.push(f);
+  }
+  return out;
+}
+
 /** The default location: ~/Projects when it exists. */
 export function defaultLocations() {
   const p = path.join(os.homedir(), 'Projects');

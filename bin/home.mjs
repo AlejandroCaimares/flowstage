@@ -11,7 +11,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
   MANIFEST, HOME_PORT, homeDir, logDir, tilde, untilde, readList, updateList, findProject, addProject, removeProject, setProject,
-  addLocation, removeLocation, defaultLocations, scan, suggestLocations, statusOf, serverOf, coverOf, portBusy, nextPort,
+  addLocation, removeLocation, defaultLocations, scan, suggestLocations, statusOf, serverOf, coverOf, portBusy, nextPort, ensureLocationFor, discover,
 } from './projects.mjs';
 import { HOSTS, loginCmd, LOGIN_MARK } from './publish.mjs';
 
@@ -147,9 +147,10 @@ async function state() {
     s.starting = !!boots[s.id] && !s.running && boots[s.id].exit == null;
   }
   return {
-    home: { port: list.homePort || HOME_PORT, lan: lanAddresses(), platform: process.platform },
+    home: { port: list.homePort || HOME_PORT, lan: lanAddresses(), platform: process.platform, list: homeDir() },
     locations: list.locations,
     hidden: list.hidden || [],
+    welcomed: list.welcomed || null,
     folders: folderTree(list.locations, list.projects).map((d) => ({ path: d, display: tilde(d), name: list.locations.includes(d) ? tilde(d) : path.basename(d), parent: list.locations.includes(d) ? null : path.dirname(d) })),
     projects,
   };
@@ -296,9 +297,20 @@ async function api(req, res, url, homePort) {
     return json(res, 404, { error: 'Unknown action.' });
   }
 
+  if (req.method === 'GET' && parts[0] === 'discover') { const found = await discover(list, { skip: [ROOT] }); return json(res, 200, { found: found.map((f) => ({ ...f, display: tilde(f.path) })) }); }
   if (req.method !== 'POST') return json(res, 404, { error: 'Not found.' });
   switch (parts[0]) {
     case 'pick-folder': return json(res, 200, { path: pickFolder(body.prompt) });
+    case 'welcomed': await updateList((l) => { l.welcomed = l.welcomed || new Date().toISOString(); return l; }); return json(res, 200, { ok: true });
+    case 'discover': {
+      // Projects in your locations that aren't on the list. add: put them on it; ignore: stop suggesting them.
+      // Flowstage's own examples (in its install folder) are not your projects.
+      const found = await discover(list, { skip: [ROOT] });
+      const pick = Array.isArray(body.paths) ? found.filter((f) => body.paths.includes(f.path)) : found;
+      if (body.ignore) { await updateList((l) => { l.ignoredFound = [...new Set([...(l.ignoredFound || []), ...pick.map((f) => f.path)])]; return l; }); return json(res, 200, { ok: true }); }
+      if (body.add) { for (const f of pick) { try { await addProject(f.path); } catch {} } return json(res, 200, { ok: true, added: pick.length }); }
+      return json(res, 200, { found: found.map((f) => ({ ...f, display: tilde(f.path) })) });
+    }
     case 'reveal': { const d = untilde(body.path || ''); if (!insideLocations(list, d)) return json(res, 400, { error: 'Not in a location.' }); reveal(d); return json(res, 200, { ok: true }); }
     case 'folders': {
       // Hide / show a folder (only the view: nothing on disk changes).
@@ -353,7 +365,7 @@ async function api(req, res, url, homePort) {
       if (parts[1] === 'add') {
         const dirs = (body.paths || [body.path]).filter(Boolean).map(untilde);
         const added = [];
-        for (const d of dirs) { try { added.push((await addProject(d)).id); } catch (e) { return json(res, 400, { error: e.message }); } }
+        for (const d of dirs) { try { added.push((await addProject(d)).id); await ensureLocationFor(d); } catch (e) { return json(res, 400, { error: e.message }); } }
         return json(res, 200, { ok: true, added });
       }
       break;
@@ -427,7 +439,7 @@ async function isHome(port) {
     const r = await fetch(`http://localhost:${port}/api/state`, { signal: AbortSignal.timeout(1000), headers: { origin: `http://localhost:${port}` } });
     if (!r.ok || !/json/.test(r.headers.get('content-type') || '')) return false;
     const o = await r.json();
-    return !!(o && o.home && Array.isArray(o.projects));
+    return !!(o && o.home && Array.isArray(o.projects)) && o.home.list === homeDir(); // this computer user's list, not someone else's home
   } catch { return false; }
 }
 function writeHomeFile(port) {

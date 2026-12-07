@@ -12,7 +12,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
 import { publishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
-import { addProject } from './projects.mjs';
+import { addProject, ensureLocationFor } from './projects.mjs';
 import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
 import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, isSent, TASK_LABEL } from '../host/comments-core.js';
 
@@ -404,6 +404,16 @@ async function dev(args) {
         return;
       }
       // The project switcher (the name in the header): the other projects on this computer, and the projects home.
+      // The first time Flowstage is opened on this computer: the host goes through the projects home once.
+      if (p === '/__fs/welcome') {
+        const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+        if (!local || process.env.FLOWSTAGE_NO_WELCOME === '1' || process.env.FLOWSTAGE_NO_REGISTRY === '1') return json(200, {});
+        const { readList } = await import('./projects.mjs');
+        const list = await readList();
+        const me = list.projects.find((x) => x.path === dir);
+        if (list.welcomed || !me) return json(200, {});
+        try { return json(200, { home: await startHome(), id: me.id }); } catch { return json(200, {}); }
+      }
       if (p === '/__fs/projects' || p === '/__fs/home' || p.startsWith('/__fs/plogo/')) {
         const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
         if (!local) return json(403, { error: 'Only the owner can switch projects.' });
@@ -559,6 +569,7 @@ async function dev(args) {
 
   // Every project is on the list in ~/.flowstage, with a port of its own that it keeps (so bookmarks, layouts and shared links survive).
   const saved = process.env.FLOWSTAGE_NO_REGISTRY === '1' ? null : await addProject(dir, { touch: true }).catch(() => null);
+  if (saved) await ensureLocationFor(dir).catch(() => {}); // so it shows under its folder in the projects home
   const want = Number(args.port || process.env.FLOWSTAGE_PORT || saved?.port || 4400);
   const port = await listen(server, want, hosting ? '0.0.0.0' : '127.0.0.1');
   if (saved && !args.port && port !== saved.port) console.log(c.yellow(`  ${manifest.name || path.basename(dir)}'s port :${saved.port} is taken; using :${port} this time (its saved port stays :${saved.port}).`));
