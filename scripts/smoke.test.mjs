@@ -35,6 +35,16 @@ test('manifest is served and valid', async () => {
   assert.ok(m.screens.length > 0 && m.flows.length > 0);
 });
 
+test('the host boots at its bare address (no #/… route) in a real browser', (t) => {
+  // Every other test uses hash URLs; a bare "/" once read the manifest before it loaded and drew nothing.
+  const r = spawnSync(process.execPath, [CLI, 'shot', base + '/', '--wait', '2500', '--out', path.join(os.tmpdir(), `fs-bare-${PORT}.png`),
+    '--eval', "document.querySelector('#topbar .tabs') ? 'booted' : 'blank'"], { encoding: 'utf8', timeout: 60000 });
+  const out = `${r.stdout}${r.stderr}`;
+  if (/No Chrome found/.test(out)) return t.skip('needs Chrome');
+  assert.match(out, /eval: "booted"/, out);
+  assert.doesNotMatch(out, /exception:/, out);
+});
+
 test('host page and every module it imports are served', async () => {
   const html = await (await fetch(base + '/')).text();
   assert.match(html, /id="dock-left"/);

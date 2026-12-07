@@ -142,7 +142,7 @@ function route() {
   const raw = location.hash.replace(/^#\/?/, '');
   const [p, q] = raw.split('?');
   const parts = p.split('/').filter(Boolean);
-  const name = VIEWS[parts[0]] ? parts[0] : (ctx.manifest.flows?.length ? 'prototype' : 'prototype');
+  const name = VIEWS[parts[0]] ? parts[0] : 'prototype'; // runs before the manifest loads too (welcomeOnce)
   return { name, arg: parts.slice(1).join('/'), params: new URLSearchParams(q || '') };
 }
 ctx.go = (hash, replace) => {
