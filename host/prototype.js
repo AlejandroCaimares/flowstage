@@ -1,5 +1,6 @@
 // Prototype: the live app in its device(s). States list on the left, Record to turn clicks into a flow.
 import { h, md, fitScale } from './util.js';
+import { menu } from './menu.js';
 import { createFrame, scaled } from './frame.js';
 import { applyOrder, reorderable } from './reorder.js';
 
@@ -72,21 +73,22 @@ export function mountPrototype(root, ctx, route) {
     const kinds = every ? KINDS.map((k) => k[0]) : fitsOf(s);
     const cur = f.device.id, base = baseDevice(s);
     const list = Object.values(ctx.devices);
-    const sel = h('select', { class: 'fs-select dev', title: `Device for ${s.label || s.id}`, onchange: (e) => {
-      const v = e.target.value;
+    const items = [];
+    for (const [k, g] of KINDS) {
+      if (!(kinds.includes(k) || ctx.devices[cur].kind === k)) continue;
+      for (const d of list) if (d.kind === k && (kinds.includes(k) || d.id === cur))
+        items.push({ value: d.id, label: d.label, detail: `${d.w} × ${d.h}${d.id === base ? ' · default' : ''}`, group: g });
+    }
+    items.push({ value: every ? '__fit' : '__every', label: every ? 'Only sizes that fit this app' : 'Show every size…', action: true });
+    return menu({ items, value: cur, class: 'dev', title: `Device for ${s.label || s.id}`, onPick: (v) => {
       if (v === '__every' || v === '__fit') {
         ctx.prefs.allSizes = { ...(ctx.prefs.allSizes || {}), [s.id]: v === '__every' }; ctx.savePrefs();
-        e.target.blur(); // let the repaint through
         paintLabels();
-        if (v === '__every') setTimeout(() => f.labelEl.querySelector('select')?.showPicker?.(), 0);
+        if (v === '__every') setTimeout(() => f.labelEl.querySelector('.fs-menu-btn')?.open?.(), 0);
         return;
       }
       setAppDevice(s, v);
-    } },
-      ...KINDS.filter(([k]) => kinds.includes(k) || ctx.devices[cur].kind === k).map(([k, g]) => h('optgroup', { label: g },
-        ...list.filter((d) => d.kind === k && (kinds.includes(k) || d.id === cur)).map((d) => h('option', { value: d.id, selected: d.id === cur }, `${d.label}${d.id === base ? ' · default' : ''}`)))),
-      h('option', { value: every ? '__fit' : '__every' }, every ? 'Only sizes that fit this app' : 'Show every size…'));
-    return sel;
+    } });
   }
 
   // ---------- where a frame is now (for comment pins) ----------
@@ -231,12 +233,6 @@ export function mountPrototype(root, ctx, route) {
 
   let labelsDirty = false;
   function paintLabels() {
-    // Rebuilding a <select> closes its open menu: wait until the picker is done.
-    const a = document.activeElement;
-    if (a && a.tagName === 'SELECT' && frames.some((f) => f.labelEl.contains(a))) {
-      if (!labelsDirty) { labelsDirty = true; a.addEventListener('blur', () => { labelsDirty = false; paintLabels(); }, { once: true }); }
-      return;
-    }
     frames.forEach((f) => {
       const s = f.surface;
       const c = re ? re.controls(s.id) : {};

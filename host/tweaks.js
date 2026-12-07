@@ -1,5 +1,6 @@
 // The Tweaks panel: the manifest's tweaks as live controls, editable while the app runs.
 import { h } from './util.js';
+import { menu } from './menu.js';
 
 const optValue = (o) => (o && typeof o === 'object' ? o.value : o);
 const optLabel = (o) => (o && typeof o === 'object' ? o.label ?? String(o.value) : String(o));
@@ -40,17 +41,12 @@ export function tweaksPanel(ctx, onClose) {
           }, optLabel(o))));
           return seg;
         }
-        return h('select', { class: 'fs-select', onchange: (e) => set(parseLike(e.target.value, opts)) },
-          ...opts.map((o) => h('option', { value: String(optValue(o)), selected: optValue(o) === v }, optLabel(o))));
+        return menu({ items: opts.map((o) => ({ value: optValue(o), label: String(optLabel(o)) })), value: v, onPick: (x) => set(x) });
       }
     }
   }
-  const parseLike = (s, opts) => { const o = opts.find((x) => String(optValue(x)) === s); return o === undefined ? s : optValue(o); };
 
   function rebuild() {
-    // Rebuilding closes an open <select> menu: wait until it's done.
-    const a = document.activeElement;
-    if (a && a.tagName === 'SELECT' && el.contains(a)) { a.addEventListener('blur', rebuild, { once: true }); return; }
     el.innerHTML = '';
     const list = ctx.manifest.tweaks || [];
     const groups = new Map();

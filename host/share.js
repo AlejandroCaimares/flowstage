@@ -102,13 +102,15 @@ export function createShare(ctx) {
     { id: 'cloudflare', name: 'Cloudflare', note: 'Free · access code · comments · live cursors' },
     { id: 'netlify', name: 'Netlify', note: 'Free · access code · comments saved' },
     { id: 'vercel', name: 'Vercel', note: 'Free · access code · comments need Upstash storage' },
-    { id: 'github', name: 'GitHub Pages', note: 'Open link only · comments come back as files' },
-    { id: 'gitlab', name: 'GitLab Pages', note: 'Open link only · comments come back as files' },
+    { id: 'github', name: 'GitHub Pages', note: 'Files encrypted with the code · comments come back as files' },
+    { id: 'gitlab', name: 'GitLab Pages', note: 'Files encrypted with the code · comments come back as files' },
   ];
   // Pages hosts publish by git push: they need a repo, and git's own login.
   const GIT = { github: { name: 'GitHub', branch: 'gh-pages', eg: 'https://github.com/you/repo.git' }, gitlab: { name: 'GitLab', branch: 'flowstage-pages', eg: 'https://gitlab.com/you/project.git' } };
   let pub = null;      // GET __fs/publish
   let useCode = true;
+  let passphrase = ''; // your own code instead of a generated one
+  let confirmDown = null; // the host asking "take it down?"
   const repos = { github: '', gitlab: '' };
   let askRepo = null; // the Pages host asking for its repo
   let pollT = null;
@@ -124,7 +126,7 @@ export function createShare(ctx) {
 
   async function startJob(to, action) {
     if (GIT[to] && action !== 'login' && !repos[to].trim()) { askRepo = to; paint(); return; }
-    const r = await fetch('__fs/publish', { method: 'POST', body: JSON.stringify({ to, action, open: !useCode, repo: GIT[to] ? repos[to].trim() : undefined, app: opts.app || undefined, pictures: !!opts.pictures }) });
+    const r = await fetch('__fs/publish', { method: 'POST', body: JSON.stringify({ to, action, open: !useCode, code: useCode && passphrase.trim() ? passphrase.trim() : undefined, repo: GIT[to] ? repos[to].trim() : undefined, app: opts.app || undefined, pictures: !!opts.pictures }) });
     const o = await r.json().catch(() => ({}));
     if (!o.ok) ctx.toast(o.error || 'Could not start', 'error');
     loadPub();
@@ -136,6 +138,7 @@ export function createShare(ctx) {
     const running = !!job?.running;
     const anyRunning = Object.values(pub?.jobs || {}).some((j) => j.running);
     const failed = job && !job.running && job.ok === false;
+    const tookDown = job && job.kind === 'unpublish' && !job.running && job.ok;
     const loggedIn = job && job.kind === 'login' && !job.running && job.ok;
     const btn = h('button', { class: 'btn' + (site?.url ? '' : ' primary'), disabled: anyRunning, onclick: () => startJob(x.id, 'publish') },
       running && job.kind === 'publish' ? h('span', { class: 'sh-spin' }) : null, running && job.kind === 'publish' ? 'Publishing…' : site?.url ? 'Publish again' : 'Publish');
@@ -145,12 +148,18 @@ export function createShare(ctx) {
         h('div', { class: 'sh-host-name' }, h('b', null, x.name), h('small', { class: 'muted' }, x.note)),
         h('div', { class: 'grow' }), btn));
     if (site?.url) {
-      const link = site.code ? `${site.url.replace(/\/$/, '')}/?code=${encodeURIComponent(site.code)}` : site.url;
+      const link = site.code ? `${site.url.replace(/\/$/, '')}/${site.locked ? '#code=' : '?code='}${encodeURIComponent(site.code)}` : site.url;
       const copy = h('button', { class: 'btn ghost' }, 'Copy link');
       copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(link); copy.textContent = 'Copied ✓'; setTimeout(() => (copy.textContent = 'Copy link'), 1500); } catch { ctx.toast(link, 'info', 8000); } });
       card.append(h('div', { class: 'sh-row sh-link' },
         h('a', { href: link, target: '_blank', rel: 'noopener', class: 'sh-url', title: link }, site.url.replace(/^https?:\/\//, '').replace(/\/$/, '')),
         h('div', { class: 'grow' }), site.code ? h('span', { class: 'muted' }, 'Code ', h('b', null, site.code)) : h('span', { class: 'chip warn' }, 'Open'), copy));
+      card.append(h('div', { class: 'sh-row sh-down' },
+        confirmDown === x.id
+          ? [h('small', { class: 'muted' }, GIT[x.id] ? 'Take it down? The link stops working for everyone.' : `${x.name} keeps live data, so you finish this one there; Flowstage shows how.`), h('div', { class: 'grow' }),
+             h('button', { class: 'btn ghost', onclick: () => { confirmDown = null; paint(); } }, 'Cancel'),
+             h('button', { class: 'btn danger', disabled: anyRunning, onclick: () => { confirmDown = null; startJob(x.id, 'unpublish'); } }, GIT[x.id] ? 'Take it down' : 'Show me how')]
+          : [h('div', { class: 'grow' }), h('button', { class: 'btn ghost', disabled: anyRunning, onclick: () => { confirmDown = x.id; paint(); } }, running && job.kind === 'unpublish' ? 'Taking down…' : 'Unpublish')]));
       if (site.answering === false) card.append(h('p', { class: 'sh-warn' }, 'The link is not answering yet: a new address can take up to ~15 minutes before it opens. Try it again in a bit; your comments go on it once it does.'));
       if (x.id === 'vercel' && site.comments === false) card.append(h('p', { class: 'sh-warn' }, 'Comments need storage: in Vercel open the project › Storage › Upstash Redis › Connect, then publish again.'));
     }
@@ -160,6 +169,7 @@ export function createShare(ctx) {
       card.append(h('div', { class: 'sh-build' }, h('label', null, `${g.name} repo (the copy goes to its ${g.branch} branch)`), inp));
       if (askRepo === x.id) setTimeout(() => inp.focus(), 0);
     }
+    if (tookDown && !site?.url) card.append(h('p', { class: 'sh-note' }, '✓ Taken down.', job.log?.length ? h('small', { class: 'muted' }, ' ' + job.log.filter((l) => /Pages|Remove|pipeline/i.test(l)).slice(-1)[0] || '') : null));
     if (running || failed || loggedIn) {
       const last = (job.log || []).slice(-3);
       const device = running && job.kind === 'login' && job.loginUrl;
@@ -184,7 +194,8 @@ export function createShare(ctx) {
       h('div', { class: 'sh-row' }, h('b', null, 'Publish a link'), h('div', { class: 'grow' }),
         h('label', { class: 'chk', title: 'Viewers type a short code to open it. Off: anyone with the link can.' },
           h('input', { type: 'checkbox', checked: useCode, onchange: (e) => { useCode = e.target.checked; } }), 'Access code')),
-      h('small', { class: 'muted' }, 'Puts this copy online. Comments people leave there come back here every 2 minutes. The first time, the host asks you to log in.'));
+      useCode ? h('input', { class: 'fs-input sh-pass', placeholder: 'Your own passphrase (optional; otherwise one is made)', value: passphrase, oninput: (e) => { passphrase = e.target.value; } }) : null,
+      h('small', { class: 'muted' }, 'Puts this copy online. Comments people leave there come back here every 2 minutes. The first time, the host asks you to log in. GitHub and GitLab can\'t check a code, so their copy is encrypted with it: use a long one.'));
     if (!pub) sec.append(h('p', { class: 'muted' }, 'Loading…'));
     else for (const x of HOSTS) sec.append(hostCard(x));
     el.append(sec);

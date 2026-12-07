@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>__PROJECT__</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif; background: #f6f6f7; color: #17171c; }
+  .card { width: min(360px, 92vw); padding: 28px; border-radius: 14px; background: #fff; box-shadow: 0 0 0 1px #e4e4e8, 0 12px 32px -12px rgba(0,0,0,.2); }
+  h1 { margin: 0 0 4px; font-size: 18px; }
+  small { color: #6b6b76; }
+  form { display: flex; gap: 8px; margin-top: 18px; }
+  input { flex: 1; min-width: 0; height: 38px; padding: 0 10px; border: 1px solid #d3d3d9; border-radius: 8px; font: inherit; letter-spacing: .02em; }
+  input:focus { outline: 2px solid #5b5bf7; outline-offset: -1px; }
+  button { height: 38px; padding: 0 16px; border: 0; border-radius: 8px; background: #5b5bf7; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  .err { margin: 10px 0 0; color: #e5484d; min-height: 1.4em; font-size: 13px; }
+  @media (prefers-color-scheme: dark) { body { background: #1c1c21; color: #f0f0f4; } input { background: #26262c; border-color: #4a4a54; color: inherit; } .card { background: #26262c; box-shadow: 0 0 0 1px #3a3a42; } small { color: #a0a0ac; } }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>__PROJECT__</h1>
+  <small>This prototype is protected. Enter the access code you were given.</small>
+  <form id="f"><input id="c" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Access code" autofocus><button id="b">Open</button></form>
+  <p class="err" id="e"></p>
+</div>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var DB = 'fs-lock', STORE = 'k';
+  function idb() { return new Promise(function (res, rej) { var r = indexedDB.open(DB, 1); r.onupgradeneeded = function () { r.result.createObjectStore(STORE); }; r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); }; }); }
+  function put(k, v) { return idb().then(function (d) { return new Promise(function (res, rej) { var t = d.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(v, k); t.oncomplete = res; t.onerror = function () { rej(t.error); }; }); }); }
+  function del(k) { return idb().then(function (d) { return new Promise(function (res) { var t = d.transaction(STORE, 'readwrite'); t.objectStore(STORE).delete(k); t.oncomplete = res; t.onerror = res; }); }); }
+  function b64(s) { return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); }
+
+  async function unlock(code) {
+    var params = await (await fetch('__lock/params.json', { cache: 'no-cache' })).json();
+    var base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey']);
+    var key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(params.salt), iterations: params.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    var buf = new Uint8Array(await (await fetch('__lock/manifest', { cache: 'no-cache' })).arrayBuffer());
+    try { await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12)); } catch (e) { return false; }
+    await put('key', { key: key, at: Date.now() });
+    return true;
+  }
+
+  async function go(code) {
+    var err = $('e'), btn = $('b');
+    if (!window.crypto || !crypto.subtle || !navigator.serviceWorker) { err.textContent = 'This browser can’t open protected pages here (it needs https).'; return; }
+    err.textContent = ''; btn.disabled = true; btn.textContent = 'Checking…';
+    try {
+      if (!(await unlock(code))) { err.textContent = 'That code isn’t right.'; btn.disabled = false; btn.textContent = 'Open'; $('c').select(); return; }
+      var reg = await navigator.serviceWorker.register('sw.js', { scope: './' });
+      await navigator.serviceWorker.ready;
+      if (!navigator.serviceWorker.controller) await new Promise(function (r) { navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }); setTimeout(r, 1500); });
+      location.replace(location.pathname);
+    } catch (e) { err.textContent = 'Could not open it: ' + (e && e.message || e); btn.disabled = false; btn.textContent = 'Open'; }
+  }
+
+  $('f').addEventListener('submit', function (e) { e.preventDefault(); var v = $('c').value.trim(); if (v) go(v); });
+  // ?lock: forget this browser's unlock (the worker lets this page through when asked).
+  if (/[?&]lock\b/.test(location.search)) { del('key').then(function () { history.replaceState(null, '', location.pathname); }); }
+  // A link with #code=… opens straight away; the hash never reaches the host.
+  function fromHash() {
+    var m = location.hash.match(/[#&]code=([^&]*)/);
+    if (!m) return;
+    var code = decodeURIComponent(m[1]); history.replaceState(null, '', location.pathname + location.search);
+    if (code) go(code);
+  }
+  fromHash(); addEventListener('hashchange', fromHash);
+})();
+</script>
+</body>
+</html>

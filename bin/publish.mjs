@@ -11,12 +11,14 @@ import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { applyOps, readStore } from '../host/comments-core.js';
+import { lockSite, newSalt, writeTombstone } from '../share/lock.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHARE = path.join(ROOT, 'share');
 export const HOSTS = ['cloudflare', 'netlify', 'vercel', 'github', 'gitlab'];
 const PAGES_NAME = { github: 'GitHub Pages', gitlab: 'GitLab Pages' };
 const LIVE = new Set(['cloudflare', 'netlify', 'vercel']); // hosts that save comments and check the code
+const LOCKED = new Set(['github', 'gitlab']); // static hosts: the copy is encrypted with the code instead (share/lock.mjs)
 
 // Logging in to a host: its CLI opens the browser and waits (no questions in the terminal), so a button can start it.
 export const LOGIN = {
@@ -43,7 +45,7 @@ const CODE_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789'; // no 0/o, 1/l/i
 
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'prototype';
-const newCode = () => [...crypto.randomBytes(6)].map((b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
+const newCode = (n = 6) => [...crypto.randomBytes(n)].map((b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
 
 // ---------- what was published, per project (local only: it holds the code and the owner token) ----------
 const recordFile = (dir) => path.join(dir, '.flowstage', 'published.json');
@@ -108,8 +110,11 @@ export async function publishCmd(args, deps) {
   const live = LIVE.has(to);
 
   // The access code: the one from last time (the link and code stay the same), a new one, yours, or none.
-  if (!live && !args.open) throw new Error(`${PAGES_NAME[to]} can't check an access code or save comments: the link would be open to anyone who has it. Run again with --open if that's fine, or publish --to cloudflare|netlify|vercel.`);
-  const code = args.open ? null : typeof args.code === 'string' && args.code.trim() ? args.code.trim() : !args['new-code'] && prev.code !== undefined && prev.code !== null ? prev.code : newCode();
+  // A static host can't check a code, so its copy is encrypted with it: 12 characters there (what stands between a stranger and the files), 6 where the host checks.
+  const locked = LOCKED.has(to) && !args.open;
+  const picked = typeof args.code === 'string' && args.code.trim() ? args.code.trim() : null;
+  const code = args.open ? null : picked || (!args['new-code'] && prev.code !== undefined && prev.code !== null ? prev.code : newCode(LOCKED.has(to) ? 12 : 6));
+  if (locked && code.length < 10) console.log(c.yellow(`  Heads up: this code is short (${code.length}). On ${PAGES_NAME[to]} it is also the key to the files, so a long passphrase is safer: --code "a few words together", or leave it out for a 12-character one.`));
   const owner = prev.owner || crypto.randomBytes(24).toString('base64url');
   const site = slug(typeof args.name === 'string' ? args.name : prev.name || `${m.name || path.basename(dir)}-flowstage`);
 
@@ -119,9 +124,15 @@ export async function publishCmd(args, deps) {
   console.log(c.dim(`Exporting a copy for ${to}…`));
   await exportProject(dir, { out: path.join(work, 'site'), app: args.app ? path.resolve(args.app) : null, pictures: !!args.pictures, comments: true, force: true, live, room: to === 'cloudflare' });
 
+  // The files are scrambled before they leave this computer; the same salt each time keeps people who unlocked it unlocked.
+  const lockSalt = prev.lockSalt || newSalt();
+  if (locked) {
+    const r = await lockSite(path.join(work, 'site'), code, { salt: lockSalt, project: m.name || site });
+    console.log(c.dim(`  Locked ${r.files} files with the access code.`));
+  }
   const cfg = { project: m.name || site, site, codeHash: code ? sha(code) : null, ownerHash: sha(owner) };
   let url = prev.url || null;
-  const save = async (extra) => { rec.sites[to] = { ...prev, ...rec.sites[to], name: site, code, owner, url, live, at: new Date().toISOString(), ...extra }; await writePublished(dir, rec); };
+  const save = async (extra) => { rec.sites[to] = { ...prev, ...rec.sites[to], name: site, code, owner, url, live, locked, lockSalt, at: new Date().toISOString(), ...extra }; await writePublished(dir, rec); };
 
   try {
   if (to === 'cloudflare') {
@@ -265,8 +276,9 @@ export async function publishCmd(args, deps) {
   console.log('');
   console.log(`${c.green('✓')} Published to ${to}: ${c.bold(url || '(see above)')}`);
   if (code) {
-    console.log(`  Access code ${c.bold(code)}   ${c.dim('(the same each time; --new-code makes a new one, --open drops it)')}`);
-    if (url) console.log(`  Link with the code in it: ${url.replace(/\/$/, '')}/?code=${code}`);
+    console.log(`  Access code ${c.bold(code)}   ${c.dim('(the same each time; --new-code makes a new one, --code "your passphrase" sets your own, --open drops it)')}`);
+    if (url) console.log(`  Link with the code in it: ${codeLink(url, code, locked)}`);
+    if (locked) console.log(c.dim('  The files on the host are encrypted with this code and can\'t be opened without it. It is saved in .flowstage/published.json: keep a copy.'));
   } else console.log(c.yellow('  Open link: anyone who has it can view it.'));
   if (live && url && comments == null) {
     console.log(c.yellow('  The link is not answering yet. A new address can take up to ~15 minutes before it opens: try it again in a bit.'));
@@ -278,6 +290,80 @@ export async function publishCmd(args, deps) {
   } else console.log(c.dim('  Comments people leave there stay in their browser: they download them and send you the file (flowstage comments import).'));
   return { to, url, code };
 }
+
+/**
+ * flowstage unpublish [dir] [--to host] [--yes]
+ * Takes a published link down. GitHub Pages: deletes the gh-pages branch (the site goes). GitLab Pages: replaces the copy with a "no longer published"
+ * page (the encrypted files are gone from the branch); GitLab keeps the empty Pages site until you press Remove pages in Deploy › Pages.
+ * Cloudflare, Netlify and Vercel hold live data (comments, storage): their dashboards or CLIs do the deleting, and this prints exactly what to run.
+ */
+export async function unpublishCmd(args, deps) {
+  const { readManifest, c } = deps;
+  const dir = path.resolve(args._[1] || '.');
+  const rec = await readPublished(dir);
+  const have = Object.keys(rec.sites || {}).filter((k) => rec.sites[k].url || rec.sites[k].repo);
+  let to = String(args.to || '');
+  if (!to) {
+    if (have.length === 1) to = have[0];
+    else throw new Error(have.length ? `More than one link is published (${have.join(', ')}): flowstage unpublish --to <host>` : 'Nothing is published from this project.');
+  }
+  if (!HOSTS.includes(to)) throw new Error(`flowstage unpublish [dir] --to ${HOSTS.join('|')}`);
+  const s = rec.sites[to];
+  if (!s) throw new Error(`Nothing is published to ${to} from this project.`);
+  const m = await readManifest(dir).catch(() => ({}));
+  const name = m.name || s.name || path.basename(dir);
+
+  if (!args.yes) throw new Error(`This takes ${s.url || to} down for everyone who has the link. Run it again with --yes to go ahead.`);
+
+  const git = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+  try {
+    if (to === 'github') {
+      if (!s.repo) throw new Error('No repo is saved for this link: delete the gh-pages branch of the repo yourself.');
+      const tmp = path.join(dir, '.flowstage', 'publish', to, '_down');
+      await fsp.rm(tmp, { recursive: true, force: true }); await fsp.mkdir(tmp, { recursive: true });
+      git(tmp, 'init', '-q'); // git pushes from inside a repository
+      try { git(tmp, 'push', '-q', s.repo, '--delete', 'gh-pages'); }
+      catch (e) { if (!/remote ref does not exist|unable to delete/i.test(`${e.stderr || ''}`)) throw Object.assign(new Error('git push --delete gh-pages failed'), { out: `${e.stdout || ''}${e.stderr || ''}` }); }
+      console.log(`${c.green('✓')} Deleted the gh-pages branch of ${s.repo}. The site goes offline within a minute or two.`);
+    } else if (to === 'gitlab') {
+      if (!s.repo) throw new Error('No repo is saved for this link: remove the Pages site in GitLab yourself (Deploy › Pages).');
+      const branch = s.branch || 'flowstage-pages';
+      const repoDir = path.join(dir, '.flowstage', 'publish', to, slug(s.name || name), 'gitlab');
+      await fsp.rm(repoDir, { recursive: true, force: true });
+      await writeTombstone(path.join(repoDir, 'public'), name);
+      await fsp.writeFile(path.join(repoDir, '.gitlab-ci.yml'), gitlabCi(branch));
+      git(repoDir, 'init', '-q'); git(repoDir, 'checkout', '-q', '-B', branch); git(repoDir, 'add', '-A');
+      git(repoDir, '-c', 'user.name=flowstage', '-c', 'user.email=flowstage@localhost', 'commit', '-qm', `Taken down: ${name}`);
+      console.log(c.dim(`Replacing the copy on ${branch} of ${s.repo}…`));
+      git(repoDir, 'push', '-qf', s.repo, branch);
+      await fsp.rm(repoDir, { recursive: true, force: true });
+      console.log(`${c.green('✓')} The copy on GitLab is replaced by a "no longer published" page; the files are gone from the ${branch} branch.`);
+      console.log(c.dim('  It shows once the "pages" job finishes (Build › Pipelines). To remove the Pages site itself: Deploy › Pages › Remove pages. Old pipelines keep their artifacts until they expire (Build › Artifacts).'));
+    } else {
+      const how = {
+        cloudflare: `npx wrangler delete --name ${s.name}      (or Cloudflare dashboard › Workers › ${s.name} › Settings › Delete)`,
+        netlify: `Netlify dashboard › ${s.name} › Site configuration › Delete this site      (or npx netlify-cli sites:delete)`,
+        vercel: `npx vercel remove ${s.name} --yes      (or Vercel dashboard › ${s.name} › Settings › Delete project)`,
+      }[to];
+      if (!args.forget) throw new Error(`${to} keeps live data for this link (comments, storage), so Flowstage doesn't delete it for you. Do it with: ${how}. Then run flowstage unpublish --to ${to} --yes --forget to drop it from this project's list.`);
+      console.log(`${c.green('✓')} Dropped ${to} from this project's list. (The site itself stays until you delete it: ${how}.)`);
+    }
+  } catch (e) {
+    if (e.out == null && e.stderr) e.out = String(e.stderr);
+    if (NEEDS_LOGIN[to] && NEEDS_LOGIN[to].test(`${e.out || ''}\n${e.stderr || ''}\n${e.message}`)) {
+      console.log(`${LOGIN_MARK} ${to}`);
+      throw new Error('git needs your login: push to the repo once from a terminal, then try again.');
+    }
+    throw e;
+  }
+  delete rec.sites[to];
+  await writePublished(dir, rec);
+  await fsp.rm(path.join(dir, '.flowstage', 'publish', to), { recursive: true, force: true });
+  return { to, unpublished: true };
+}
+
+/** A link that opens with the code filled in. A locked copy reads it from the #hash, which never reaches the host. */
+export const codeLink = (url, code, locked) => `${String(url).replace(/\/$/, '')}/${locked ? '#code=' : '?code='}${encodeURIComponent(code)}`;
 
 /** The CI file that makes GitLab publish public/ from the Flowstage branch. */
 export function gitlabCi(branch) {

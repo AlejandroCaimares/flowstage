@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
-import { publishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
+import { publishCmd, unpublishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
 import { addProject, ensureLocationFor } from './projects.mjs';
 import { MIME, readBody, lanAddresses } from './net.mjs';
 import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
@@ -455,17 +455,21 @@ async function dev(args) {
           let cmd, argv;
           try {
             if (body.action === 'login') [cmd, argv] = loginCmd(to);
-            else {
+            else if (body.action === 'unpublish') {
+              cmd = process.execPath;
+              argv = [path.join(ROOT, 'bin', 'flowstage.mjs'), 'unpublish', dir, '--to', to, '--yes'];
+            } else {
               cmd = process.execPath;
               argv = [path.join(ROOT, 'bin', 'flowstage.mjs'), 'publish', dir, '--to', to];
-              if (body.open || to === 'github' || to === 'gitlab') argv.push('--open');
+              if (body.open) argv.push('--open');
+              if (typeof body.code === 'string' && body.code.trim()) argv.push('--code', body.code.trim());
               if (body.newCode) argv.push('--new-code');
               if (body.repo) argv.push('--repo', String(body.repo));
               if (body.app) argv.push('--app', path.resolve(dir, String(body.app)));
               if (body.pictures) argv.push('--pictures');
             }
           } catch (e) { return json(400, { ok: false, error: e.message }); }
-          const job = jobs[to] = { to, kind: body.action === 'login' ? 'login' : 'publish', running: true, log: [], at: Date.now() };
+          const job = jobs[to] = { to, kind: body.action === 'login' ? 'login' : body.action === 'unpublish' ? 'unpublish' : 'publish', running: true, log: [], at: Date.now() };
           const child = spawn(cmd, argv, { cwd: dir, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1', CI: job.kind === 'login' ? '' : process.env.CI || '' } });
           const take = (d) => {
             for (const line of String(d).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '').split(/\r?\n/)) {
@@ -491,7 +495,7 @@ async function dev(args) {
             job.running = false; job.ok = code === 0 && !job.cancelled; job.done = Date.now();
             if (job.cancelled) job.error = 'Cancelled.';
             else if (job.timedOut) job.error = 'The login timed out. Try again.';
-            else if (code !== 0) job.error = [...job.log].reverse().find((l) => /error|failed|log in/i.test(l)) || `exit ${code}`;
+            else if (code !== 0) job.error = [...job.log].reverse().find((l) => /error|failed|log in/i.test(l)) || (job.kind === 'unpublish' && job.log.at(-1)) || `exit ${code}`;
             broadcast('publish');
           });
           broadcast('publish');
@@ -502,7 +506,7 @@ async function dev(args) {
         try { origin = execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
         return json(200, {
           jobs,
-          sites: Object.fromEntries(Object.entries(rec.sites || {}).map(([to, x]) => [to, { url: x.url || null, code: x.code || null, live: !!x.live, comments: x.comments ?? null, answering: x.answering ?? null, at: x.at, repo: x.repo || null }])),
+          sites: Object.fromEntries(Object.entries(rec.sites || {}).map(([to, x]) => [to, { url: x.url || null, code: x.code || null, live: !!x.live, locked: !!x.locked, comments: x.comments ?? null, answering: x.answering ?? null, at: x.at, repo: x.repo || null }])),
           githubRepo: rec.sites?.github?.repo || (origin && !/gitlab/i.test(origin) ? origin : null),
           gitlabRepo: rec.sites?.gitlab?.repo || (origin && /gitlab/i.test(origin) ? origin : null),
         });
@@ -527,7 +531,7 @@ async function dev(args) {
           comments: store.comments.length, running: !!exporting,
           last: lastExport ? exportInfo(lastExport) : null,
           // Links made with flowstage publish (this machine only: they carry the access code).
-          published: local ? Object.entries((await readPublished(dir)).sites || {}).filter(([, x]) => x.url).map(([to, x]) => ({ to, url: x.url, code: x.code || null, live: !!x.live, at: x.at })) : [],
+          published: local ? Object.entries((await readPublished(dir)).sites || {}).filter(([, x]) => x.url).map(([to, x]) => ({ to, url: x.url, code: x.code || null, live: !!x.live, locked: !!x.locked, at: x.at })) : [],
         });
       }
       if (p === '/__fs/export/download') {
@@ -1602,7 +1606,11 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       Serve a shared copy locally, to look at it before sharing.
   flowstage publish [dir] --to cloudflare|netlify|vercel|github|gitlab [--code <code> | --open | --new-code] [--name <site>] [--pictures] [--app <build>]
       Put the shared copy online and print its link and access code. Comments people leave there save on the host
-      (cloudflare, netlify, vercel); github and gitlab are open static links (Pages). Uses the host's own CLI (npx) with your login.
+      (cloudflare, netlify, vercel). github and gitlab can't check a code, so the copy is encrypted with it (12 characters, or your own
+      --code "passphrase"); --open skips that. Uses the host's own CLI (npx) with your login.
+  flowstage unpublish [dir] [--to host] --yes
+      Take a published link down (github: deletes gh-pages; gitlab: replaces the copy with a "no longer published" page).
+      Cloudflare/netlify/vercel hold live data: it prints how to delete them, then --forget drops them from the list.
   flowstage comments pull [dir]
       Bring the comments left on your published links into comments.json (and send your replies back). flowstage dev does it every 2 minutes.
   flowstage comments [dir] [--all] [--json]
@@ -1627,6 +1635,6 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
 if (cmd === 'version' || (!cmd && (args.version || args.v))) { console.log(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version); process.exit(0); }
-const run = { desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, 'install-skill': installSkill }[cmd];
+const run = { desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(1); });
