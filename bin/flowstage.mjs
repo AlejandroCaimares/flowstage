@@ -1585,7 +1585,7 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
   flowstage home [--port 4400] [--open]
       Your projects in one place (like a file browser): open, start, stop, host, publish, folders. Each project runs on its own saved port.
   flowstage desktop [--install]
-      Open Projects in a standalone Chrome window on macOS, or install Flowstage.app in ~/Applications.
+      Open Projects in your default browser on macOS, or install Flowstage.app in ~/Applications.
   flowstage projects [--json] · flowstage add <dir> · flowstage scan [folder] [--add] · flowstage remove <dir|id>
       The list of projects on this computer (~/.flowstage/projects.json): what's there, running, on which port.
   flowstage install-skill [--agent claude,codex,opencode,cursor,gemini,copilot,windsurf|all] [--copy] [--force] [--remove]
@@ -1625,6 +1625,6 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
 if (cmd === 'version' || (!cmd && (args.version || args.v))) { console.log(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version); process.exit(0); }
-const run = { desktop: (a) => desktopCmd(a, { findChrome }), home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, 'install-skill': installSkill }[cmd];
+const run = { desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(1); });

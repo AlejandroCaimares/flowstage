@@ -64,7 +64,9 @@ The home page shows each project's status, comments and agent tasks, and how it'
 
 If something else holds a project's port, home tells you which program, and offers the next free port for this time only. Projects started in a terminal stay yours to stop there.
 
-On macOS with Chrome installed, `flowstage desktop --install` creates `~/Applications/Flowstage.app`. Drag it from Finder to the Dock. Clicking it starts Projects if needed and opens the local dashboard in a standalone Chrome window. You can also launch the window with `flowstage desktop`.
+On macOS, `flowstage desktop --install` creates `~/Applications/Flowstage.app` with the Flowstage icon. Drag it from Finder to the Dock. Clicking it starts Projects if needed and opens the local dashboard in your default browser. You can also open Projects with `flowstage desktop`.
+
+To set up the launcher on another Mac, run the command from a global Flowstage install or use `node bin/flowstage.mjs desktop --install` from a local checkout. The launcher uses that copy of Flowstage, so rerun the installer if you move it.
 
 ## Share a copy
 

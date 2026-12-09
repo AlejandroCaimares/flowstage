@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startHome } from './home.mjs';
 
 const cli = fileURLToPath(new URL('./flowstage.mjs', import.meta.url));
+const icon = fileURLToPath(new URL('./flowstage.icns', import.meta.url));
 const bundleID = 'com.flowstage.projects';
 const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -14,7 +15,8 @@ const plist = `<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleName</key><string>Flowstage</string>
   <key>CFBundleExecutable</key><string>Flowstage</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleVersion</key><string>2</string>
+  <key>CFBundleIconFile</key><string>Flowstage.icns</string>
   <key>LSUIElement</key><true/>
 </dict></plist>
 `;
@@ -27,6 +29,8 @@ async function install() {
   const staging = await fs.mkdtemp(path.join(applications, '.flowstage-'));
   try {
     const executable = 'Contents/MacOS/Flowstage';
+    const iconFile = 'Contents/Resources/Flowstage.icns';
+    const info = 'Contents/Info.plist';
     const script = `#!/bin/sh
 export PATH=${quote(process.env.PATH || '/usr/bin:/bin')}
 if ! output=$(${quote(process.execPath)} ${quote(cli)} desktop 2>&1); then
@@ -34,8 +38,10 @@ if ! output=$(${quote(process.execPath)} ${quote(cli)} desktop 2>&1); then
 fi
 `;
     await fs.mkdir(path.join(staging, 'Contents/MacOS'), { recursive: true });
-    await fs.writeFile(path.join(staging, 'Contents/Info.plist'), plist);
+    await fs.mkdir(path.dirname(path.join(staging, iconFile)));
+    await fs.writeFile(path.join(staging, info), plist);
     await fs.writeFile(path.join(staging, executable), script, { mode: 0o755 });
+    await fs.copyFile(icon, path.join(staging, iconFile));
     try {
       await fs.lstat(bundle);
     } catch (error) {
@@ -43,29 +49,27 @@ fi
       await fs.rename(staging, bundle);
       return bundle;
     }
-    const existing = await fs.readFile(path.join(bundle, 'Contents/Info.plist'), 'utf8').catch(() => '');
+    const existing = await fs.readFile(path.join(bundle, info), 'utf8').catch(() => '');
     if (!existing.includes(`<string>${bundleID}</string>`)) throw new Error(`${bundle} already exists.`);
-    await fs.rename(path.join(staging, executable), path.join(bundle, executable));
+    await fs.mkdir(path.dirname(path.join(bundle, iconFile)), { recursive: true });
+    for (const file of [iconFile, executable, info]) {
+      await fs.rename(path.join(staging, file), path.join(bundle, file));
+    }
+    const now = new Date();
+    await fs.utimes(bundle, now, now);
     return bundle;
   } finally {
     await fs.rm(staging, { recursive: true, force: true });
   }
 }
 
-export async function desktopCmd(args, { findChrome }) {
+export async function desktopCmd(args) {
   if (process.platform !== 'darwin') throw new Error('The Flowstage desktop launcher requires macOS.');
-  const chrome = findChrome();
-  if (!chrome) throw new Error('Install Google Chrome or set CHROME_PATH to open Flowstage in a desktop window.');
   if (args.install) {
     const bundle = await install();
     console.log(`Installed ${bundle}. Drag it from Finder to the Dock.`);
     return;
   }
   const url = await startHome();
-  const browser = spawn(chrome, [`--app=${url}`], { detached: true, stdio: 'ignore' });
-  await new Promise((resolve, reject) => {
-    browser.once('spawn', resolve);
-    browser.once('error', reject);
-  });
-  browser.unref();
+  execFileSync('/usr/bin/open', [url]);
 }

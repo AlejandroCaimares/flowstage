@@ -34,6 +34,8 @@ The host UI is never edited per project.
 
 Every project run with `flowstage dev` is on a list with a port it keeps (`~/.flowstage/projects.json`). Before scaffolding, check whether the user already has it: `flowstage projects --json` (id, name, path, port, running, hosting, tasks, published). `flowstage home` opens them all in the browser (`localhost:4400`); `flowstage scan <folder> --add` finds the ones on disk. Don't pass `--port` to `dev` unless asked: its saved port is what bookmarks and shared links use. "Go through my comments" across projects: the `tasks` count in `projects --json` says which ones have work waiting.
 
+For a macOS Dock launcher, run `flowstage desktop --install` from a globally installed CLI or `node bin/flowstage.mjs desktop --install` from a local Flowstage checkout. Drag `~/Applications/Flowstage.app` to the Dock. Its Flowstage icon starts Projects if needed and opens it in the default browser. If the CLI is only available through `npx`, use a global install or a checkout for the launcher so it can still find Flowstage after npm clears its cache.
+
 ## 1. Fill in the brief (the "props")
 
 Settle these before building. Take them from the request, the repo, and memory; ask only for what changes the build, and use the defaults otherwise.
