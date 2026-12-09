@@ -15,7 +15,7 @@ const plist = `<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleName</key><string>Flowstage</string>
   <key>CFBundleExecutable</key><string>Flowstage</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleVersion</key><string>4</string>
+  <key>CFBundleVersion</key><string>5</string>
   <key>CFBundleIconFile</key><string>Flowstage.icns</string>
   <key>LSUIElement</key><true/>
 </dict></plist>
