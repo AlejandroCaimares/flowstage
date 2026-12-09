@@ -15,7 +15,7 @@ import { publishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } 
 import { addProject, ensureLocationFor } from './projects.mjs';
 import { MIME, readBody, lanAddresses } from './net.mjs';
 import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
-import { desktopCmd } from './desktop.mjs';
+import { desktopCmd, offerDock } from './desktop.mjs';
 import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, isSent, TASK_LABEL } from '../host/comments-core.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -781,6 +781,7 @@ async function installSkill(args) {
   if (temporary) console.log(c.dim('\nThis Flowstage came from npx, so the skill was copied; it runs Flowstage through npx (or a `flowstage` on your PATH).'));
   console.log(c.dim('Start a new agent session to load the skill.' + (args.agent || args.dir ? '' : ' Other agents: --agent ' + Object.keys(HARNESSES).join('|') + '|all')));
   if (failed) process.exitCode = 1;
+  if (failed < targets.length) await offerDock(args);
 }
 
 /** The folder this Flowstage runs from: docs/, examples/ and templates/ are inside it. */
@@ -1584,12 +1585,13 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       Validate flowstage.json.
   flowstage home [--port 4400] [--open]
       Your projects in one place (like a file browser): open, start, stop, host, publish, folders. Each project runs on its own saved port.
-  flowstage desktop [--install]
+  flowstage desktop [--install [--dock]]
       Open Projects in your default browser on macOS, or install Flowstage.app in ~/Applications.
   flowstage projects [--json] · flowstage add <dir> · flowstage scan [folder] [--add] · flowstage remove <dir|id>
       The list of projects on this computer (~/.flowstage/projects.json): what's there, running, on which port.
-  flowstage install-skill [--agent claude,codex,opencode,cursor,gemini,copilot,windsurf|all] [--copy] [--force] [--remove]
+  flowstage install-skill [--agent claude,codex,opencode,cursor,gemini,copilot,windsurf|all] [--copy] [--force] [--remove] [--dock]
       Put the agent skill where your agents find it (default: every agent installed here). Links to this folder; copies from npx.
+      On macOS, an interactive install offers to add Flowstage to the Dock. --dock opts in for scripted installs.
   flowstage where · flowstage --version
       The folder this Flowstage runs from (docs/manifest.md, examples/ are in it) · its version.
   flowstage shot [#/canvas | #/flow/<id>?step=3 | url] [--out file.png] [--size 1600x1000] [--wait 5000] [--clicks x,y;x,y] [--hover selector] [--eval js]

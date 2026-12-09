@@ -64,9 +64,9 @@ The home page shows each project's status, comments and agent tasks, and how it'
 
 If something else holds a project's port, home tells you which program, and offers the next free port for this time only. Projects started in a terminal stay yours to stop there.
 
-On macOS, `flowstage desktop --install` creates `~/Applications/Flowstage.app` with the Flowstage icon. Drag it from Finder to the Dock. Clicking it starts Projects if needed and opens the local dashboard in your default browser. You can also open Projects with `flowstage desktop`.
+On macOS, `flowstage desktop --install` creates `~/Applications/Flowstage.app` with the Flowstage icon. Add `--dock` to pin it, or drag the app from Finder to the Dock. Clicking it starts Projects if needed and opens the local dashboard in your default browser. You can also open Projects with `flowstage desktop`.
 
-To set up the launcher on another Mac, run the command from a global Flowstage install or use `node bin/flowstage.mjs desktop --install` from a local checkout. The launcher uses that copy of Flowstage, so rerun the installer if you move it.
+The launcher uses your global install or local checkout, so rerun the installer if you move it. When installed through `npx`, the launcher keeps its own copy of Flowstage inside the app.
 
 ## Share a copy
 
@@ -182,6 +182,8 @@ npx skills add AlejandroCaimares/flowstage -g -a codex   # or with the open skil
 ```
 
 Codex reads `~/.agents/skills`. A copied skill runs Flowstage through `npx`, or through `flowstage` on your PATH after `npm i -g flowstage`. `install-skill --remove` takes it out again.
+
+On macOS, the terminal installer asks whether to add Flowstage to the Dock. Press Enter to install only the skill. For a scripted install that the user has opted into, use `install-skill --dock`.
 
 **From a clone**: the skill is linked, so `git pull` updates it.
 
