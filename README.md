@@ -64,6 +64,8 @@ The home page shows each project's status, comments and agent tasks, and how it'
 
 If something else holds a project's port, home tells you which program, and offers the next free port for this time only. Projects started in a terminal stay yours to stop there.
 
+On macOS with Chrome installed, `flowstage desktop --install` creates `~/Applications/Flowstage.app`. Drag it from Finder to the Dock. Clicking it starts Projects if needed and opens the local dashboard in a standalone Chrome window. You can also launch the window with `flowstage desktop`.
+
 ## Share a copy
 
 Click **Share** in the header: **Export**, then **Download zip** (or **Open the copy** to look at it first). The same from a terminal:
