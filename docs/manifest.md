@@ -24,7 +24,7 @@ Edits reload the host live; `flowstage check` validates the file.
 ## logo
 
 Optional. The mark shown beside the project name in the header (and as the tab icon). One of:
-an image file next to `flowstage.json` (`"logo.svg"`, png, jpg, webp), an `http(s)` or `data:` URL, inline SVG (`"<svg …>…</svg>"`), or a short emoji or letters (`"☕"`). Square marks read best; it renders about 20px tall. Without it Flowstage shows its own two-tone square. An agent can draw the SVG and save it next to the manifest.
+an image file next to `flowstage.json` (`"logo.svg"`, png, jpg, webp), an `http(s)` or `data:` URL, inline SVG (`"<svg …>…</svg>"`), or a short emoji or letters (`"☕"`). Square marks read best; it renders about 20px tall. Without it Flowstage shows its two-screen mark. An agent can draw the SVG and save it next to the manifest.
 
 ## cover
 

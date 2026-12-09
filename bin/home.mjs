@@ -20,6 +20,7 @@ import { HOSTS, loginCmd, LOGIN_MARK } from './publish.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'bin', 'flowstage.mjs');
 const UI = path.join(ROOT, 'home');
+const LOGO = path.join(ROOT, 'host', 'flowstage.svg');
 const isMac = process.platform === 'darwin';
 
 // ---------- projects home owns the dev servers it started (and only those) ----------
@@ -403,8 +404,9 @@ export async function homeServer({ port = HOME_PORT } = {}) {
         return await api(req, res, url, server.address().port);
       }
       if (!hostOk) { res.writeHead(403); return res.end(); }
-      let file = path.join(UI, url.pathname === '/' ? 'index.html' : path.normalize(url.pathname).replace(/^([/\\])+/, ''));
-      if (!file.startsWith(UI)) { res.writeHead(403); return res.end(); }
+      const file = url.pathname === '/flowstage.svg' ? LOGO
+        : path.join(UI, url.pathname === '/' ? 'index.html' : path.normalize(url.pathname).replace(/^([/\\])+/, ''));
+      if (file !== LOGO && !file.startsWith(UI)) { res.writeHead(403); return res.end(); }
       if (!fs.existsSync(file)) { res.writeHead(404); return res.end('Not found'); }
       res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
       fs.createReadStream(file).pipe(res);

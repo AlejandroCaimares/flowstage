@@ -274,10 +274,8 @@ function logoEl(v) {
   return h('span', { class: 'logo' });
 }
 function setFavicon(v) {
-  const src = logoSrc(v);
   const link = document.querySelector('link[rel=icon]');
-  if (!link || !src) return;
-  link.href = src;
+  if (link) link.href = logoSrc(v) || 'flowstage.svg';
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 let tweaksOpen = false;

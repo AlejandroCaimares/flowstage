@@ -37,7 +37,7 @@ html, body { background: var(--stage); }
 .float { background: var(--bg); border-radius: 12px; box-shadow: var(--float-shadow); height: 40px; display: flex; align-items: center; }
 .brand { position: absolute; transform: translateX(calc(-50% + var(--brand-dx, 0px))); gap: 9px; padding: 0 16px 0 12px; white-space: nowrap; pointer-events: none !important; }
 .brand b { font-weight: 600; }
-.logo { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, var(--accent) 0 50%, #22c3a6 50%); }
+.logo { width: 18px; height: 18px; background: url('flowstage.svg') center / contain no-repeat; }
 .logo.img { background: none; object-fit: contain; border-radius: 0; width: auto; max-width: 64px; height: 20px; display: block; }
 .logo.text { background: none; font-size: 16px; line-height: 18px; text-align: center; width: auto; border-radius: 0; }
 .tabs { gap: 2px; padding: 4px; }

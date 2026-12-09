@@ -37,7 +37,7 @@ code, .mono { font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
 .side, .main { background: var(--bg); border-radius: 14px; box-shadow: var(--shadow); min-height: 0; }
 .side { display: flex; flex-direction: column; padding: 12px 10px; }
 .brand { display: flex; align-items: center; gap: 9px; padding: 4px 8px 14px; font-weight: 600; font-size: 14px; }
-.mark { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, var(--accent) 0 50%, #22c3a6 50%); flex: none; }
+.mark { width: 18px; height: 18px; background: url('flowstage.svg') center / contain no-repeat; flex: none; }
 .brand .ver { margin-left: auto; font-weight: 500; font-size: 11px; color: var(--sub); }
 .nav { display: flex; flex-direction: column; gap: 1px; }
 .nav a { display: flex; align-items: center; gap: 9px; padding: 6px 8px; border-radius: 8px; color: var(--sub); text-decoration: none; font-weight: 500; cursor: pointer; }
