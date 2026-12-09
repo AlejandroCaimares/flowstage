@@ -200,7 +200,9 @@ export function mountFlow(root, ctx, route) {
       case 'scroll': {
         const by = a.by || 300;
         if (fingerOn) {
-          const x = f.device.w * 0.6, y = f.device.h * (by > 0 ? 0.7 : 0.35);
+          // A scroll on a named target puts the finger on that target (a drawer, a list); a bare scroll uses the frame.
+          const at = typeof a.scroll === 'string' ? await pointFor(f, a.scroll) : null; check(tk);
+          const x = at ? at.x : f.device.w * 0.6, y = at ? at.y + (by > 0 ? 80 : -80) : f.device.h * (by > 0 ? 0.7 : 0.35);
           await f.finger.moveTo(x, y, move); f.finger.down();
           await Promise.all([f.finger.moveTo(x, y - Math.sign(by) * Math.min(260, Math.abs(by)), 450 / speed()), f.bridge ? f.rpc('scroll', { target: a.scroll === true ? null : a.scroll, by, instant: false }) : null]);
           f.finger.release();
