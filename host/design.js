@@ -942,11 +942,12 @@ export function createDesign(ctx) {
   // still scrolls the app; scrolling beside it, or dragging the empty stage, pans. Always on, Design mode or not.
   const zm = { z: 1, tx: 0, ty: 0, row: null };
   const zoomLabel = h('span', { class: 'zl', title: 'Fit (0)' });
-  const zoomEl = h('div', { class: 'ds-zoom', hidden: true },
-    h('button', { class: 'ds-ib', title: 'Zoom out (−)', html: I.minus, onclick: () => zoomBy(1 / 1.25) }),
+  // The same control as Canvas's zoom (class cv-tools), so it looks identical on all three tabs.
+  const zoomEl = h('div', { class: 'ds-zoom cv-tools', hidden: true },
+    h('button', { class: 'btn icon ghost', title: 'Zoom out (-)', onclick: () => zoomBy(1 / 1.25) }, '−'),
     zoomLabel,
-    h('button', { class: 'ds-ib', title: 'Zoom in (+)', html: I.plus, onclick: () => zoomBy(1.25) }),
-    h('button', { class: 'btn small ghost', title: 'Back to fit (0)', onclick: () => zoomReset() }, 'Fit'));
+    h('button', { class: 'btn icon ghost', title: 'Zoom in (+)', onclick: () => zoomBy(1.25) }, '+'),
+    h('button', { class: 'btn ghost', title: 'Fit (0)', onclick: () => zoomReset() }, 'Fit'));
   zoomLabel.addEventListener('click', () => zoomReset());
   const stageEl = () => (ctx.route?.name === 'canvas' ? null : document.querySelector('#view .stage') || document.querySelector('.stage'));
   function zoomRow() {
@@ -995,7 +996,7 @@ export function createDesign(ctx) {
   let pan = null;
   document.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.button !== 1) return;
-    if (!open && zm.z === 1 && !zm.tx && !zm.ty) return; // not designing: only pan once zoomed in
+    if (!open && !ctx.hand && zm.z === 1 && !zm.tx && !zm.ty) return; // not designing: only pan once zoomed in (the hand pans always)
     const st = stageEl();
     if (!st || !st.contains(e.target) || e.target.closest('.ds-layer.on, .frame-label, button, select, input, .ds-zoom')) return;
     pan = { x: e.clientX, y: e.clientY, tx: zm.tx, ty: zm.ty, moved: false };

@@ -53,7 +53,7 @@ export function createHandler(cfg) {
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#ececf0;font:15px/1.4 ui-sans-serif,-apple-system,Inter,sans-serif;color:#17171c}
 form{background:#fff;border-radius:16px;padding:28px;width:300px;box-shadow:0 0 0 1px rgba(0,0,0,.06),0 18px 48px -12px rgba(0,0,0,.25);display:flex;flex-direction:column;gap:12px}
 h1{font-size:18px;margin:0}p{margin:0;color:#6b6b76;font-size:13px}input{font:inherit;padding:10px 12px;border:1px solid #d4d4dc;border-radius:9px;letter-spacing:.08em}
-input:focus{outline:none;border-color:#5b5bf7;box-shadow:0 0 0 3px #ececff}button{font:600 14px/1 inherit;padding:11px;border:0;border-radius:9px;background:#5b5bf7;color:#fff;cursor:pointer}.err{color:#b42318}</style></head>
+input:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px #e6efff}button{font:600 14px/1 inherit;padding:11px;border:0;border-radius:9px;background:#2563eb;color:#fff;cursor:pointer}.err{color:#b42318}</style></head>
 <body><form method="get" action="${url.pathname.replace(/"/g, '')}"><h1>${name}</h1><p>Type the access code you were given to open this prototype.</p>
 <input name="code" placeholder="Access code" autofocus autocomplete="off" required>${wrong ? '<p class="err">That code is not right.</p>' : ''}<button>Open</button></form></body></html>`,
     { status: 401, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });

@@ -1,7 +1,7 @@
 // Canvas: every screen as a frozen live frame on a pan/zoom board, notes under each, arrows from touch points.
 import { h, md, debounce } from './util.js';
 import { createFrame } from './frame.js';
-import { mountAppBoard } from './canvas-app.js';
+import { mountAppBoard, CV_ICONS } from './canvas-app.js';
 
 export function mountCanvas(root, ctx, route) {
   const m = ctx.manifest;
@@ -69,7 +69,7 @@ export function mountCanvas(root, ctx, route) {
         frameBox,
         sc.notes ? h('div', { class: 'cv-notes', html: md(sc.notes) }) : null);
       // Designing, a click selects layers (on the screen) and never leaves the Canvas.
-      card.addEventListener('dblclick', () => ctx.comments.isOpen() || ctx.design?.isOpen() || ctx.go('#/prototype?screen=' + encodeURIComponent(id) + '&solo=auto'));
+      card.addEventListener('dblclick', () => ctx.hand || ctx.comments.isPinning() || ctx.design?.isOpen() || ctx.go('#/prototype?screen=' + encodeURIComponent(id) + '&solo=auto'));
       card.addEventListener('click', () => {
         select(id);
         if (ctx.design?.isOpen() && pictures) ctx.toast('This Canvas shows pictures ("render": "image"), so there are no layers to select. Design on the Prototype or Flow tab.', 'info', 6000);
@@ -260,23 +260,26 @@ export function mountCanvas(root, ctx, route) {
 
   // ---------- toolbar ----------
   const zoomLabel = h('span', { class: 'zl' });
-  const tgl = (label, key) => h('button', { class: 'btn ghost' + (ctx.prefs[key] !== false ? ' on' : ''), onclick: (e) => {
+  const tgl = (label, key, icon) => h('button', { class: 'tb-btn' + (ctx.prefs[key] !== false ? ' on' : ''), 'data-tb': label, 'aria-label': label, onclick: (e) => {
     ctx.prefs[key] = ctx.prefs[key] === false; ctx.savePrefs();
     e.currentTarget.classList.toggle('on', ctx.prefs[key] !== false);
+    e.currentTarget.setAttribute('aria-pressed', String(ctx.prefs[key] !== false));
     board.classList.toggle('no-notes', !showNotes());
     requestAnimationFrame(drawArrows);
-  } }, label);
-  root.append(h('div', { class: 'cv-tools' },
-    h('button', { class: 'btn icon ghost', title: 'Zoom out (-)', onclick: () => zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '−'),
-    zoomLabel,
-    h('button', { class: 'btn icon ghost', title: 'Zoom in (+)', onclick: () => zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '+'),
-    h('button', { class: 'btn ghost', title: 'Fit everything (F)', onclick: fit }, 'Fit'),
-    h('span', { class: 'sep' }),
-    tgl('Arrows', 'canvasArrows'), tgl('Notes', 'canvasNotes'),
-    pictures && !ctx.static && !ctx.guest ? h('button', { class: 'btn ghost', title: 'Take every picture again (after the app changed)', onclick: () => fetch('__fs/shots/clear', { method: 'POST' }) }, 'Retake') : null,
-    h('span', { class: 'sep' }),
-    h('span', { class: 'muted cv-hint' }, `${cards.size} screens · double-click opens one in Prototype`),
-    h('span', { class: 'muted cv-hint-ds' }, `${cards.size} screens · click a layer to design it · pinch or ⌘-scroll to zoom`)));
+  }, html: icon, 'aria-pressed': String(ctx.prefs[key] !== false) });
+  // Two floating pieces, so neither runs into the tool bar in the middle: zoom (bottom left), view options (bottom right).
+  root.append(
+    h('div', { class: 'cv-tools' },
+      h('button', { class: 'btn icon ghost', title: 'Zoom out (-)', onclick: () => zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '−'),
+      zoomLabel,
+      h('button', { class: 'btn icon ghost', title: 'Zoom in (+)', onclick: () => zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '+'),
+      h('button', { class: 'btn ghost', title: 'Fit everything (F)', onclick: fit }, 'Fit')),
+    h('div', { class: 'cv-tools cv-view' },
+      tgl('Arrows', 'canvasArrows', CV_ICONS.arrows), tgl('Notes', 'canvasNotes', CV_ICONS.notes),
+      pictures && !ctx.static && !ctx.guest ? h('button', { class: 'tb-btn', 'data-tb': 'Retake pictures', 'aria-label': 'Retake pictures', html: CV_ICONS.retake, onclick: () => fetch('__fs/shots/clear', { method: 'POST' }) }) : null,
+      h('span', { class: 'sep' }),
+      h('span', { class: 'muted cv-hint', title: 'Double-click a screen to open it in Prototype' }, `${cards.size} screens`),
+      h('span', { class: 'muted cv-hint-ds' }, `${cards.size} screens · click a layer to design it`)));
 
   apply();
   requestAnimationFrame(() => {

@@ -187,22 +187,12 @@ function renderTopbar() {
   const name = current?.name;
   const tab = (id, label) => h('a', { class: 'tab' + (name === id ? ' on' : ''), href: '#/' + id }, label);
   const themes = m.themes || [];
-  const hasTweaks = (m.tweaks || []).length > 0;
   const side = ctx.view?.sidebar?.();
   // Three floating pieces: tabs (left), the project (middle), controls (right). Views with a panel (States, Flows) get its button here.
   const panelBtn = side ? h('button', { class: 'btn ghost panel-btn' + (side.open ? ' on' : ''), title: `${side.open ? 'Hide' : 'Show'} ${side.name.toLowerCase()} (S)`, onclick: () => ctx.view.toggleSidebar(),
     html: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="2.2"/><path d="M10 2.5v11"/></svg><span>${side.name}</span>` }) : null;
   const themeSeg = themes.length > 1 ? h('div', { class: 'seg' }, ...themes.map((t) => h('button', { class: t === ctx.prefs.theme ? 'on' : '', onclick: () => ctx.setTheme(t) }, cap(t)))) : null;
-  const nComments = ctx.comments ? ctx.comments.count() : 0;
-  const commentsOn = ctx.comments?.isOpen();
-  const nDesign = ctx.design ? ctx.design.count() : 0;
-  const designOn = ctx.design?.isOpen();
   const controls = [
-    ctx.design?.enabled() && name !== 'capture' ? h('button', { class: 'btn ghost ds-btn' + (designOn ? ' on' : ''), onclick: () => ctx.design.toggle(), title: 'Design (D): select any layer and change it. A preview until your agent codes it.',
-      html: `${ctx.design.icon}<span>Design</span>${nDesign ? `<span class="cm-count ds-count" title="${nDesign} design ${nDesign === 1 ? 'change' : 'changes'} not in your code yet">${nDesign}</span>` : ''}` }) : null,
-    ctx.comments && name !== 'capture' ? h('button', { class: 'btn ghost cm-btn' + (commentsOn ? ' on' : '') + (ctx.comments.hidden() ? ' pins-off' : ''), onclick: () => ctx.comments.toggle(), title: ctx.comments.hidden() ? 'Comments (C) · hidden on the screens (Shift+C shows them)' : 'Comments (C) · Shift+C hides them',
-      html: `${ctx.comments.hidden() ? ctx.comments.eyeOff : ctx.comments.icon}<span>Comments</span>${nComments ? `<span class="cm-count">${nComments}</span>` : ''}` }) : null,
-    hasTweaks ? h('button', { class: 'btn ghost' + (tweaksOpen ? ' on' : ''), onclick: toggleTweaks, title: 'Tweaks (T)' }, 'Tweaks') : null,
     // Share: export a copy for other people (only where there is a dev server to write it).
     ctx.share && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost sh-btn' + (ctx.share.isOpen() ? ' on' : ''), title: 'Share a copy', onclick: (e) => { ctx.share.toggle(e.currentTarget); renderTopbar(); },
       html: `${SHARE_ICON}<span>Share</span>` }) : null,
@@ -222,9 +212,77 @@ function renderTopbar() {
     h('div', { class: 'float controls' }, ...controls),
   ].filter(Boolean));
   
+  renderToolbar();
   updateDock();
   fitBrand();
 }
+/** The floating tool bar at the bottom: Cursor, Design, Comments, Tweaks. One tool is active at a time; Cursor means none. */
+const TB_ICONS = {
+  cursor: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M3.5 2.5l9 4.2-3.9 1.4-1.4 3.9z"/></svg>',
+  hand: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 8.2V3.6a1 1 0 0 1 2 0v3.2"/><path d="M7.2 6.6V2.7a1 1 0 0 1 2 0v4"/><path d="M9.2 6.7V3.6a1 1 0 0 1 2 0v5"/><path d="M11.2 6.8a1 1 0 0 1 2 0v3.1A4.1 4.1 0 0 1 9.1 14H8.4a3.6 3.6 0 0 1-2.9-1.5L3 9.3a1 1 0 0 1 1.6-1.2l.6.7"/></svg>',
+  tweaks: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
+};
+/** What is on, as a set: the Cursor is on whenever Design and the comment cursor are off, so it can sit beside an open panel. */
+/** The hand: dragging pans the board and the screens do not react to clicks. Not remembered between visits. */
+function setHand(v) {
+  v = !!v;
+  if (ctx.hand === v) return;
+  ctx.hand = v;
+  document.documentElement.classList.toggle('hand', v);
+  renderToolbar();
+}
+function toolsOn() {
+  const design = !!ctx.design?.isOpen(), pin = !!ctx.comments?.isPinning(), hand = !!ctx.hand;
+  return { cursor: !design && !pin && !hand, hand, design, comments: !!ctx.comments?.isOpen('people'), agent: !!ctx.comments?.isOpen('agent'), tweaks: tweaksOpen };
+}
+function setTool(id) {
+  if (id === 'design' && !ctx.design?.enabled()) return;
+  if (id === 'tweaks' && !(ctx.manifest.tweaks || []).length) return;
+  if (id === 'cursor') { setHand(false); ctx.design?.setOpen(false); ctx.comments?.setPinning(false); } // panels stay open
+  else if (id === 'hand') { ctx.design?.setOpen(false); ctx.comments?.setPinning(false); setHand(true); }
+  else if (id === 'design') { setHand(false); ctx.design.setOpen(true); }
+  else if (id === 'comments' || id === 'agent') { setHand(false); ctx.design?.setOpen(false); setTweaksOpen(false); ctx.comments.setOpen(true, id === 'agent' ? 'agent' : 'people', true); }
+  else if (id === 'tweaks') { ctx.design?.setOpen(false); setTweaksOpen(true); }
+  renderToolbar();
+}
+function toggleTool(id) {
+  if (id === 'hand') return setTool(toolsOn().hand ? 'cursor' : 'hand');
+  if (id === 'comments' || id === 'agent') {
+    ctx.design?.setOpen(false); setTweaksOpen(false);
+    ctx.comments.toggle(id === 'agent' ? 'agent' : 'people'); // normal cursor → comment cursor → closed
+    return renderToolbar();
+  }
+  if (toolsOn()[id]) { if (id === 'design') ctx.design.setOpen(false); else setTweaksOpen(false); renderToolbar(); }
+  else setTool(id);
+}
+function renderToolbar() {
+  const bar = $('#toolbar');
+  if (!bar) return;
+  bar.innerHTML = '';
+  const name = current?.name;
+  if (name === 'capture') return;
+  const on = toolsOn();
+  const nComments = ctx.comments ? ctx.comments.count('people') : 0;
+  const nAgent = ctx.comments ? ctx.comments.count('agent') : 0;
+  const nDesign = ctx.design ? ctx.design.count() : 0;
+  // Icons only, a fixed size: the bar never changes width. The name and key show in a tooltip on hover or focus.
+  const tool = (id, label, key, icon, count, countTitle) => h('button', { class: 'tb-btn' + (id === 'cursor' ? ' tb-cursor' : '') + (on[id] ? ' on' : ''), 'aria-pressed': String(!!on[id]), 'aria-label': `${label} (${key})`, 'data-tb': label, 'data-tbk': key, onclick: () => (id === 'cursor' ? setTool('cursor') : toggleTool(id)),
+    html: `${icon}${count ? `<span class="tb-count" title="${countTitle}">${count > 99 ? '99+' : count}</span>` : ''}` });
+  const items = [
+    tool('cursor', 'Cursor', 'V', TB_ICONS.cursor),
+    tool('hand', 'Hand', 'H', TB_ICONS.hand),
+    ctx.design?.enabled() ? tool('design', 'Design', 'D', ctx.design.icon, nDesign, `${nDesign} design ${nDesign === 1 ? 'change' : 'changes'} not in your code yet`) : null,
+    ctx.comments ? tool('comments', 'Comments', 'C', ctx.comments.icon, nComments, `${nComments} open ${nComments === 1 ? 'comment' : 'comments'}`) : null,
+    ctx.comments && !ctx.static ? tool('agent', 'Ask agent', 'A', ctx.comments.agentIcon, nAgent, `${nAgent} open ${nAgent === 1 ? 'task' : 'tasks'} for the agent`) : null,
+    (ctx.manifest.tweaks || []).length ? tool('tweaks', 'Tweaks', 'T', TB_ICONS.tweaks) : null,
+    ctx.comments ? h('button', { class: 'tb-btn tb-eye' + (ctx.comments.hidden() ? ' pins-off' : ''), 'aria-label': 'Pins (Shift+C)', 'data-tb': ctx.comments.hidden() ? 'Show pins' : 'Hide pins', 'data-tbk': '⇧C', 'aria-pressed': String(ctx.comments.hidden()),
+      onclick: () => ctx.comments.toggleHidden(), html: ctx.comments.hidden() ? ctx.comments.eyeOff : ctx.comments.eye || ctx.comments.icon }) : null,
+  ].filter(Boolean);
+  // Cursor + a lone eye is not a toolbar.
+  if (items.length < 3) return;
+  bar.append(...items.slice(0, 2), h('span', { class: 'tb-sep' }), ...items.slice(2));
+}
+
 /** The logo sits centered over the stage; when panels and avatars crowd the header it slides into the free gap, then drops its name, then hides. */
 function fitBrand() {
   const run = () => {
@@ -330,8 +388,11 @@ async function boot() {
   $('#tweaks').append(tweaks.el);
   ctx.comments = createComments(ctx);
   $('#comments').append(ctx.comments.panel);
+  $('#agent').append(ctx.comments.agentPanel);
   ctx.onCommentsOpen = (open) => {
-    $('#comments').classList.toggle('open', open);
+    $('#comments').classList.toggle('open', ctx.comments.isOpen('people'));
+    $('#agent').classList.toggle('open', ctx.comments.isOpen('agent'));
+    if (ctx.comments.isPinning()) setHand(false);
     if (open && tweaksOpen) setTweaksOpen(false);
     if (open) ctx.design?.setOpen(false);
     renderTopbar();
@@ -345,6 +406,7 @@ async function boot() {
     $('#design').classList.toggle('open', open);
     $('#layers').classList.toggle('open', open);
     if (open && tweaksOpen) setTweaksOpen(false);
+    if (open) setHand(false);
     renderTopbar();
     ctx.view?.onResize?.();
   };
@@ -375,10 +437,14 @@ async function boot() {
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || e.metaKey || e.ctrlKey) return;
     // A comment popover is open: letters are for it, not shortcuts (C would close it, R reload the app).
     if (document.querySelector('.cm-pop')) return;
-    if (e.key === 't' || e.key === 'T') toggleTweaks();
+    if (e.key === 'Escape' && ctx.hand) setTool('cursor');
+    else if (e.key === 'v' || e.key === 'V') setTool('cursor');
+    else if (e.key === 'h' || e.key === 'H') toggleTool('hand');
+    else if (e.key === 't' || e.key === 'T') toggleTool('tweaks');
+    else if ((e.key === 'a' || e.key === 'A') && ctx.comments && !ctx.static) toggleTool('agent');
     else if ((e.key === 'c' || e.key === 'C') && e.shiftKey) ctx.comments.toggleHidden();
-    else if (e.key === 'c' || e.key === 'C') ctx.comments.toggle();
-    else if ((e.key === 'd' || e.key === 'D') && ctx.design?.enabled() && route().name !== 'capture') ctx.design.toggle();
+    else if (e.key === 'c' || e.key === 'C') toggleTool('comments');
+    else if ((e.key === 'd' || e.key === 'D') && ctx.design?.enabled() && route().name !== 'capture') toggleTool('design');
     else if (e.key === 'r' || e.key === 'R') ctx.view?.reload?.();
     else if (e.key === '1') ctx.go('#/prototype');
     else if (e.key === '2') ctx.go('#/canvas');

@@ -2,7 +2,7 @@
 
 :root {
   --bg: #ffffff; --bg2: #f6f6f7; --stage: #e8e8ec; --line: #e4e4e8; --line2: #d3d3d9;
-  --text: #17171c; --sub: #6b6b76; --accent: #5b5bf7; --accent-bg: #ececff;
+  --text: #17171c; --sub: #6b6b76; --accent: #2563eb; --accent-bg: #e6efff;
   --ok: #1fb37a; --ok-bg: #e3f6ee; --warn: #c27c0e; --warn-bg: #fdf1dc; --danger: #e5484d; --danger-bg: #fde8e8;
   --shadow: 0 0 0 1px rgba(0,0,0,.06), 0 1px 2px rgba(0,0,0,.06), 0 10px 28px -10px rgba(0,0,0,.22);
   --card-shadow: 0 0 0 1px rgba(0,0,0,.06), 0 1px 2px rgba(0,0,0,.05);
@@ -11,7 +11,7 @@
 }
 html.dark {
   --bg: #26262c; --bg2: #2e2e35; --stage: #1c1c21; --line: #3a3a42; --line2: #4a4a54;
-  --text: #f0f0f4; --sub: #a0a0ac; --accent: #8d8dff; --accent-bg: #34345e;
+  --text: #f0f0f4; --sub: #a0a0ac; --accent: #8d8dff; --accent-bg: #1c3766;
   --ok: #3fd39a; --ok-bg: #1d3a2f; --warn: #f0b14a; --warn-bg: #3d3121; --danger: #ff6b6f; --danger-bg: #43252a;
   --shadow: 0 0 0 1px rgba(255,255,255,.07), 0 10px 28px -10px rgba(0,0,0,.6);
   --card-shadow: 0 0 0 1px rgba(255,255,255,.07);
@@ -251,7 +251,7 @@ html.dark .cover .gen { background: hsl(var(--h) 22% 19%); color: hsl(var(--h) 5
 .wl-open .bar i { width: 0; } .wl-open .bar i.run { animation: wl-bar 2.6s linear forwards; }
 @keyframes wl-bar { to { width: 100%; } }
 .wl-hint { font-size: 12px; color: var(--sub); } .wl-hint kbd { font: 11px ui-sans-serif, system-ui; border: 1px solid var(--line2); border-radius: 4px; padding: 0 4px; }
-.card.opening { box-shadow: 0 0 0 2px var(--accent), 0 8px 24px -10px rgba(91,91,247,.5); }
+.card.opening { box-shadow: 0 0 0 2px var(--accent), 0 8px 24px -10px rgba(37, 99, 235,.5); }
 /* projects on disk that aren't on the list */
 .dbar { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin: -4px 0 18px; border-radius: 10px; background: var(--accent-bg); color: var(--text); font-size: 13px; }
 .dbar > svg { color: var(--accent); flex: none; } .dbar > span { flex: 1; min-width: 0; } .dbar .btn { height: 28px; }

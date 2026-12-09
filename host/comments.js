@@ -76,7 +76,9 @@ export function createComments(ctx) {
   const backend = ctx.static ? (ctx.liveComments ? liveStore(ctx, key) : staticStore(key)) : devStore(ctx);
   let store = emptyStore();
   let me = null;
-  let open = false;     // the panel is open = comment mode (click a screen to drop a pin)
+  let open = false;     // a panel is open = pin mode (click a screen to drop a pin)
+  let pinning = false;  // …and clicking a screen drops a pin (the comment cursor). Off = the normal cursor, panel still open
+  let channel = 'people'; // which panel: 'people' = comments for people, 'agent' = tasks for the agent
   let filter = 'open';  // open | resolved | all
   let pendingFocus = null; // a comment to open once its pin is on screen
   let pop = null;       // the floating composer / thread
@@ -86,7 +88,8 @@ export function createComments(ctx) {
   const author = () => localStorage.getItem('flowstage:author') || me || '';
   const setAuthor = (v) => { v = String(v || '').trim(); if (v) localStorage.setItem('flowstage:author', v); };
   const numberOf = (c) => store.comments.indexOf(c) + 1;
-  const visible = (c) => filter === 'all' || (filter === 'resolved' ? c.resolved : filter === 'agent' ? !!c.task && !c.resolved : !c.resolved);
+  const visible = (c) => filter === 'all' || (filter === 'resolved' ? c.resolved : !c.resolved);
+  const inChannel = (c, ch) => (ch === 'agent' ? !!c.task : !c.task);
 
   let loadedOnce = false;
   async function load() {
@@ -140,7 +143,7 @@ export function createComments(ctx) {
     const el = h('div', { class: 'cm-layer', style: `width:${opts.w}px;height:${opts.h}px`, 'data-mp-key': opts.key || null });
     const L = { el, opts, cache: new Map() };
     el.addEventListener('click', (e) => {
-      if (!open || e.target.closest('.cm-pin')) return;
+      if (!open || !pinning || e.target.closest('.cm-pin')) return;
       e.stopPropagation(); e.preventDefault();
       const a = opts.anchor();
       if (!a) return ctx.toast(opts.where || 'Pause first to comment on this step.');
@@ -150,7 +153,7 @@ export function createComments(ctx) {
       const look = opts.inspect ? Promise.resolve(opts.inspect(x, y)).catch(() => null) : Promise.resolve(null);
       compose(L, { ...a, x, y }, look);
     });
-    el.addEventListener('dblclick', (e) => { if (open) e.stopPropagation(); });
+    el.addEventListener('dblclick', (e) => { if (open && pinning) e.stopPropagation(); });
     layers.add(L);
     paintLayer(L);
     return el;
@@ -188,7 +191,8 @@ export function createComments(ctx) {
 
   function paintLayer(L) {
     const { el, opts } = L;
-    el.classList.toggle('placing', open);
+    el.classList.toggle('placing', open && pinning);
+    el.classList.toggle('placing-agent', open && pinning && channel === 'agent'); // its own cursor: a spark, not the comment bubble
     el.style.setProperty('--pin-k', scaleOf(L));
     el.querySelectorAll('.cm-pin:not(.draft)').forEach((p) => p.remove());
     for (const c of store.comments) {
@@ -322,21 +326,20 @@ export function createComments(ctx) {
     const draft = L ? h('div', { class: 'cm-pin draft', style: `left:${anchor.x}px;top:${anchor.y}px` }, h('span', null, '+')) : null;
     if (L) L.el.append(draft);
     look = look || Promise.resolve(null);
-    let info = null, forAgent = !!ctx.prefs.askAgent;
+    const forAgent = open && channel === 'agent'; // the Agent panel makes tasks, the Comments panel never does
+    let info = null;
     const name = nameField();
     const text = h('textarea', { class: 'cm-text', rows: 3 });
     const post = h('button', { class: 'btn primary', disabled: true });
-    const ask = h('button', { class: 'btn ghost cm-ask', type: 'button', title: 'Send this to your agent as a task. Or start with @agent.', html: SPARK + '<span>For agent</span>' });
     const what = h('div', { class: 'cm-what muted' });
     const title = h('b', { class: 'cm-title' });
     const paint = () => {
-      const men = mentionOf(text.value, agentNames());
-      const on = forAgent || !!men;
+      const men = forAgent ? mentionOf(text.value, agentNames()) : null;
+      const on = forAgent;
       const who = men && men.to !== 'agent' ? agentNames().find((n) => n.toLowerCase() === men.to) || men.to : null;
       title.innerHTML = on ? SPARK + `<span>Task for ${who ? who.replace(/[&<>"]/g, '') : 'your agent'}</span>` : `<span>${opts.title || 'New comment'}</span>`;
-      ask.classList.toggle('on', on);
       el.classList.toggle('for-agent', on);
-      text.placeholder = on ? 'Tell the agent what to change: "make this orange", "make this button larger"…' : 'Add a comment';
+      text.placeholder = on ? 'Tell the agent what to change: "make this orange", "make this button larger"…' : 'Add a comment for people';
       post.textContent = on ? SEND_LABEL : 'Comment';
       post.disabled = !text.value.trim() || (men && !men.text.trim());
     };
@@ -354,7 +357,7 @@ export function createComments(ctx) {
       let t = text.value.trim();
       if (!t) return;
       if (name) { if (!name.value.trim()) return name.focus(); setAuthor(name.value); }
-      const men = mentionOf(t, agentNames());
+      const men = forAgent ? mentionOf(t, agentNames()) : null;
       if (men) t = men.text.trim();
       if (!t) return;
       post.disabled = true;
@@ -370,13 +373,12 @@ export function createComments(ctx) {
     };
     text.addEventListener('input', paint);
     text.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); submit(); } if (e.key === 'Escape') { e.stopPropagation(); closePop(); } });
-    ask.addEventListener('click', () => { forAgent = !forAgent; ctx.prefs.askAgent = forAgent; ctx.savePrefs?.(); paint(); text.focus(); });
     post.addEventListener('click', submit);
     const el = h('div', { class: 'cm-pop' + (L ? '' : ' scoped') },
       h('div', { class: 'cm-pop-head' }, title, h('span', { class: 'muted' }, placeOf(anchor, m())),
         L ? null : h('div', { class: 'grow' }), L ? null : h('button', { class: 'btn icon ghost', title: 'Close (Esc)', html: '&times;', onclick: closePop })),
       opts.above || null, what, name, text,
-      h('div', { class: 'cm-pop-foot' }, ask, h('div', { class: 'grow' }),
+      h('div', { class: 'cm-pop-foot' }, h('div', { class: 'grow' }),
         h('button', { class: 'btn ghost', onclick: closePop }, 'Cancel'), post));
     paint();
     openPop('compose', el, { draft, pin: opts.at || null, scope: scopeKey(anchor) });
@@ -496,15 +498,18 @@ export function createComments(ctx) {
 
   // ---------- panel ----------
   const panel = h('div', { class: 'cm-panel' });
-  function paintPanel() {
+  const agentPanel = h('div', { class: 'cm-panel cm-agent-panel' });
+  function paintPanel() { paintChannel(panel, 'people'); paintChannel(agentPanel, 'agent'); }
+  function paintChannel(panel, ch) {
+    const isAgent = ch === 'agent';
     panel.innerHTML = '';
-    const list = store.comments.filter(visible).slice().reverse();
-    const nOpen = store.comments.filter((c) => !c.resolved).length;
+    const list = store.comments.filter((c) => visible(c) && inChannel(c, ch)).slice().reverse();
+    const nOpen = store.comments.filter((c) => !c.resolved && inChannel(c, ch)).length;
     const tasks = store.comments.filter((c) => c.task && !c.resolved);
     const nTodo = tasks.filter((c) => c.task.status === 'open' || c.task.status === 'working').length;
     const unsent = tasks.filter((c) => c.task.status === 'open' && !c.task.sent);
     const on = ctx.mp?.listening?.() || [];
-    const seg = h('div', { class: 'seg full' }, ...[['open', `Open ${nOpen}`], ['agent', `Agent${tasks.length ? ' ' + tasks.length : ''}`], ['resolved', 'Resolved'], ['all', 'All']].map(([k, l]) =>
+    const seg = h('div', { class: 'seg full' }, ...[['open', `Open ${nOpen}`], ['resolved', 'Resolved'], ['all', 'All']].map(([k, l]) =>
       h('button', { class: filter === k ? 'on' : '', onclick: () => { filter = k; paintPanel(); paintAll(); } }, l)));
     const items = list.map((c) => h('div', { class: 'cm-item' + (c.resolved ? ' resolved' : '') + (pop && pop.id === c.id ? ' on' : ''), role: 'button', tabindex: '0', onclick: () => goTo(c), onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); goTo(c); } } },
       h('div', { class: 'cm-item-head' }, h('span', { class: 'cm-num' }, String(numberOf(c))), h('b', null, c.author || 'Someone'), c.kind === 'agent' ? h('span', { class: 'chip info' }, 'agent') : null, h('span', { class: 'muted' }, ago(c.created)),
@@ -513,7 +518,7 @@ export function createComments(ctx) {
       h('p', null, c.text),
       h('div', { class: 'cm-item-foot' }, h('span', { class: 'chip' }, placeOf(c.anchor, m())), c.replies?.length ? h('span', { class: 'muted' }, `${c.replies.length} ${c.replies.length === 1 ? 'reply' : 'replies'}`) : null,
         h('div', { class: 'grow' }),
-        !ctx.static && sendable(c) && c.task?.status !== 'question' && !(c.task?.status === 'done') ? h('button', { class: 'btn ghost cm-send small', title: c.task ? 'Send this task to your agent now' : 'Make this a task and send it to your agent now', html: SPARK + '<span>Send</span>', onclick: (e) => { e.stopPropagation(); sendToAgent([c]); } }) : null)));
+        !ctx.static && isAgent && sendable(c) && c.task?.status !== 'question' && !(c.task?.status === 'done') ? h('button', { class: 'btn ghost cm-send small', title: c.task ? 'Send this task to your agent now' : 'Make this a task and send it to your agent now', html: SPARK + '<span>Send</span>', onclick: (e) => { e.stopPropagation(); sendToAgent([c]); } }) : null)));
     let foot;
     if (backend.kind === 'live') {
       foot = h('footer', { class: 'cm-foot' }, h('p', { class: 'muted' }, 'Comments here are shared with everyone who has this link, and reach the owner on their own.'));
@@ -528,23 +533,23 @@ export function createComments(ctx) {
       foot = h('footer', { class: 'cm-foot' }, h('p', { class: 'muted' }, 'Saved to comments.json next to flowstage.json.'));
     }
     panel.append(...[
-      h('header', null, h('b', null, 'Comments'), h('div', { class: 'grow' }),
-        h('button', { class: 'btn icon ghost cm-eye' + (pinsHidden ? ' off' : ''), onclick: () => setHidden(!pinsHidden), html: pinsHidden ? EYE_OFF : EYE, title: pinsHidden ? 'Show comments on the screens (Shift+C)' : 'Hide comments on the screens (Shift+C)', 'aria-pressed': String(pinsHidden) }),
-        h('button', { class: 'btn icon ghost', onclick: () => setOpen(false), html: '&times;', title: 'Close (C)' })),
+      h('header', null, h('b', null, isAgent ? 'Agent' : 'Comments'), h('div', { class: 'grow' }),
+        h('button', { class: 'btn icon ghost cm-eye' + (pinsHidden ? ' off' : ''), onclick: () => setHidden(!pinsHidden), html: pinsHidden ? EYE_OFF : EYE, title: pinsHidden ? 'Show pins on the screens (Shift+C)' : 'Hide pins on the screens (Shift+C)', 'aria-pressed': String(pinsHidden) }),
+        h('button', { class: 'btn icon ghost', onclick: () => setOpen(false), html: '&times;', title: isAgent ? 'Close (A)' : 'Close (C)' })),
       pinsHidden ? h('p', { class: 'cm-hidden-note' }, h('i', { html: EYE_OFF }), h('span', null, 'Comments are hidden on the screens. Pick one below to see it. '), h('a', { href: '#', onclick: (e) => { e.preventDefault(); setHidden(false); } }, 'Show')) : null,
-      h('p', { class: 'cm-hint' }, 'Click anywhere on a screen to leave a comment.', author() ? h('span', { class: 'muted' }, ` Commenting as ${author()}. `, h('a', { href: '#', onclick: (e) => { e.preventDefault(); renameMe(); } }, 'Change')) : null),
+      h('p', { class: 'cm-hint' }, isAgent ? 'Click anywhere on a screen and tell your agent what to change.' : 'Click anywhere on a screen to leave a comment for people.', author() ? h('span', { class: 'muted' }, ` Commenting as ${author()}. `, h('a', { href: '#', onclick: (e) => { e.preventDefault(); renameMe(); } }, 'Change')) : null),
       h('div', { class: 'cm-filter' }, seg),
-      !ctx.static ? h('div', { class: 'cm-agent-hint' + (on.length ? ' listening' : '') }, h('i', { html: SPARK }),
+      !ctx.static && isAgent ? h('div', { class: 'cm-agent-hint' + (on.length ? ' listening' : '') }, h('i', { html: SPARK }),
         on.length ? h('span', null, h('b', null, `${on[0]} is listening.`), ' “Send to agent” reaches it right away.')
           : h('span', null, 'No agent listening. To have “Send to agent” start it right away, tell your agent: ', h('b', null, '“listen for my comments”'), nTodo ? `. ${nTodo} task${nTodo === 1 ? '' : 's'} waiting.` : '.'),
         unsent.length ? h('button', { class: 'btn small cm-send', html: SPARK + `<span>Send ${unsent.length}</span>`, title: 'Tasks made before Send existed: send them now', onclick: () => sendToAgent(unsent) }) : null) : null,
-      h('div', { class: 'cm-list' }, ...(items.length ? items : [h('p', { class: 'muted cm-empty' }, filter === 'open' ? 'No open comments.' : filter === 'agent' ? 'No tasks for the agent.' : 'Nothing here.')])),
-      foot].filter(Boolean));
+      h('div', { class: 'cm-list' }, ...(items.length ? items : [h('p', { class: 'muted cm-empty' }, filter === 'open' ? (isAgent ? 'No open tasks for the agent.' : 'No open comments.') : 'Nothing here.')])),
+      isAgent ? null : foot].filter(Boolean));
   }
 
   function renameMe() {
     const el = h('input', { class: 'fs-input', value: author() });
-    const hint = panel.querySelector('.cm-hint');
+    const hint = (open && channel === 'agent' ? agentPanel : panel).querySelector('.cm-hint');
     hint.replaceChildren(el, h('button', { class: 'btn', onclick: () => { setAuthor(el.value); paintPanel(); ctx.mp?.rename(); } }, 'Save'));
     el.focus();
   }
@@ -566,22 +571,25 @@ export function createComments(ctx) {
     ctx.toast(pinsHidden ? 'Comments hidden on the screens. Shift+C shows them.' : 'Comments shown.');
   }
 
-  function setOpen(v) {
-    if (open === !!v) return;
-    open = !!v;
-    if (!open) closePop();
-    document.documentElement.classList.toggle('commenting', open);
+  function setOpen(v, ch = 'people', pin = true) {
+    v = !!v; pin = v && pin;
+    if (open === v && (!v || channel === ch) && pinning === pin) return;
+    open = v; pinning = pin;
+    if (v) channel = ch;
+    if (!open || (!pinning && pop && pop.kind === 'compose')) closePop();
+    document.documentElement.classList.toggle('commenting', pinning);
     paintPanel();
     paintAll();
-    ctx.onCommentsOpen?.(open);
-    ctx.view?.onCommentMode?.(open);
+    ctx.onCommentsOpen?.(open, channel);
+    ctx.view?.onCommentMode?.(pinning);
   }
 
   // Escape closes the popover first, then leaves comment mode; clicks outside close the popover.
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (pop) { closePop(); return; }
-    if (open) setOpen(false);
+    if (pinning) setOpen(true, channel, false); // back to the normal cursor, panel stays
+    else if (open) setOpen(false);
   });
   window.addEventListener('pointerdown', (e) => {
     if (!pop || pop.el.contains(e.target) || e.target.closest?.('.cm-pin') || e.target.closest?.('.cm-layer.placing') || e.target.closest?.('.cm-item')) return;
@@ -605,7 +613,7 @@ export function createComments(ctx) {
   paintPanel();
 
   return {
-    load, layer, paint: paintAll, rescale, panel, goTo, closePop, note,
+    load, layer, paint: paintAll, rescale, panel, agentPanel, goTo, closePop, note,
     /** For Design mode: a comment by id, whether comments have loaded, send ops, and say where a task went. */
     find: (id) => store.comments.find((c) => c.id === id) || null,
     loaded: () => loadedOnce,
@@ -619,18 +627,22 @@ export function createComments(ctx) {
     pointOn(name, a) { const L = findLayer(name); if (!L) return null; const pt = pointIn(L, a); return pt ? { el: L.el, ...pt } : null; },
     setAuthor(v) { setAuthor(v); paintPanel(); ctx.mp?.rename(); },
     reload: load,
-    isOpen: () => open,
+    isOpen: (ch) => open && (!ch || channel === ch),
+    /** The comment cursor is on: clicking a screen drops a pin. */
+    isPinning: (ch) => open && pinning && (!ch || channel === ch),
+    setPinning(v) { if (open) setOpen(true, channel, !!v); },
     hidden: () => pinsHidden,
     setHidden,
     toggleHidden: () => setHidden(!pinsHidden),
-    eyeOff: EYE_OFF,
+    eyeOff: EYE_OFF, eye: EYE,
     setOpen,
-    toggle: () => setOpen(!open),
-    count: () => store.comments.filter((c) => !c.resolved).length,
+    // Closed: open with the comment cursor. Open with the normal cursor: switch to the comment cursor. Open with the comment cursor: close.
+    toggle: (ch = 'people') => { if (open && channel === ch && pinning) setOpen(false); else setOpen(true, ch, true); },
+    count: (ch) => store.comments.filter((c) => !c.resolved && (!ch || inChannel(c, ch))).length,
     /** Open comments whose anchor passes a test (for the States and Flows lists). */
     countWhere: (fn) => store.comments.filter((c) => !c.resolved && fn(c.anchor || {})).length,
     badge(n) { return n ? h('span', { class: 'cm-badge', title: `${n} open comment${n === 1 ? '' : 's'}`, html: BUBBLE + `<b>${n}</b>` }) : null; },
-    icon: BUBBLE,
+    icon: BUBBLE, agentIcon: SPARK,
     busy,
     /** Run fn once the person has finished with the popover (now, if none is open). */
     afterPop(fn) { if (busy()) afterPop = fn; else fn(); },
