@@ -29,10 +29,13 @@ export function checkPresent(present) {
 
 export function presentBackground({ link, preferred, project, brand }) {
   const projectValue = parseBackground(project);
-  const brandValue = projectValue || parseBackground(brand);
+  // Brand is a colour: the `brand` tweak, else a hex project default. A preset project default is never "Brand".
+  const projectHex = projectValue?.startsWith('#') ? projectValue : null;
+  const tweakBrand = parseBackground(brand);
+  const brandValue = tweakBrand?.startsWith('#') ? tweakBrand : projectHex;
   const linked = parseBackground(link, { bareHex: true });
   const preference = preferred === 'brand' && brandValue ? 'brand' : parseBackground(preferred);
-  const projectChoice = projectValue?.startsWith('#') ? 'brand' : projectValue;
+  const projectChoice = projectHex && projectHex === brandValue ? 'brand' : projectValue;
   const choice = linked || preference || projectChoice || 'dark';
   return { choice, value: choice === 'brand' ? brandValue : choice, brand: brandValue };
 }

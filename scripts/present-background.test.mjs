@@ -26,7 +26,11 @@ test('manifest validation accepts only legal optional present fields', () => {
 
 test('link, browser and project settings resolve in order and Brand stays dynamic', () => {
   assert.equal(presentBackground({}).value, 'dark');
-  assert.deepEqual(presentBackground({ project: '#fad', brand: '#ef2' }), { choice: 'brand', value: '#ffaadd', brand: '#ffaadd' });
+  assert.deepEqual(presentBackground({ project: '#fad' }), { choice: 'brand', value: '#ffaadd', brand: '#ffaadd' });
+  assert.deepEqual(presentBackground({ project: '#fad', brand: '#ef2' }), { choice: '#ffaadd', value: '#ffaadd', brand: '#eeff22' });
+  // A preset project default leaves Brand as the brand tweak's colour.
+  assert.deepEqual(presentBackground({ project: 'mist', preferred: 'brand', brand: '#23d' }), { choice: 'brand', value: '#2233dd', brand: '#2233dd' });
+  assert.equal(presentBackground({ project: 'mist' }).brand, null);
   assert.equal(presentBackground({ project: 'mist', preferred: 'gray' }).value, 'gray');
   assert.equal(presentBackground({ project: 'mist', preferred: 'gray', link: 'abc' }).value, '#aabbcc');
   assert.equal(presentBackground({ preferred: 'brand', brand: '#ef2' }).value, '#eeff22');
