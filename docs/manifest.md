@@ -193,7 +193,7 @@ Pick a section in the **Sections** menu to zoom to it, or link directly with `#/
 
 #### Shapes and connectors
 
-A `shape` has `shape` (`rect`, `ellipse` or `diamond`), a size, an optional Markdown `text`, and `fill` and `stroke` from the section colours or `none`. A `connector` has no box of its own: `from` and `to` are each `{ "item": "<id>" }` (optionally with `"side": "top" | "right" | "bottom" | "left"`; without it, the side facing the other end) or a free point `{ "x": 0, "y": 0 }`. Optional `line` (`elbow`, the default, or `straight`; elbows bend at most twice), `style` (`solid` or `dashed`), `head` (`arrow` or `none`) and `label`. Connectors don't belong to sections. They follow their items; deleting an item turns its connector ends into free points where it was. They are drawn in ink, apart from the blue arrows of the manifest's `links`.
+A `shape` has `shape` (`rect`, `ellipse` or `diamond`), a size, an optional Markdown `text`, and `fill` and `stroke` from the section colours or `none`. A `connector` has no box of its own: `from` and `to` are each `{ "item": "<id>" }` (optionally with `"side": "top" | "right" | "bottom" | "left"`; without it, the side facing the other end) or a free point `{ "x": 0, "y": 0 }`. Optional `line` (`elbow`, the default, or `straight`; elbows bend at most twice), `style` (`solid` or `dashed`), `head` (`arrow` or `none`) and `label`. Connectors don't belong to sections. They follow their items; deleting an item deletes its connectors, and so does removing a screen from the manifest. They are drawn in ink, apart from the blue arrows of the manifest's `links`.
 
 #### Stickies, text and images
 

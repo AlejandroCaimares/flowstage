@@ -86,22 +86,8 @@ export function midpoint(points) {
 /** SVG path data for the points. */
 export const pathData = (points) => points.map((p, i) => `${i ? 'L' : 'M'}${Math.round(p.x)},${Math.round(p.y)}`).join(' ');
 
-/**
- * Connectors attached to items that are being removed keep their line: those ends become free points at
- * their last position. Returns the updated connectors (only the changed ones).
- */
-export function detachConnectors(items, removed, boxOf) {
-  const out = [];
-  for (const c of items) {
-    if (c.type !== 'connector' || removed.has(c.id)) continue;
-    const hits = [c.from, c.to].map((end) => isItemEnd(end) && removed.has(end.item));
-    if (!hits.some(Boolean)) continue;
-    const ends = connectorEnds(c, boxOf);
-    const free = (end, hit, at) => (hit && at ? { x: Math.round(at.x), y: Math.round(at.y) } : end);
-    out.push({ ...c, from: free(c.from, hits[0], ends?.from), to: free(c.to, hits[1], ends?.to) });
-  }
-  return out;
-}
+/** Whether a connector is attached to any of these item ids (it goes when they go). */
+export const attachedTo = (item, ids) => item.type === 'connector' && [item.from, item.to].some((end) => isItemEnd(end) && ids.has(end.item));
 
 /** Move a connector's free ends (attached ends follow their items on their own). */
 export function shiftFreeEnds(connector, dx, dy) {

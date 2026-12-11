@@ -594,7 +594,7 @@ export function canvasEditor(ctx, viewport, layout) {
           ctx.toast('Screens come from flowstage.json. Hide it instead (layers panel).');
         }
         const before = layout.model();
-        store.commit(before, removeItems(before, selection, layout.liveBox));
+        store.commit(before, removeItems(before, selection));
       } else return false;
       e.preventDefault();
       return true;

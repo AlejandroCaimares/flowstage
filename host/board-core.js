@@ -1,7 +1,7 @@
 // The board file and layout operations shared by the editor and CLI.
 import { moveTargets, SECTION_COLORS, sectionAt, sectionOrder } from './section-core.js';
 import { isAssetPath, TEXT_SIZES } from './annotation-core.js';
-import { detachConnectors, HEADS, LINES, LINE_STYLES, SHAPE_FILLS, SHAPES, shiftFreeEnds, validEnd } from './connector-core.js';
+import { attachedTo, HEADS, LINES, LINE_STYLES, SHAPE_FILLS, SHAPES, shiftFreeEnds, validEnd } from './connector-core.js';
 export const BOARD_FILE = 'flowstage.board.json';
 
 const itemFields = {
@@ -160,11 +160,15 @@ export function adoptLayout(rows) {
 
 export function pruneBoard(board, screenIds) {
   const ids = new Set(screenIds);
-  return { ...board, pages: board.pages.map((page) => ({ ...page, items: page.items.filter((item) => item.type !== 'screen' || ids.has(item.screen)).map((item) => {
-    if (item.type !== 'section' || !item.parent) return item;
-    const { parent, ...section } = item;
-    return section;
-  }) })) };
+  return { ...board, pages: board.pages.map((page) => {
+    const gone = new Set(page.items.filter((item) => item.type === 'screen' && !ids.has(item.screen)).map((item) => item.id));
+    // A screen removed from the manifest takes its connectors with it.
+    return { ...page, items: page.items.filter((item) => !gone.has(item.id) && !attachedTo(item, gone)).map((item) => {
+      if (item.type !== 'section' || !item.parent) return item;
+      const { parent, ...section } = item;
+      return section;
+    }) };
+  }) };
 }
 
 export function unplacedScreens(board, sizes, gap = 120) {
@@ -250,14 +254,12 @@ export function moveItems(board, items, dx, dy) {
     ? shiftFreeEnds(item, dx, dy) : { ...item, x: item.x + dx, y: item.y + dy })));
 }
 
-/** Remove items. Section members stay and lose their parent; connectors attached to a removed item keep a free end there (boxOf gives its last box). */
-export function removeItems(board, ids, boxOf = (id) => firstPage(board).items.find((item) => item.id === id)) {
+/** Remove items. Section members stay and lose their parent; connectors attached to a removed item go with it. */
+export function removeItems(board, ids) {
   const [page, ...rest] = board.pages;
   const removed = new Set(page.items.filter((item) => ids.has(item.id) && item.type !== 'screen' && !item.locked).map((item) => item.id));
   if (!removed.size) return board;
-  const detached = new Map(detachConnectors(page.items, removed, boxOf).map((c) => [c.id, c]));
-  const items = page.items.filter((item) => !removed.has(item.id)).map((item) => {
-    if (detached.has(item.id)) return detached.get(item.id);
+  const items = page.items.filter((item) => !removed.has(item.id) && !attachedTo(item, removed)).map((item) => {
     if (!removed.has(item.parent)) return item;
     const { parent, ...orphan } = item;
     return orphan;

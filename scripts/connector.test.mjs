@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { anchorPoint, connectorEnds, detachConnectors, facingSide, midpoint, pathData, resizeShape, routeConnector, shiftFreeEnds, validEnd } from '../host/connector-core.js';
-import { checkBoard, moveSelection, removeItems } from '../host/board-core.js';
+import { anchorPoint, attachedTo, connectorEnds, facingSide, midpoint, pathData, resizeShape, routeConnector, shiftFreeEnds, validEnd } from '../host/connector-core.js';
+import { checkBoard, moveSelection, pruneBoard, removeItems } from '../host/board-core.js';
 
 const box = { x: 100, y: 100, w: 200, h: 100 };
 
@@ -47,18 +47,29 @@ test('the label sits halfway along the line', () => {
   assert.equal(pathData([{ x: 0, y: 0 }, { x: 10.4, y: 5.6 }]), 'M0,0 L10,6');
 });
 
-test('removing an attached item frees the connector end at its last position', () => {
+test('removing an item removes the connectors attached to it; undo is the store\'s', () => {
   const items = [
     { id: 'a', type: 'shape', x: 0, y: 0, w: 100, h: 100 },
     { id: 'b', type: 'shape', x: 400, y: 0, w: 100, h: 100 },
     { id: 'c', type: 'connector', from: { item: 'a' }, to: { item: 'b' } },
+    { id: 'free', type: 'connector', from: { item: 'a' }, to: { x: 900, y: 0 } },
+    { id: 'other', type: 'connector', from: { x: 0, y: 500 }, to: { x: 300, y: 500 } },
   ];
-  const boxOf = (id) => items.find((i) => i.id === id);
-  assert.deepEqual(detachConnectors(items, new Set(['b']), boxOf), [{ ...items[2], to: { x: 400, y: 50 } }]);
   const board = { version: 1, pages: [{ id: 'p', name: 'Page 1', items }] };
-  const next = removeItems(board, new Set(['b']), boxOf).pages[0].items;
-  assert.deepEqual(next.map((i) => i.id), ['a', 'c']);
-  assert.deepEqual(next[1].to, { x: 400, y: 50 });
+  assert.deepEqual(removeItems(board, new Set(['b'])).pages[0].items.map((i) => i.id), ['a', 'free', 'other']);
+  assert.deepEqual(removeItems(board, new Set(['a'])).pages[0].items.map((i) => i.id), ['b', 'other']);
+  assert.ok(attachedTo(items[2], new Set(['b'])) && !attachedTo(items[4], new Set(['a'])));
+});
+
+test('a screen removed from the manifest takes its connectors with it', () => {
+  const board = { version: 1, pages: [{ id: 'p', name: 'Page 1', items: [
+    { id: 's-menu', type: 'screen', screen: 'menu', x: 0, y: 0 },
+    { id: 's-cart', type: 'screen', screen: 'cart', x: 500, y: 0 },
+    { id: 'c', type: 'connector', from: { item: 's-menu' }, to: { item: 's-cart' } },
+  ] }] };
+  const next = pruneBoard(board, ['menu']).pages[0].items;
+  assert.deepEqual(next.map((i) => i.id), ['s-menu']);
+  assert.deepEqual(checkBoard({ ...board, pages: [{ ...board.pages[0], items: next }] }, ['menu']).errs, []);
 });
 
 test('moving a selection shifts free connector ends and leaves attached ones to their items', () => {
