@@ -24,7 +24,7 @@ When the user wants a video (a demo, a walkthrough, something to post): tell the
 
 - It's the person's browser asking to share the screen, so an agent can't start it from the terminal.
 - It needs `localhost` or `https`. On a plain-http Wi-Fi link (`dev --host` guests) and on phones there's no Record button; Present suggests the computer's screen recorder (`Cmd+Shift+5` on a Mac, `Win+Alt+R` on Windows).
-- Flowstage's own controls are hidden while it records. The video shows whatever was on screen: remind them to check it before sharing.
+- Pick a **Background** in Present before recording to match the demo. **Frame** and **No frame** use the same background. Flowstage's own controls are hidden while it records. The video shows whatever was on screen: remind them to check it before sharing.
 
 ## Publishing a link
 
@@ -42,7 +42,7 @@ When they ask to share it online, send it to someone, or "host it": the user can
 For people who won't open a link at all (a ticket, a chat, a slide): `flowstage video <flow-id> <dir> [--out file.mp4]`.
 
 - Headless Chrome (any Chromium) plays the flow in Present with captions and the finger, after a 2 s title card (project, flow title, blurb; `--no-card` to skip it). ffmpeg encodes it: MP4 by default with a chapter per step, `--format webm`, or `--format gif` (15 fps, 960 wide at most; it warns above 15 MB). `--all` writes one file per flow into `flowstage-videos/` (or `--out <folder>`); each flow plays in a fresh browser profile, so what one saved in the app can't change the next.
-- `--size 1920x1080` (default; above 1920 wide the screencast may drop frames), `--speed 2` (applied at encode time; holds shrink with it), `--theme dark`.
+- `--size 1920x1080` (default; above 1920 wide the screencast may drop frames), `--speed 2` (applied at encode time; holds shrink with it), `--theme dark`. Use `--background light` or `--background "#ffde59"` for the stage and title card. The CLI defaults to `present.background` from the project, then Dark.
 - It starts its own server on localhost (a free port, not on the network, nothing written in the project) and stops it after; `--port <n>` records from a dev server already running instead.
 - A step that fails stops the recording: it prints `Step N: message`, exits 1 and writes nothing.
 - No ffmpeg: it says how to install it (`brew install ffmpeg`, `winget install ffmpeg`, `sudo apt install ffmpeg`) and writes `<name>-frames/` with an `index.html` that plays the frames at their timings, offline in any browser.

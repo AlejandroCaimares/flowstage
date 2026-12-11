@@ -151,7 +151,7 @@ export function mountPrototype(root, ctx, route) {
     const sc = selected && screens.find((x) => x.id === selected);
     frames = shown().map((s) => {
       const d = deviceOf(s);
-      const f = createFrame({ device: d, theme: ctx.prefs.theme, onEvent, readyTimeout: m.app.readyTimeout, chrome: d.chrome, bezel: !builtBare, keyboard: !!m.defaults?.keyboard });
+      const f = createFrame({ device: d, theme: ctx.prefs.theme, onEvent, readyTimeout: m.app.readyTimeout, chrome: builtBare && d.kind === 'desktop' ? false : d.chrome, bezel: !builtBare, keyboard: !!m.defaults?.keyboard });
       ctx.live.add(f);
       f.surface = s;
       f.surfaceId = s.id;

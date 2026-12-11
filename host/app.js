@@ -17,6 +17,8 @@ import { createDesign } from './design.js';
 import { createSwitcher, CHEVRON } from './switcher.js';
 import { createDeviceSheet, mountDevice, DEVICE_ICON } from './device.js';
 import { createRecorder } from './record.js';
+import { backgroundCss, backgroundTextColor, presentBackground } from './present-background-core.js';
+import { backgroundControl } from './present-background.js';
 
 const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture, grid: mountGrid, device: mountDevice };
 const $ = (s) => document.querySelector(s);
@@ -93,6 +95,7 @@ function loadPrefs() {
     tweaksOpen: saved.tweaksOpen ?? false,
     askAgent: saved.askAgent ?? false, // new comments start as tasks for the agent
     hideComments: saved.hideComments ?? false, // Shift+C: no comment pins on the screens
+    presentBackground: ctx.prefs.presentBackground ?? saved.presentBackground,
     presentFrame: saved.presentFrame ?? true, // Present mode: the device body around the app, or the app alone
   };
 }
@@ -120,6 +123,7 @@ ctx.setTweak = (key, value, { quiet } = {}) => {
   ctx.prefs.tweaks[key] = value; ctx.savePrefs();
   const t = (ctx.manifest.tweaks || []).find((x) => x.key === key);
   if (!quiet) tweaks?.refresh();
+  if (key === 'brand' && ctx.present) { paintPresentBackground(); bgControl?.paint(); }
   return ctx.view?.onTweak?.(key, value, t) ?? Promise.resolve();
 };
 
@@ -152,7 +156,7 @@ ctx.remount = () => mountView(route());
 const PRESENTABLE = ['prototype', 'flow'];
 const PRESENT_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="9" rx="1.8"/><path d="M6.6 5.2v3.6L9.8 7z" fill="currentColor"/><path d="M5.5 14h5" stroke-linecap="round"/></svg>';
 ctx.present = false;
-let hud = null, hint = null, wakeT = 0;
+let hud = null, hint = null, wakeT = 0, bgControl = null;
 
 /** Show the player bar and the present controls; they fade after 2 s without the mouse (not while pointed at). */
 function wake() {
@@ -160,7 +164,7 @@ function wake() {
   root.classList.add('present-awake');
   clearTimeout(wakeT);
   const nap = () => {
-    if (document.querySelector('.fs-player:hover, .present-hud:hover, .rec-live:hover, .fs-menu')) { wakeT = setTimeout(nap, 2000); return; }
+    if (bgControl?.isOpen() || document.querySelector('.fs-player:hover, .present-hud:hover, .rec-live:hover, .fs-menu')) { wakeT = setTimeout(nap, 2000); return; }
     root.classList.remove('present-awake');
   };
   wakeT = setTimeout(nap, 2000);
@@ -183,19 +187,72 @@ function showHint() {
   setTimeout(() => { el.remove(); if (hint === el) hint = null; }, 4000);
 }
 
+function backgroundState() {
+  const hasBrand = (ctx.manifest.tweaks || []).some((tweak) => tweak.key === 'brand' && tweak.type === 'color');
+  return presentBackground({
+    link: route().params.get('bg'), preferred: ctx.prefs.presentBackground, project: ctx.manifest.present?.background,
+    brand: hasBrand ? ctx.prefs.tweaks.brand : null,
+  });
+}
+
+function paintPresentBackground() {
+  const root = document.documentElement;
+  if (!ctx.present) {
+    root.style.removeProperty('--present-background');
+    root.classList.remove('present-light-stage');
+    return;
+  }
+  const { value } = backgroundState();
+  root.style.setProperty('--present-background', backgroundCss(value));
+  root.classList.toggle('present-light-stage', backgroundTextColor(value) === '#000000');
+}
+
+function chooseBackground(choice) {
+  const url = new URL(location.href);
+  const index = url.hash.indexOf('?');
+  if (index >= 0) {
+    const params = new URLSearchParams(url.hash.slice(index + 1));
+    if (params.has('bg')) {
+      params.delete('bg');
+      url.hash = url.hash.slice(0, index) + (params.size ? '?' + params : '');
+      history.replaceState(null, '', url);
+    }
+  }
+  ctx.prefs.presentBackground = choice;
+  ctx.savePrefs();
+  paintPresentBackground();
+}
+
+async function saveBackground(background) {
+  const response = await fetch('__fs/present-background', { method: 'POST', body: JSON.stringify({ background }) });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Could not save the project default.');
+  ctx.manifest.present = { ...ctx.manifest.present, background: result.background };
+  paintPresentBackground();
+  bgControl?.paint();
+}
+
 function paintHud() {
+  bgControl?.close();
+  bgControl = null;
   if (!ctx.present) { hud?.remove(); hud = null; return; }
   if (!hud) { hud = h('div', { class: 'present-hud' }); document.body.append(hud); }
   hud.innerHTML = '';
   const framed = ctx.prefs.presentFrame !== false;
-  hud.append(
+  bgControl = backgroundControl({
+    state: backgroundState, choose: chooseBackground, wake,
+    save: ctx.static || ctx.guest ? null : saveBackground,
+  });
+  hud.append(...[
     // Record a video of this (record.js); where the browser can't, the same place says how to record instead.
     ctx.recorder?.button({ tip: true }),
     h('div', { class: 'seg', role: 'group', 'aria-label': 'Device frame' },
       h('button', { class: framed ? 'on' : '', 'aria-pressed': String(framed), onclick: () => setPresentFrame(true) }, 'Frame'),
       h('button', { class: framed ? '' : 'on', 'aria-pressed': String(!framed), onclick: () => setPresentFrame(false) }, 'No frame')),
+    bgControl.el,
     document.fullscreenElement ? null : h('button', { class: 'btn ghost', title: 'Full screen (F)', onclick: requestFs }, 'Full screen'),
-    h('button', { class: 'btn ghost', title: 'Exit present (Esc)', onclick: () => setPresent(false) }, 'Exit'));
+    h('button', { class: 'btn ghost', title: 'Exit present (Esc)', onclick: () => setPresent(false) }, 'Exit'),
+  ].filter(Boolean));
 }
 
 function setPresentFrame(v) {
@@ -211,6 +268,7 @@ function presentChrome(withHint) {
   const root = document.documentElement;
   root.classList.toggle('present', ctx.present);
   root.classList.toggle('present-bare', ctx.present && ctx.prefs.presentFrame === false);
+  paintPresentBackground();
   paintHud();
   if (ctx.present) { wake(); if (withHint) showHint(); }
   else { clearTimeout(wakeT); root.classList.remove('present-awake'); hint?.remove(); hint = null; }
@@ -260,7 +318,16 @@ ctx.go = (hash, replace) => {
   if (replace) onRoute();
 };
 /** Update the hash without remounting the view. */
-ctx.setHash = (hash) => { if (location.hash !== hash) history.replaceState(null, '', hash); };
+ctx.setHash = (hash) => {
+  if (ctx.present) {
+    const current = route().params;
+    const [base, query] = hash.split('?');
+    const params = new URLSearchParams(query);
+    for (const key of ['present', 'bg', 'theme']) if (current.has(key) && !params.has(key)) params.set(key, current.get(key));
+    hash = base + (params.size ? '?' + params : '');
+  }
+  if (location.hash !== hash) history.replaceState(null, '', hash);
+};
 
 let current = null;
 function onRoute() {
@@ -271,6 +338,7 @@ function onRoute() {
     if (same) setPresent(true, { fullscreen: false });
     else { ctx.present = true; presentChrome(true); } // the view below mounts already presenting
   }
+  if (ctx.present) { paintPresentBackground(); bgControl?.paint(); }
   if (same) { ctx.view.onParams(r.params); return; }
   mountView(r);
 }
@@ -490,6 +558,7 @@ async function loadManifest() {
   document.title = `${m.name || 'Flowstage'} · Flowstage`;
   setFavicon(m.logo);
   document.documentElement.dataset.appTheme = ctx.prefs.theme;
+  if (ctx.present) { paintPresentBackground(); bgControl?.paint(); }
   renderErrors();
   return true;
 }
@@ -563,7 +632,7 @@ async function boot() {
   // Record in the browser (getDisplayMedia + MediaRecorder): any view that can present, any browser that can capture.
   if (route().name !== 'capture') ctx.recorder = createRecorder(ctx);
   // A guest on a hosted server: hide what writes the project (Record, Save as defaults, Share, Retake).
-  ctx.onGuest = () => { tweaks.rebuild(); ctx.design?.setOpen(false); ctx.comments.afterPop(() => mountView(route())); };
+  ctx.onGuest = () => { if (ctx.present) paintHud(); tweaks.rebuild(); ctx.design?.setOpen(false); ctx.comments.afterPop(() => mountView(route())); };
   window.addEventListener('hashchange', onRoute);
   onRoute();
   if (ctx.prefs.tweaksOpen) setTweaksOpen(true);
@@ -575,7 +644,7 @@ async function boot() {
     // A comment popover is open: letters are for it, not shortcuts (C would close it, R reload the app).
     if (document.querySelector('.cm-pop')) return;
     // Recording: Esc or Shift+R stops it (Esc must not leave present mid-take). The result sheet: no shortcuts under it.
-    if (ctx.recorder?.sheetOpen()) return;
+    if (ctx.recorder?.sheetOpen() || bgControl?.isOpen()) return;
     if (e.metaKey || e.ctrlKey) {
       if (!ctx.present && !e.altKey && e.key.toLowerCase() === 'z') ctx.view?.onUndo?.(e);
       return;

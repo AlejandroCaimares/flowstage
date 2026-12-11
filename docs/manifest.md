@@ -16,6 +16,7 @@ Edits reload the host live; `flowstage check` validates the file.
   "tweaks": [ … ],       // live controls (Tweaks panel)
   "screens": [ … ],      // states of the app, each one a URL
   "canvas": { … },       // how screens are laid out on the board
+  "present": { … },      // optional default stage background
   "flowDefaults": { "hold": 1800 },
   "flows": [ … ],        // playable stories: steps a finger performs
   "grids": [ … ]         // optional: saved state grids (one screen across tweak values)
@@ -177,6 +178,12 @@ Commit `flowstage.board.json` next to `flowstage.json`. It is plain JSON and can
 ```
 
 Page IDs are unique, and item IDs are unique across all pages. The Canvas opens the first page. The editor preserves other pages. Item coordinates are integer board pixels at 100% zoom and can be negative. Screen items take their size from their device. Sections and stickies have positive integer dimensions. Sections can have a `title` and a Markdown `note`. Stickies added by hand can contain Markdown `text` and use `color: "yellow"`. All items support optional `z` (draw order within their layer), `parent` (a section ID on the same page), `locked`, `hidden` and `name`. In this version, moving a section moves the frame. Section membership is saved separately. Flowstage keeps item order, appends new items and writes one item per line to make moves easy to review in Git.
+
+## present
+
+Optional. Set `"present": { "background": "mist" }` to choose the project's Present background. The presets are `dark` (default), `light`, `gray`, `dawn`, `mist`, `dusk`, and `lagoon`. Use `#rgb` or `#rrggbb` for a solid custom color. Shared copies include this default.
+
+The **Background** picker remembers the browser's choice. **Brand** uses the project background when set, or the current value of the `brand` tweak when its type is `color`. An owner can use **Save as project default** to write the currently displayed preset or color to the manifest. A link like `#/flow/order-latte?present=1&bg=light` or `#/flow/order-latte?present=1&bg=ffde59` overrides the browser preference for that visit. `flowstage video --background` accepts the same presets and hex colors. Without the flag, the CLI uses the project default or Dark.
 
 ## grids
 

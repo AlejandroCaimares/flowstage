@@ -25,6 +25,7 @@ import { isSignoff, signoffReport, summaryText, SIGNOFF_LABEL } from '../host/si
 import { checkGrids } from '../host/grid-core.js';
 import { BOARD_FILE } from '../host/board-core.js';
 import { readBoard, saveBoard } from './board.mjs';
+import { checkPresent, parseBackground } from '../host/present-background-core.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOST_DIR = path.join(ROOT, 'host');
@@ -84,7 +85,7 @@ function checkManifest(m) {
     for (const id of sec.screens || []) if (!screens.has(id)) errs.push(`canvas section "${sec.title}" lists unknown screen "${id}"`);
   }
   if (m.cover && !screens.has(m.cover)) errs.push(`cover is unknown screen "${m.cover}"`);
-  errs.push(...checkGrids(m));
+  errs.push(...checkGrids(m), ...checkPresent(m.present));
   const ACTIONS = ['goto', 'tap', 'type', 'drag', 'scroll', 'cmd', 'wait', 'tweak', 'reset', 'point'];
   (m.flows || []).forEach((f) => {
     if (!f.id) errs.push('a flow has no id');
@@ -325,7 +326,7 @@ async function dev(args) {
       if (gate(req, res, u)) return;
       if (!local) {
         // Guests look and comment; only this machine writes the project.
-        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board'].includes(p)) {
+        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/present-background'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
         }
       }
@@ -484,6 +485,28 @@ async function dev(args) {
         return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : `Covers need ${BROWSER_NAMES} (or CHROME_PATH pointing at one).` });
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
+      if (req.method === 'POST' && p === '/__fs/present-background') {
+        let body;
+        try { body = JSON.parse(await readBody(req)); } catch {}
+        const background = parseBackground(body?.background);
+        res.setHeader('Content-Type', MIME['.json']);
+        if (!background) {
+          res.statusCode = 400;
+          return res.end(JSON.stringify({ error: checkPresent({ background: body?.background ?? null })[0] }));
+        }
+        // Read and replace in one server turn, so two local requests use the latest manifest.
+        const file = path.join(dir, MANIFEST);
+        const m = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (m.present?.background !== background) {
+          m.present = { ...m.present, background };
+          const temp = path.join(dir, `.${MANIFEST}.${crypto.randomUUID()}.tmp`);
+          try {
+            fs.writeFileSync(temp, JSON.stringify(m, null, 2) + '\n', { flag: 'wx' });
+            fs.renameSync(temp, file);
+          } finally { fs.rmSync(temp, { force: true }); }
+        }
+        return res.end(JSON.stringify({ ok: true, background }));
+      }
       if (req.method === 'POST' && (p === '/__fs/tweak-defaults' || p === '/__fs/flows' || p === '/__fs/grids')) {
         const body = JSON.parse(await new Promise((r) => { let s = ''; req.on('data', (d) => (s += d)); req.on('end', () => r(s || '{}')); }));
         const m = await readManifest(dir);
@@ -1795,7 +1818,7 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       The folder this Flowstage runs from (docs/manifest.md, examples/ are in it) · its version.
   flowstage shot [#/canvas | #/flow/<id>?step=3 | url] [--out file.png] [--size 1600x1000] [--wait 5000] [--clicks x,y;x,y] [--hover selector] [--eval js]
       Screenshot the running host in headless Chrome (real time) and list console errors.
-  flowstage video <flow-id> [dir] [--out file] [--size 1920x1080] [--format mp4|webm|gif] [--speed 1] [--theme light|dark] [--no-card] [--port <n>] [--all]
+  flowstage video <flow-id> [dir] [--out file] [--size 1920x1080] [--format mp4|webm|gif] [--speed 1] [--theme light|dark] [--background preset|hex] [--no-card] [--port <n>] [--all]
       Record a flow as a video for people who won't open Flowstage: headless Chrome plays it in Present, ffmpeg encodes it
       (mp4 with a chapter per step; gif ≤ 960 wide). Starts its own server on localhost (or --port: use a running one).
       --all: one file per flow into --out (default flowstage-videos/). No ffmpeg: a folder of frames with a player page.

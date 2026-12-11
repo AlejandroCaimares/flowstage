@@ -86,7 +86,8 @@ export function mountFlow(root, ctx, route) {
     surfaces = surfaceDefs(flow);
     frames = surfaces.map((s) => {
       const d = ctx.device(s.device);
-      const f = createFrame({ device: d, theme: ctx.prefs.theme, bezel: !builtBare, chrome: ctx.deviceMode ? false : undefined, readyTimeout: m.app.readyTimeout, keyboard: !!m.defaults?.keyboard, onEvent: (fr, msg) => { if (msg.event === 'state' || msg.event === 'ready') paintLabels(); } });
+      const chrome = !ctx.deviceMode && !(builtBare && d.kind === 'desktop');
+      const f = createFrame({ device: d, theme: ctx.prefs.theme, bezel: !builtBare, chrome, readyTimeout: m.app.readyTimeout, keyboard: !!m.defaults?.keyboard, onEvent: (fr, msg) => { if (msg.event === 'state' || msg.event === 'ready') paintLabels(); } });
       ctx.live.add(f);
       f.surfaceId = s.id;
       f.labelEl = h('div', { class: 'frame-label' });

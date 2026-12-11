@@ -2,6 +2,7 @@
 // no-ffmpeg player). No browser or child process in here, so scripts/video.test.mjs can test it all directly.
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseBackground, PRESENT_BACKGROUNDS } from '../host/present-background-core.js';
 
 export const FORMATS = ['mp4', 'webm', 'gif'];
 export const PRIVACY = 'This video shows whatever data the app showed while recording. Check it before you share it.';
@@ -17,7 +18,7 @@ export function parseSize(s) {
 }
 
 /**
- * The command line, checked: flowstage video <flow-id> [project-dir] [--out] [--size] [--format] [--speed] [--theme] [--no-card] [--port] [--all].
+ * The command line, checked: flowstage video <flow-id> [project-dir] [--out] [--size] [--format] [--speed] [--theme] [--background] [--no-card] [--port] [--all].
  * isProject(dir) says whether a folder has a flowstage.json: "flowstage video examples/barista" (no id) reads the folder as the project.
  */
 export function videoOptions(args, { isProject = () => false, cwd = process.cwd() } = {}) {
@@ -40,6 +41,10 @@ export function videoOptions(args, { isProject = () => false, cwd = process.cwd(
   const speed = args.speed === undefined ? 1 : Number(args.speed);
   if (!(speed >= 0.25 && speed <= 8)) throw new Error(`--speed must be between 0.25 and 8 (got "${args.speed}").`);
   const theme = typeof args.theme === 'string' ? args.theme : null;
+  const background = parseBackground(args.background, { bareHex: true });
+  if (args.background !== undefined && !background) {
+    throw new Error(`--background must be a hex color or one of ${Object.keys(PRESENT_BACKGROUNDS).join(', ')}.`);
+  }
   const port = args.port === undefined ? null : Number(args.port);
   if (port !== null && !(port > 0 && port < 65536)) throw new Error(`--port must be a port number (got "${args.port}").`);
   const all = !!args.all;
@@ -47,7 +52,7 @@ export function videoOptions(args, { isProject = () => false, cwd = process.cwd(
   if (all) out = path.resolve(cwd, outArg || 'flowstage-videos');
   else if (outArg) out = path.resolve(cwd, FORMATS.includes(extOf(outArg)) ? outArg : `${outArg}.${format}`);
   else out = flowId ? path.resolve(cwd, `${safeName(flowId)}.${format}`) : null;
-  return { flowId: flowId || null, dir, out, format, size: parseSize(args.size || '1920x1080'), speed, theme, card: !args['no-card'] && args.card !== false, port, all };
+  return { flowId: flowId || null, dir, out, format, size: parseSize(args.size || '1920x1080'), speed, theme, background, card: !args['no-card'] && args.card !== false, port, all };
 }
 
 /** A file name for a flow id. */

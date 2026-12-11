@@ -10,6 +10,7 @@ import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
 import { launchChrome, connect, sleep } from './cdp.mjs';
+import { backgroundTextColor, parseBackground } from '../host/present-background-core.js';
 import {
   videoOptions, findFlow, flowLines, findFfmpeg, ffmpegHint, concatList, frameDurations, chaptersMeta, encodeArgs,
   playerHtml, fmtDuration, safeName, PRIVACY, GIF_WARN_BYTES,
@@ -62,25 +63,25 @@ async function startServer(dir, { verbose } = {}) {
 }
 
 /** The opening card and a style that hides the present controls; built in the page so the screencast films it. */
-function overlayScript({ card, project, flow }) {
+function overlayScript({ card, project, flow, background }) {
   const plain = (s) => String(s || '').replace(/\*\*|__|`/g, '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1');
   const surfaces = (flow.surfaces || []).map((s) => s.label || s.id).filter(Boolean);
   const meta = [`${flow.steps.length} step${flow.steps.length === 1 ? '' : 's'}`, surfaces.length > 1 ? surfaces.join(' · ') : null].filter(Boolean).join('  ·  ');
-  const data = JSON.stringify({ card, project: plain(project), title: plain(flow.title || flow.id), blurb: plain(flow.blurb), meta });
+  const data = JSON.stringify({ card, ink: backgroundTextColor(background), project: plain(project), title: plain(flow.title || flow.id), blurb: plain(flow.blurb), meta });
   return `(() => {
     const D = ${data};
     if (!document.getElementById('fs-rec-style')) {
       const st = document.createElement('style');
       st.id = 'fs-rec-style';
       st.textContent = \`.present-hint, .present-hud, .fs-player, .fs-toast { display: none !important; }
-        .fs-rec-card { position: fixed; inset: 0; z-index: 100000; display: grid; place-items: center; background: #0d0d10; color: #f0f0f4; transition: opacity .45s ease; }
+        .fs-rec-card { position: fixed; inset: 0; z-index: 100000; display: grid; place-items: center; background: var(--present-background, var(--present-bg-dark)); transition: opacity .45s ease; }
         .fs-rec-card.out { opacity: 0; }
         .fs-rec-card .in { max-width: min(78vw, 1100px); display: flex; flex-direction: column; gap: min(1.6vw, 22px); }
-        .fs-rec-card .proj { display: flex; align-items: center; gap: 12px; color: #a0a0ac; font-size: min(1.5vw, 22px); font-weight: 600; letter-spacing: .02em; }
+        .fs-rec-card .proj { display: flex; align-items: center; gap: 12px; opacity: .76; font-size: min(1.5vw, 22px); font-weight: 600; letter-spacing: .02em; }
         .fs-rec-card .proj img { width: min(2.6vw, 40px); height: min(2.6vw, 40px); border-radius: 9px; object-fit: contain; }
         .fs-rec-card h1 { margin: 0; font-size: min(4.4vw, 72px); line-height: 1.08; font-weight: 700; letter-spacing: -.02em; }
-        .fs-rec-card p { margin: 0; font-size: min(1.75vw, 28px); line-height: 1.45; color: #cfcfd8; }
-        .fs-rec-card .meta { font-size: min(1.25vw, 18px); color: #a9a9ff; font-weight: 600; font-variant-numeric: tabular-nums; }
+        .fs-rec-card p { margin: 0; font-size: min(1.75vw, 28px); line-height: 1.45; opacity: .88; }
+        .fs-rec-card .meta { font-size: min(1.25vw, 18px); opacity: .78; font-weight: 600; font-variant-numeric: tabular-nums; }
         .fs-rec-card .rule { width: min(5vw, 72px); height: 4px; border-radius: 2px; background: var(--accent); }\`;
       document.head.append(st);
     }
@@ -88,6 +89,7 @@ function overlayScript({ card, project, flow }) {
     if (!D.card) return true;
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
     const c = el('div', 'fs-rec-card'), inn = el('div', 'in'), proj = el('div', 'proj');
+    c.style.color = D.ink;
     const icon = document.querySelector('link[rel=icon]')?.href;
     if (icon && !/flowstage\\.svg$/.test(icon)) { const img = el('img'); img.src = icon; img.alt = ''; proj.append(img); }
     proj.append(el('span', null, D.project));
@@ -117,7 +119,7 @@ async function recordFlow(page, { base, flow, project, opts, tmp, c }) {
   });
   on('Runtime.exceptionThrown', (p) => problems.push(p.exceptionDetails.exception?.description || p.exceptionDetails.text));
 
-  const q = new URLSearchParams({ present: '1' });
+  const q = new URLSearchParams({ present: '1', bg: opts.background.replace(/^#/, '') });
   if (opts.theme) q.set('theme', opts.theme);
   await send('Page.navigate', { url: `${base}/#/flow/${encodeURIComponent(flow.id)}?${q}` });
 
@@ -130,7 +132,7 @@ async function recordFlow(page, { base, flow, project, opts, tmp, c }) {
   }
   if (!st || !st.ready) throw new FlowFailed(`The flow did not load in 90 s.${problems.length ? ' ' + problems[0] : ''}`);
   if (st.error) throw new FlowFailed(`Step ${st.error.step}: ${st.error.message}`);
-  await evaluate(overlayScript({ card: opts.card, project, flow }));
+  await evaluate(overlayScript({ card: opts.card, project, flow, background: opts.background }));
   await sleep(700); // late fonts and images in the app
 
   await send('Page.startScreencast', { format: 'jpeg', quality: 85, maxWidth: opts.size.w, maxHeight: opts.size.h, everyNthFrame: 1 });
@@ -225,6 +227,7 @@ export async function videoCmd(args, { c, readManifest }) {
     if (!fs.existsSync(path.join(opts.dir, MANIFEST))) throw new Error(`No ${MANIFEST} in ${opts.dir}.`);
     manifest = await readManifest(opts.dir);
   }
+  opts.background ??= parseBackground(manifest.present?.background) || 'dark';
   const project = manifest.name || path.basename(opts.dir);
   let flows;
   if (opts.all) flows = manifest.flows || [];

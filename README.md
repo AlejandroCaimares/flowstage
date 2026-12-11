@@ -99,6 +99,12 @@ Whoever gets it double-clicks **Open on Mac** or **Open on Windows**. That start
 - **Viewers can play and explore, but not edit.** They use Prototype, Canvas, Flow, themes and tweaks; Record, Save as defaults and Retake are hidden.
 - **Comments in a copy** are saved in the viewer's browser. **Download my comments** in the Comments panel saves a file; send it back and run `flowstage comments import <file> --dir my-idea`. Importing the same file twice changes nothing. `--no-comments` leaves your comments out of the copy.
 
+## Present
+
+In Prototype or Flow, press `P` or click **Present**. **Frame** and **No frame** control the device chrome. **Background** offers three solids, four gradients, a custom color, and **Brand** when your project supplies one. Flowstage remembers your choice in this browser. Owners can save the displayed background as the project default. A link with `?present=1&bg=light` or `?present=1&bg=ffde59` opens with that background.
+
+Use `flowstage video order-latte examples/barista --background light` for a recording with a light stage and matching title card. The CLI uses the [project's Present default](docs/manifest.md#present) or Dark when the flag is omitted.
+
 ## Record a video
 
 Press **Record video** in Present (top right, with the present controls) or the round button in the Flow player bar, or `Shift+R` in Prototype or Flow. It records in the browser you're using, with nothing to install:

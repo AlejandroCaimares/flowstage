@@ -1078,24 +1078,90 @@ body.capture .fs-player { display: none !important; }
 
 /* ---------- present: no Flowstage chrome, the device(s) fill the window (app.js setPresent) ---------- */
 .pr-btn svg { display: block; opacity: .85; }
-html.present, html.present body { background: #0d0d10; }
+html.present {
+  --present-bg-dark: #0d0d10;
+  --present-bg-light: #f4f4f6;
+  --present-bg-gray: #2a2a30;
+  --present-bg-dawn: linear-gradient(135deg, #f6e9db, #f1e0e2 52%, #e9deef);
+  --present-bg-mist: linear-gradient(135deg, #edf4f7, #dce8f2 52%, #dfece9);
+  --present-bg-dusk: linear-gradient(135deg, #20243a, #2d2440 52%, #332339);
+  --present-bg-lagoon: linear-gradient(135deg, #182d39, #1e3942 52%, #264640);
+  --present-chrome: #22222a;
+  --present-chrome-ink: #f0f0f4;
+  --present-chrome-sub: #b8b8c4;
+  --present-chrome-hover: #35353f;
+  --present-chrome-edge: #454550;
+  --present-bare-edge: rgba(139, 145, 162, .36);
+  background: var(--present-background, var(--present-bg-dark));
+}
+html.present body { background: transparent; }
+html.present.present-bare .fs-device.bare { box-shadow: none; }
+html.present.present-bare .fs-device.bare .fs-screen {
+  box-shadow: 0 0 0 1px var(--present-bare-edge), 0 13px 28px -15px rgba(0,0,0,.32);
+}
+html.present.present-light-stage:not(.present-bare) .fs-device.desktop {
+  box-shadow: 0 0 0 1px rgba(0,0,0,.12), 0 24px 52px -24px rgba(0,0,0,.37);
+}
 html.present #topbar, html.present #toolbar, html.present #dock, html.present #dock-left, html.present #errors,
 html.present .frame-label, html.present .view-switch, html.present .ds-zoom, html.present .cm-layer, html.present .ds-layer, html.present .cm-pop,
 html.present .mp-cursors, html.present .mp-banner, html.present .mp-chat, html.present .mp-welcome, html.present .pl-panel { display: none !important; }
 html.present .stage { top: 0; left: 0; right: 0; bottom: 0; transition: none; }
 html.present .stage-row { transform: none !important; padding: 24px; } /* a Design zoom waits for the way back */
 html.present .flow-stage { --bar-y: 16px; }
+/* Dim inactive devices without mixing the stage color into the app's colors. */
+html.present .flow-stage .surface { transition: filter .25s; }
+html.present .flow-stage .stage-row:has(.surface.active) .surface:not(.active) { opacity: 1; filter: brightness(.86); }
 /* The player bar and the controls show on mouse move and fade after 2 s idle (html.present-awake). */
 html.present .fs-player { opacity: 0; transform: translate(-50%, 8px); pointer-events: none; }
 html.present.present-awake .fs-player { opacity: 1; transform: translateX(-50%); pointer-events: auto; }
-.present-hud { position: fixed; top: 16px; right: 16px; z-index: 50; display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 12px; background: rgba(24, 24, 30, .86); color: #f0f0f4; backdrop-filter: blur(8px); box-shadow: 0 10px 30px -10px rgba(0,0,0,.5); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.present-hud { position: fixed; top: 16px; right: 16px; z-index: 50; display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 12px; background: var(--present-chrome); color: var(--present-chrome-ink); box-shadow: 0 10px 30px -10px rgba(0,0,0,.5); opacity: 0; pointer-events: none; transition: opacity .2s; }
 html.present-awake .present-hud { opacity: 1; pointer-events: auto; }
 .present-hud .btn { height: 30px; color: inherit; }
 .present-hud .btn.ghost:hover { background: rgba(255,255,255,.1); }
 .present-hud .seg { background: rgba(255,255,255,.08); }
 .present-hud .seg button { color: #b8b8c4; }
 .present-hud .seg button.on { background: rgba(255,255,255,.18); color: #fff; box-shadow: none; }
-.present-hint { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 50; padding: 8px 14px; border-radius: 10px; background: rgba(24, 24, 30, .86); color: #e8e8ee; pointer-events: none; transition: opacity .4s; }
+.present-bg-control { display: flex; }
+.present-bg-trigger { display: flex; align-items: center; gap: 7px; }
+.present-bg-current, .present-bg-fill {
+  display: block; background: var(--swatch); border: 1px solid var(--present-chrome-edge); border-radius: 6px;
+}
+.present-bg-current { width: 15px; height: 15px; }
+.present-bg-panel {
+  position: absolute; right: 0; top: calc(100% + 7px); width: min(310px, calc(100vw - 32px));
+  padding: 10px; background: var(--present-chrome); color: var(--present-chrome-ink);
+  border: 1px solid var(--present-chrome-edge); border-radius: 12px; box-shadow: var(--float-shadow);
+}
+.present-bg-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; }
+.present-bg-preset {
+  display: grid; gap: 4px; text-align: left; font-size: 12px; color: var(--present-chrome-sub); cursor: pointer;
+  padding: 4px; min-width: 0; border: 1px solid transparent; border-radius: 8px; background: transparent;
+}
+.present-bg-preset[hidden] { display: none; }
+.present-bg-preset:hover { background: var(--present-chrome-hover); color: var(--present-chrome-ink); }
+.present-bg-preset[aria-pressed="true"] { color: var(--present-chrome-ink); }
+.present-bg-preset[aria-pressed="true"] .present-bg-fill { outline: 2px solid var(--present-chrome-ink); outline-offset: 1px; }
+.present-bg-fill { height: 31px; }
+.present-bg-custom {
+  display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 8px;
+  border-top: 1px solid var(--present-chrome-edge); margin-top: 8px; padding: 8px 4px 0;
+}
+.present-bg-custom input[type="color"] {
+  width: 31px; height: 29px; padding: 2px; background: var(--present-chrome-hover);
+  border: 1px solid var(--present-chrome-edge); border-radius: 6px; cursor: pointer;
+}
+.present-bg-hex {
+  min-width: 0; height: 29px; padding: 0 7px; border: 1px solid var(--present-chrome-edge); border-radius: 6px;
+  background: var(--present-chrome-hover); color: var(--present-chrome-ink); font-variant-numeric: tabular-nums;
+}
+.present-bg-status { color: var(--present-chrome-sub); margin: 6px 4px 0; font-size: 12px; }
+.present-bg-save { margin: 7px 0 0; width: 100%; border: 1px solid var(--present-chrome-edge); }
+@media (max-width: 440px) {
+  .present-hud { right: 8px; top: 8px; max-width: calc(100vw - 16px); justify-content: flex-end; flex-wrap: wrap; }
+  .present-hud .btn { padding-inline: 7px; }
+  .present-hint { top: 86px; white-space: nowrap; }
+}
+.present-hint { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 50; padding: 8px 14px; border-radius: 10px; background: var(--present-chrome); color: var(--present-chrome-ink); pointer-events: none; transition: opacity .4s; }
 .present-hint.out { opacity: 0; }
 .present-hint kbd { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,.14); }
 @media (prefers-reduced-motion: reduce) { .fs-player, .present-hud, .present-hint { transition: none; } .pl-seg.run::before { animation: none; } }
@@ -1112,7 +1178,7 @@ html.fs-recording .flow-stage .caption { bottom: 24px; } /* no player bar: the c
 .rec-count { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .rec-count b { width: 132px; height: 132px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(18, 18, 24, .78); color: #fff; font: 700 64px/1 ui-sans-serif, -apple-system, Inter, sans-serif; backdrop-filter: blur(8px); animation: rec-pop .7s ease-out both; }
 @keyframes rec-pop { 0% { transform: scale(.7); opacity: 0; } 25% { transform: scale(1); opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; } }
-.rec-live { position: fixed; top: 16px; right: 16px; z-index: 70; display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border-radius: 12px; background: rgba(24, 24, 30, .86); color: #f0f0f4; backdrop-filter: blur(8px); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.rec-live { position: fixed; top: 16px; right: 16px; z-index: 70; display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border-radius: 12px; background: var(--present-chrome); color: var(--present-chrome-ink); opacity: 0; pointer-events: none; transition: opacity .2s; }
 html.present-awake .rec-live { opacity: 1; pointer-events: auto; }
 .rec-live .btn { height: 28px; background: rgba(255,255,255,.14); border-color: transparent; color: #fff; }
 .rec-time { font-variant-numeric: tabular-nums; min-width: 34px; }
