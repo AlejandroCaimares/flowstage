@@ -1090,6 +1090,7 @@ html.present-awake .present-hud { opacity: 1; pointer-events: auto; }
 /* While recording, nothing of Flowstage's own is on screen except the Stop pill, and that only while the mouse moves. */
 html.fs-recording .present-hud, html.fs-recording .fs-player, html.fs-recording .present-hint, html.fs-recording .rec-hint,
 html.fs-recording #toasts .fs-toast:not(.error), html.fs-recording .fs-menu { display: none !important; }
+html.fs-recording .flow-stage .caption { bottom: 24px; } /* no player bar: the caption sits in the room fit() leaves for it */
 .rec-hint { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 70; padding: 10px 16px; border-radius: 10px; background: rgba(24, 24, 30, .92); color: #fff; font-weight: 600; pointer-events: none; }
 .rec-count { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .rec-count b { width: 132px; height: 132px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(18, 18, 24, .78); color: #fff; font: 700 64px/1 ui-sans-serif, -apple-system, Inter, sans-serif; backdrop-filter: blur(8px); animation: rec-pop .7s ease-out both; }

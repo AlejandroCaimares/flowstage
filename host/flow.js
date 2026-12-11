@@ -31,7 +31,10 @@ export function mountFlow(root, ctx, route) {
   let collapsed = !!ctx.prefs.flowsCollapsed;
   side.classList.toggle('gone', collapsed);
   function setCollapsed(v) { collapsed = v; ctx.prefs.flowsCollapsed = v; ctx.savePrefs(); side.classList.toggle('gone', v); ctx.renderTopbar(); paintPlayer(); fit(); }
-  const showPlayer = () => collapsed || ctx.present;
+  // Recording a video (record.js) hides the bar, so the devices get its room back.
+  const showPlayer = () => (collapsed || ctx.present) && !document.documentElement.classList.contains('fs-recording');
+  const onRecording = () => fit();
+  window.addEventListener('fs-recording', onRecording);
 
   if (!flows.length) {
     stageRow.append(h('div', { class: 'cv-empty' }, h('b', null, 'No flows yet'),
@@ -478,7 +481,7 @@ export function mountFlow(root, ctx, route) {
   jumpTo(startStep).then(() => { ready = true; publish(); if (route.params.get('play') === '1') play(); });
 
   return {
-    unmount() { token++; ro.disconnect(); if (window.__fsFlow?.id === flow.id) delete window.__fsFlow; frames.forEach((f) => f.destroy()); },
+    unmount() { token++; ro.disconnect(); window.removeEventListener('fs-recording', onRecording); if (window.__fsFlow?.id === flow.id) delete window.__fsFlow; frames.forEach((f) => f.destroy()); },
     reload() { jumpTo(done); },
     onTheme(theme) { frames.forEach((f) => f.setTheme(theme)); jumpTo(done); },
     onTweak() { jumpTo(done); },

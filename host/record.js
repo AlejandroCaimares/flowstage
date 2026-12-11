@@ -58,6 +58,7 @@ export function createRecorder(ctx) {
     rec = { stream, track, view, enteredPresent, chunks: [], recorder: null, mime: '', started: 0, ended: 0, stopping: false, id: view?.id || ctx.route?.arg || ctx.route?.name || 'prototype' };
     const me = rec;
     root.classList.add('fs-recording');
+    window.dispatchEvent(new Event('fs-recording')); // views re-fit without the player bar
     track.addEventListener('ended', () => stop()); // the browser's own "Stop sharing"
     // Chrome, recording this very tab: crop to the stage, so nothing outside the prototype can get in. Feature-detected.
     try {
@@ -113,6 +114,7 @@ export function createRecorder(ctx) {
     me.stream.getTracks().forEach((t) => t.stop());
     if (rec === me) rec = null;
     document.documentElement.classList.remove('fs-recording');
+    window.dispatchEvent(new Event('fs-recording'));
     live?.remove(); live = null; clearInterval(liveT);
     if (me.enteredPresent && ctx.present) ctx.setPresent(false);
     if (me.discard || !me.recorder || !me.chunks.length) return;
