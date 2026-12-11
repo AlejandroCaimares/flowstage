@@ -21,6 +21,7 @@ import { createDeviceSheet, mountDevice, DEVICE_ICON } from './device.js';
 import { createRecorder } from './record.js';
 import { backgroundCss, backgroundTextColor, presentBackground } from './present-background-core.js';
 import { backgroundControl } from './present-background.js';
+import { createPalette, paletteShortcut } from './palette.js';
 
 const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture, grid: mountGrid, device: mountDevice };
 const $ = (s) => document.querySelector(s);
@@ -99,6 +100,7 @@ function loadPrefs() {
     hideComments: saved.hideComments ?? false, // Shift+C: no comment pins on the screens
     presentBackground: ctx.prefs.presentBackground ?? saved.presentBackground,
     presentFrame: saved.presentFrame ?? true, // Present mode: the device body around the app, or the app alone
+    paletteRecent: saved.paletteRecent,
   };
 }
 function defaultFor(t) {
@@ -280,6 +282,7 @@ function setPresent(on, { fullscreen = true } = {}) {
   on = !!on && PRESENTABLE.includes(current?.name);
   if (on === ctx.present) return;
   if (on) {
+    ctx.palette?.close();
     // Nothing that steals clicks or opens a panel nobody can see: the app stays fully interactive.
     setHand(false); ctx.design?.setOpen(false); ctx.comments?.setPinning(false); ctx.signoff?.close();
     ctx.present = true;
@@ -333,6 +336,7 @@ ctx.setHash = (hash) => {
 
 let current = null;
 function onRoute() {
+  ctx.palette?.close();
   const r = route();
   const same = current && current.name === r.name && current.arg === r.arg && ctx.view?.onParams;
   // ?present=1 opens straight into the present layout. No user gesture here, so no real fullscreen: a hint offers F.
@@ -655,13 +659,20 @@ async function boot() {
   if (ctx.prefs.tweaksOpen) setTweaksOpen(true);
 
   if (!ctx.static) listen();
+  ctx.palette = createPalette(ctx, { setTool, setPresent, canPresent: () => PRESENTABLE.includes(current?.name), hasTweaks });
   window.addEventListener('keydown', (e) => {
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;
-    if (current?.name === 'device') return; // a tablet's keyboard types into the app, never a shortcut
     // A comment popover is open: letters are for it, not shortcuts (C would close it, R reload the app).
     if (document.querySelector('.cm-pop')) return;
     // Recording: Esc or Shift+R stops it (Esc must not leave present mid-take). The result sheet: no shortcuts under it.
     if (ctx.recorder?.sheetOpen() || bgControl?.isOpen()) return;
+    if (paletteShortcut(e)) {
+      if (e.defaultPrevented || e.isComposing || ctx.present || current?.name === 'capture') return;
+      e.preventDefault();
+      if (!e.repeat) { ctx.signoff?.close(); ctx.palette.open(); }
+      return;
+    }
+    if (current?.name === 'device') return; // a tablet's keyboard types into the app, except for the palette chord
     if (e.metaKey || e.ctrlKey) {
       if (!ctx.present && !e.altKey && e.key.toLowerCase() === 'z') ctx.view?.onUndo?.(e);
       else if (!ctx.present) ctx.view?.onModifiedKey?.(e);

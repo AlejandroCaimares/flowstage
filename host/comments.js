@@ -341,6 +341,7 @@ export function createComments(ctx) {
     let info = null;
     const name = nameField();
     const text = h('textarea', { class: 'cm-text', rows: 3 });
+    if (opts.prefill) text.value = opts.prefill;
     const post = h('button', { class: 'btn primary', disabled: true });
     const what = h('div', { class: 'cm-what muted' });
     const title = h('b', { class: 'cm-title' });
@@ -393,7 +394,7 @@ export function createComments(ctx) {
         h('button', { class: 'btn ghost', onclick: closePop }, 'Cancel'), post));
     paint();
     openPop('compose', el, { draft, pin: opts.at || null, scope: scopeKey(anchor) });
-    (name || text).focus();
+    (opts.prefill ? text : name || text).focus();
   }
 
   /** The comment button on a flow step or a flow in the Flows panel: what's there already, and a composer. */
@@ -631,6 +632,9 @@ export function createComments(ctx) {
 
   return {
     load, layer, paint: paintAll, rescale, panel, agentPanel, goTo, closePop, note,
+    composeForAgent(text, anchor) {
+      if (!ctx.static && open && channel === 'agent') compose(null, anchor, null, { at: agentPanel.closest('#agent'), prefill: text });
+    },
     /** For Design mode: a comment by id, whether comments have loaded, send ops, and say where a task went. */
     find: (id) => store.comments.find((c) => c.id === id) || null,
     /** Every comment (the Tweaks panel reads its pending requests from here). */

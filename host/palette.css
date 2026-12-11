@@ -1,0 +1,91 @@
+/* Command palette uses the same surface and dark theme as the floating controls. */
+.palette {
+  position: fixed;
+  inset: clamp(16px, 15vh, 150px) 0 auto;
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - clamp(16px, 15vh, 150px) - 16px);
+  margin: 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--float-shadow);
+  overflow: hidden;
+}
+.palette[open] { display: flex; flex-direction: column; }
+.palette::backdrop { background: color-mix(in srgb, var(--stage) 50%, transparent); }
+.palette-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  color: var(--sub);
+  background: var(--bg2);
+  border-radius: var(--radius);
+  margin: 12px 12px 0;
+}
+.palette-search:focus-within { outline: 1px solid var(--line2); }
+.palette-search svg, .palette-option svg { display: block; }
+.palette-search input {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  border: 0;
+  padding: 0;
+  font-size: 16px;
+  color: var(--text);
+  background: transparent;
+}
+.palette-search input::placeholder { color: var(--sub); }
+.palette-options {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px 12px 0;
+}
+.palette-group + .palette-group { margin-top: 8px; }
+.palette-group-label {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px 4px;
+}
+.palette-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  min-height: 38px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.palette-option[aria-selected="true"] { background: var(--accent-bg); }
+.palette-label, .palette-detail { overflow-wrap: anywhere; }
+.palette-label { flex: 1; font-weight: 500; }
+.palette-detail { color: var(--sub); max-width: 40%; }
+.palette-option mark {
+  background: transparent;
+  color: var(--text);
+  font-weight: 750;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.palette kbd {
+  white-space: nowrap;
+  color: var(--sub);
+  background: var(--bg2);
+  border-radius: calc(var(--radius) / 2);
+  padding: 2px 5px;
+  font: inherit;
+  font-size: 11px;
+}
+.palette-help {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 24px;
+  color: var(--sub);
+  font-size: 11px;
+}
+.palette-empty { color: var(--sub); margin: 16px 24px 0; }

@@ -12,6 +12,11 @@ export function onAnyReady(fn) { readyHooks.add(fn); return () => readyHooks.del
 /** Run fn(frame, msg) for every event from any frame's bridge. */
 export function onAnyEvent(fn) { eventHooks.add(fn); return () => eventHooks.delete(fn); }
 
+export function restoreFrameFocus(iframe) {
+  const frame = [...frames].find((f) => f.iframe === iframe);
+  if (frame?.bridge) frame.rpc('restorePaletteFocus', {}, 1000).catch(() => {});
+}
+
 window.addEventListener('message', (ev) => {
   const m = ev.data;
   if (!m || m.__fs !== 1) return;
@@ -116,7 +121,9 @@ export function createFrame(opts) {
       if (m.event === 'painted') f.painted = true;
       // A shortcut pressed while the app had the keyboard: the host handles it as its own.
       if (m.event === 'hostmove') { window.dispatchEvent(new Event('fs-hostmove')); return; }
-      if (m.event === 'hostkey') window.dispatchEvent(new KeyboardEvent('keydown', { key: m.key, shiftKey: !!m.shift, bubbles: true }));
+      if (m.event === 'hostkey' && (!(m.meta || m.ctrl) || document.activeElement === iframe)) window.dispatchEvent(new KeyboardEvent('keydown', {
+        key: m.key, shiftKey: !!m.shift, metaKey: !!m.meta, ctrlKey: !!m.ctrl, bubbles: true,
+      }));
       if (m.event === 'state') f.state = m.label;
       if (m.event === 'location') f.href = m.href; // where the app is now, from the bridge (cross-origin frames)
       opts.onEvent && opts.onEvent(f, m);

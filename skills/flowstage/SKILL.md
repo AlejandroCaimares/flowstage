@@ -112,6 +112,7 @@ Read the reference before doing any of these:
 
 ## Gotchas
 
+- Cmd/Ctrl+K opens the command palette for screens, sections, flows and actions. A query with no matches can open a prefilled agent draft.
 - Port 5173 is often taken (another dev server may be running there). Always use `{port}` in `app.url`/`app.command`; an app that is "already running" at a fixed port may be someone else's.
 - Flow jumps replay every earlier step instantly, so steps must be deterministic: fixed ids (`#101`), no random data, no real timers that a step depends on. Make timers commands instead (`{ "cmd": "expireOffer" }`).
 - Button tweaks run in ONE frame (the first that registered the command) unless `on`/`everywhere` is set. Commands that write shared state must not run twice.

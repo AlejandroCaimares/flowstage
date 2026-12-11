@@ -379,6 +379,16 @@ export function mountCanvas(root, ctx, route) {
     tx = W / 2 - (r.x + r.w / 2) * z; ty = H / 2 - (r.y + r.h / 2) * z; apply();
     editor.pickScreen(id);
   }
+  /** Zoom to any board item (a sticky, text, image) and select it. */
+  function focusItem(id) {
+    const entry = entries.find(([item]) => item.id === id && !item.hidden);
+    if (!entry) return false;
+    const b = itemBox(entry), W = viewport.clientWidth, H = viewport.clientHeight;
+    z = Math.max(.05, Math.min(1, (W - 240) / b.w, (H - 240) / b.h));
+    tx = W / 2 - (b.x + b.w / 2) * z; ty = H / 2 - (b.y + b.h / 2) * z; apply();
+    editor.pickSection(entry[0]);
+    return true;
+  }
   function focusSection(id) {
     const item = model()?.pages[0].items.find((item) => item.type === 'section' && item.id === id && !item.hidden);
     if (!item) return;
@@ -580,6 +590,8 @@ export function mountCanvas(root, ctx, route) {
     board.classList.toggle('no-notes', !showNotes());
     requestAnimationFrame(drawArrows);
   }, html: icon, 'aria-pressed': String(ctx.prefs[key] !== false) });
+  const arrowsToggle = tgl('Arrows', 'canvasArrows', CV_ICONS.arrows);
+  const notesToggle = tgl('Notes', 'canvasNotes', CV_ICONS.notes);
   // Two floating pieces, so neither runs into the tool bar in the middle: zoom (bottom left), view options (bottom right).
   root.append(
     h('div', { class: 'cv-tools' },
@@ -590,7 +602,7 @@ export function mountCanvas(root, ctx, route) {
       ctx.board.editable() ? h('button', { class: 'btn ghost', title: 'Tidy up the selection, or with nothing selected the whole page (Ctrl+Alt+T)', onclick: tidy }, 'Tidy up') : null,
       sectionNav),
     h('div', { class: 'cv-tools cv-view' },
-      tgl('Arrows', 'canvasArrows', CV_ICONS.arrows), tgl('Notes', 'canvasNotes', CV_ICONS.notes),
+      arrowsToggle, notesToggle,
       pictures && !ctx.static && !ctx.guest ? h('button', { class: 'tb-btn', 'data-tb': 'Retake pictures', 'aria-label': 'Retake pictures', html: CV_ICONS.retake, onclick: () => fetch('__fs/shots/clear', { method: 'POST' }) }) : null,
       h('span', { class: 'sep' }),
       soSummary,
@@ -655,6 +667,7 @@ export function mountCanvas(root, ctx, route) {
       }
     },
     sectionTool: () => ctx.board.editable(),
+    paletteCanvas: { focus, focusItem, hasScreen: (id) => cards.has(id), fit, tidy, toggleNotes: () => notesToggle.click(), toggleArrows: () => arrowsToggle.click() },
     sectionToolOn: editor.drawing,
     annotationToolOn: editor.placement,
     setAnnotationTool: editor.setPlacement,

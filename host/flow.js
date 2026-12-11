@@ -42,7 +42,7 @@ export function mountFlow(root, ctx, route) {
     return { unmount() {} };
   }
 
-  let flow = flows.find((f) => f.id === route.arg) || flows[0];
+  let flow = flows.find((f) => encodeURIComponent(f.id) === route.arg) || flows.find((f) => f.id === route.arg) || flows[0];
   let frames = [];
   let surfaces = [];
   let re = null;

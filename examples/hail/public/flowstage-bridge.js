@@ -423,12 +423,29 @@
     });
   }
 
-  // The host's single-key shortcuts (C comments, T tweaks, D design, R reload, 1-3 views, / chat, Esc, P present, F full screen,
+  // The host's shortcuts (Cmd/Ctrl+K palette, C comments, T tweaks, D design, R reload, 1-3 views, / chat, Esc, P present, F full screen,
   // ← → steps and screens) work while the app has the keyboard too, unless the app is using the key (a text field has focus,
   // or it handled the key itself).
+  var paletteFocus;
+  ops.restorePaletteFocus = function () {
+    var target = paletteFocus;
+    paletteFocus = null;
+    if (target && target.isConnected && target.focus) target.focus({ preventScroll: true });
+  };
   if (inFrame) {
     window.addEventListener('keydown', function (e) {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !e.isTrusted) return;
+      if (e.defaultPrevented || e.altKey || !e.isTrusted) return;
+      if (e.metaKey || e.ctrlKey) {
+        var active = document.activeElement;
+        if (e.shiftKey || e.isComposing || e.key.toLowerCase() !== 'k' ||
+            (active && (active.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)))) return;
+        e.preventDefault();
+        if (!e.repeat) {
+          paletteFocus = active;
+          post({ event: 'hostkey', key: e.key, meta: e.metaKey, ctrl: e.ctrlKey });
+        }
+        return;
+      }
       if (!/^([ctrdpfCTRDPF123/]|Escape|ArrowLeft|ArrowRight)$/.test(e.key)) return;
       if (editable(document.activeElement)) return;
       post({ event: 'hostkey', key: e.key, shift: e.shiftKey });

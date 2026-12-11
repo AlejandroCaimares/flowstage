@@ -1,0 +1,232 @@
+import { h } from './util.js';
+import { closeMenu } from './menu.js';
+import { restoreFrameFocus } from './frame.js';
+import { adoptLayout } from './board-core.js';
+import { sectionTitle } from './section-core.js';
+import { paletteResults, rememberPick } from './palette-core.js';
+import { whereNow } from './tweaks.js';
+
+const SEARCH = '<svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="7" cy="7" r="4.25"/><path d="m10 10 3.5 3.5"/></svg>';
+const canvasLink = (section) => '#/canvas?' + new URLSearchParams({ section });
+
+function screens(ctx) {
+  const focus = ctx.view?.paletteCanvas?.focus;
+  return (ctx.manifest.screens || []).filter(({ id }) => !focus || ctx.view.paletteCanvas.hasScreen(id)).map(({ id, title }) => ({
+    id: 'screen:' + id, group: 'Screens', label: title || id, detail: title && title !== id ? id : '',
+    run: () => focus ? focus(id) : ctx.go('#/prototype?' + new URLSearchParams({ screen: id })),
+  }));
+}
+
+function sections(ctx) {
+  const cfg = ctx.manifest.canvas;
+  if (cfg?.render === 'app') return [];
+  // Use the same generated IDs as Canvas before the board adopts its layout.
+  const board = ctx.board.value() ?? adoptLayout((cfg?.sections || []).map(({ title }) => ({
+    section: { title, x: 0, y: 0, w: 1, h: 1 }, cards: [],
+  })));
+  return (board.pages[0]?.items || []).filter((item) => item.type === 'section' && !item.hidden).map((item) => ({
+    id: 'section:' + item.id, group: 'Sections', label: sectionTitle(item),
+    run: () => {
+      const hash = canvasLink(item.id);
+      ctx.go(hash, location.hash === hash);
+    },
+  }));
+}
+
+function flows(ctx) {
+  return (ctx.manifest.flows || []).map(({ id, title }) => ({
+    id: 'flow:' + id, group: 'Flows', label: title || id,
+    run: () => ctx.go('#/flow/' + encodeURIComponent(id)),
+  }));
+}
+
+const plain = (text) => String(text || '').split('\n').find((line) => line.trim())?.replace(/[*_`#>\[\]]/g, '').trim() || '';
+
+/** Stickies and board text, by what they say. Off the Canvas, picking one opens the Canvas first. */
+function notes(ctx) {
+  if (ctx.manifest.canvas?.render === 'app') return [];
+  const items = (ctx.board.value()?.pages[0]?.items || []).filter((item) => (item.type === 'sticky' || item.type === 'text') && !item.hidden && plain(item.text));
+  return items.map((item) => ({
+    id: 'note:' + item.id, group: item.type === 'sticky' ? 'Stickies' : 'Text', label: plain(item.text).slice(0, 90),
+    run: () => {
+      if (ctx.view?.paletteCanvas?.focusItem(item.id)) return;
+      ctx.go('#/canvas');
+      const until = Date.now() + 3000;
+      const tryFocus = () => { if (!ctx.view?.paletteCanvas?.focusItem(item.id) && Date.now() < until) setTimeout(tryFocus, 100); };
+      setTimeout(tryFocus, 100);
+    },
+  }));
+}
+
+function actions(ctx, { setTool, setPresent, canPresent, hasTweaks }) {
+  const canvas = ctx.view?.paletteCanvas;
+  const editable = canvas && ctx.board.editable();
+  const result = [];
+  const add = (id, label, key, run) => result.push({ id: 'action:' + id, group: 'Actions', label, key, run });
+  if (canvas) {
+    add('fit', 'Fit', 'F', canvas.fit);
+    if (editable) {
+      add('tidy', 'Tidy up', 'Ctrl+Alt+T', canvas.tidy);
+      add('section', 'New section', '', () => setTool('section'));
+      add('sticky', 'New sticky', 'N', () => setTool('sticky'));
+      add('text', 'New text', '', () => setTool('text'));
+    }
+    add('notes', 'Toggle Notes', '', canvas.toggleNotes);
+    add('arrows', 'Toggle Arrows', '', canvas.toggleArrows);
+  }
+  add('prototype', 'Open Prototype', '1', () => ctx.go('#/prototype'));
+  add('canvas', 'Open Canvas', '2', () => ctx.go('#/canvas'));
+  add('flow', 'Open Flow', '3', () => ctx.go('#/flow'));
+  if (canPresent()) add('present', 'Present', 'P', () => setPresent(true));
+  if (ctx.comments) add('comments', 'Comments', 'C', () => setTool('comments'));
+  if (hasTweaks()) add('tweaks', 'Tweaks', 'T', () => setTool('tweaks'));
+  return result;
+}
+
+// Providers return available items with a stable id, group, label, run, and optional detail/key.
+export const paletteProviders = [screens, sections, flows, notes, actions];
+
+function highlighted(text, ranges = []) {
+  const parts = [];
+  let offset = 0;
+  for (const [start, end] of ranges) {
+    parts.push(text.slice(offset, start), h('mark', null, text.slice(start, end)));
+    offset = end;
+  }
+  parts.push(text.slice(offset));
+  return parts;
+}
+
+export function createPalette(ctx, tools) {
+  const input = h('input', {
+    type: 'text', role: 'combobox', 'aria-label': 'Search commands',
+    'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': 'palette-options',
+    placeholder: 'Search screens, sections, flows, and actions', autocomplete: 'off', spellcheck: 'false',
+  });
+  const list = h('div', { id: 'palette-options', class: 'palette-options', role: 'listbox', 'aria-label': 'Results' });
+  const empty = h('p', { class: 'palette-empty', role: 'status', hidden: true }, 'No results');
+  const dialog = h('dialog', { class: 'palette', 'aria-label': 'Command palette' },
+    h('div', { class: 'palette-search' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), input),
+    list, empty,
+    h('div', { class: 'palette-help', 'aria-hidden': 'true' },
+      h('span', null, h('kbd', null, '↑ ↓'), ' Navigate'),
+      h('span', null, h('kbd', null, '↵'), ' Run'),
+      h('span', null, h('kbd', null, 'Esc'), ' Close')));
+  document.body.append(dialog);
+
+  let previousFocus, items, rows = [], active = -1;
+  const isOpen = () => dialog.open;
+  function close(restoreAppFocus = false) {
+    if (!isOpen()) return;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    dialog.close();
+    const returnTo = previousFocus?.isConnected ? previousFocus : document.querySelector('.tabs .on');
+    if (returnTo !== document.activeElement) returnTo?.focus({ preventScroll: true });
+    if (document.activeElement === input) input.blur();
+    if (restoreAppFocus && returnTo?.tagName === 'IFRAME') restoreFrameFocus(returnTo);
+    previousFocus = null;
+  }
+
+  function run(index) {
+    const item = rows[index]?.item;
+    if (!item) return;
+    close();
+    if (!item.transient) {
+      ctx.prefs.paletteRecent = rememberPick(ctx.prefs.paletteRecent, item.id);
+      ctx.savePrefs();
+    }
+    item.run();
+  }
+
+  function activate(index, scroll = true) {
+    rows[active]?.el.setAttribute('aria-selected', 'false');
+    active = Math.min(Math.max(index, 0), rows.length - 1);
+    const el = rows[active]?.el;
+    if (el) {
+      el.setAttribute('aria-selected', 'true');
+      input.setAttribute('aria-activedescendant', el.id);
+      if (scroll) el.scrollIntoView({ block: 'nearest' });
+    } else input.removeAttribute('aria-activedescendant');
+  }
+
+  function render() {
+    const query = input.value.trim();
+    const groups = paletteResults(items, query, ctx.prefs.paletteRecent);
+    if (!groups.length && query && !ctx.static && ctx.comments) {
+      const item = {
+        label: 'Ask the agent: ' + query, icon: ctx.comments.agentIcon, transient: true,
+        run: () => {
+          const { anchor } = whereNow(ctx);
+          tools.setTool('agent');
+          ctx.comments.composeForAgent(query, anchor);
+        },
+      };
+      groups.push({ rows: [{ item }] });
+    }
+
+    rows = [];
+    active = -1;
+    list.replaceChildren(...groups.map(({ label, rows: matches }, groupIndex) => {
+      const headingId = 'palette-group-' + groupIndex;
+      const options = matches.map(({ item, labelRanges, detailRanges }) => {
+        const index = rows.length;
+        const el = h('div', {
+          id: 'palette-option-' + index, class: 'palette-option', role: 'option', 'aria-selected': 'false',
+          onpointermove: () => activate(index, false),
+          onmousedown: (e) => e.preventDefault(),
+          onclick: () => run(index),
+        }, item.icon ? h('span', { html: item.icon, 'aria-hidden': 'true' }) : null,
+        h('span', { class: 'palette-label' }, highlighted(item.label, labelRanges)),
+        item.detail ? h('span', { class: 'palette-detail' }, highlighted(item.detail, detailRanges)) : null,
+        item.key ? h('kbd', null, item.key) : null);
+        rows.push({ item, el });
+        return el;
+      });
+      return label
+        ? h('div', { class: 'palette-group', role: 'group', 'aria-labelledby': headingId },
+          h('div', { class: 'palette-group-label', id: headingId }, label), options)
+        : options[0];
+    }));
+    list.hidden = !rows.length;
+    empty.hidden = !!rows.length;
+    list.scrollTop = 0;
+    activate(0, false);
+  }
+
+  function open() {
+    previousFocus = document.activeElement;
+    closeMenu();
+    items = paletteProviders.flatMap((provider) => provider(ctx, tools));
+    input.value = '';
+    input.setAttribute('aria-expanded', 'true');
+    dialog.showModal();
+    input.focus();
+    render();
+  }
+
+  input.addEventListener('input', render);
+  dialog.addEventListener('cancel', (e) => { e.preventDefault(); close(true); });
+  dialog.addEventListener('click', (e) => { if (e.target === dialog) close(true); });
+  dialog.addEventListener('keydown', (e) => {
+    // This also keeps Escape away from underlying panels with their own handlers.
+    e.stopPropagation();
+    if (e.isComposing || e.keyCode === 229) return;
+    if (paletteShortcut(e) && e.repeat) { e.preventDefault(); return; }
+    if (paletteShortcut(e) || e.key === 'Escape') close(true);
+    else if (e.key === 'Tab') input.focus();
+    else if (e.key === 'Enter') run(active);
+    else if (e.key === 'ArrowDown') activate(active + 1);
+    else if (e.key === 'ArrowUp') activate(active - 1);
+    else if (e.key === 'Home' && !e.shiftKey && !e.metaKey && !e.ctrlKey) activate(0);
+    else if (e.key === 'End' && !e.shiftKey && !e.metaKey && !e.ctrlKey) activate(rows.length - 1);
+    else return;
+    e.preventDefault();
+  });
+
+  return { open, close };
+}
+
+export function paletteShortcut(e) {
+  return (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k';
+}
