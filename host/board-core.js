@@ -47,7 +47,8 @@ export function checkBoard(board, screenIds) {
     if (page.iteration !== undefined) {
       const it = page.iteration;
       if (!object(it) || !id(it.of) || it.of === page.id || !Number.isSafeInteger(it.n) || it.n < 2 ||
-          !['exploring', 'final', 'dropped'].includes(it.status) || (it.promoted !== undefined && typeof it.promoted !== 'boolean')) {
+          !['exploring', 'final', 'dropped'].includes(it.status) || (it.promoted !== undefined && typeof it.promoted !== 'boolean') ||
+          (it.request !== undefined && !id(it.request))) {
         add(at + '.iteration', 'expected a source page id, an iteration number ≥ 2 and an iteration status');
       }
     }

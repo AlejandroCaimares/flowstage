@@ -432,10 +432,11 @@ export function createComments(ctx) {
     reply.addEventListener('input', () => (send1.disabled = !reply.value.trim()));
     reply.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); submit(); } if (e.key === 'Escape') { e.stopPropagation(); closePop(); } });
     send1.addEventListener('click', submit);
+    const variation = c.context?.kind === 'variations';
     const msg = (x, parent) => h('div', { class: 'cm-msg' },
       h('div', { class: 'cm-msg-head' }, h('b', null, x.author || 'Someone'), x.kind === 'agent' ? h('span', { class: 'chip info' }, 'agent') : null, h('span', { class: 'muted' }, ago(x.created)),
         h('div', { class: 'grow' }),
-        backend.mine(x.id, x.author) ? h('button', { class: 'btn icon ghost cm-del', title: parent ? 'Delete reply' : 'Delete comment', html: '&#x2715;',
+        backend.mine(x.id, x.author) && (parent || !variation) ? h('button', { class: 'btn icon ghost cm-del', title: parent ? 'Delete reply' : 'Delete comment', html: '&#x2715;',
           onclick: () => { closePop(); send([parent ? { op: 'delete', id: x.id, parent: c.id, by: x.author } : { op: 'delete', id: c.id, by: x.author }]); } }) : null),
       h('p', null, x.text));
     const now = () => new Date().toISOString();
@@ -446,7 +447,7 @@ export function createComments(ctx) {
         c.task ? taskChip(c) : null,
         h('div', { class: 'grow' }),
         sendable(c) && !accept && !(c.task && c.task.status === 'question') ? h('button', { class: 'btn ghost cm-send', title: c.task ? 'Send this task to your agent now' : 'Make this a task and send it to your agent now', html: SPARK + '<span>Send to agent</span>', onclick: () => sendToAgent([c]) }) : null,
-        accept ? null : h('button', { class: 'btn ghost cm-resolve' + (c.resolved ? ' on' : ''), title: c.resolved ? 'Reopen' : c.task ? 'Close this task without the agent' : 'Resolve',
+        accept || (variation && !c.resolved) ? null : h('button', { class: 'btn ghost cm-resolve' + (c.resolved ? ' on' : ''), title: c.resolved ? 'Reopen' : c.task ? 'Close this task without the agent' : 'Resolve',
           onclick: () => send([{ op: 'resolve', id: c.id, resolved: !c.resolved, by: author() || null, at: now() }, ...(c.task && c.resolved ? [{ op: 'task', id: c.id, status: 'open', by: author() || null, at: now() }] : [])]) }, c.resolved ? 'Reopen' : '✓ Resolve'),
         h('button', { class: 'btn icon ghost', title: 'Close (Esc)', html: '&times;', onclick: closePop })),
       whereLine(c),

@@ -105,6 +105,8 @@ Open **Layers** (L) on the Canvas to add, rename, drag, duplicate, or delete pag
 
 Use **Duplicate as iteration** on a page or through the command palette for selected screens. Review the resulting screens on the Canvas or in Prototype. Pick **Iteration** in Flow to run all devices with that variant. Use `flowstage video <flow-id> [dir] --iteration 2` to record it. When you choose a final version, **Promote to base…** sends a task to your agent. After reviewing the result, **Clean up variants** points the board back to the base screens and moves dropped pages to Archive. See the [manifest guide](docs/manifest.md#pages-and-iterations).
 
+On a Canvas card or Prototype label, open **Screen actions → Make variations…**. You can also find **Make variations** in the command palette. Give the agent a direction, choose two to four versions, and select what to keep. Flowstage opens an iteration page with the versions side by side and sends one task through `flowstage tasks`. While it is pending, use **Cancel request** on a card or in the page menu to remove the task, page and placeholder screens.
+
 ## Present
 
 In Prototype or Flow, press `P` or click **Present**. **Frame** and **No frame** control the device chrome. **Background** offers three solids, four gradients, a custom color, and **Brand** when your project supplies one. Flowstage remembers your choice in this browser. Owners can save the displayed background as the project default. A link with `?present=1&bg=light` or `?present=1&bg=ffde59` opens with that background.
@@ -190,6 +192,8 @@ Press `D`. **Layers** opens on the left (the selected screen's layer tree, like 
 ## Keys
 
 `Cmd/Ctrl+K` opens the command palette. Search screens, sections, flows, or actions. Use the arrow keys to choose, Enter to run, and Esc to return to where you were. A query with no matches can open a prefilled agent draft on a live project.
+
+In **Make variations**, `Enter` sends the direction, `Shift+Enter` starts a new line, and `Esc` closes the dialog.
 
 `1` `2` `3` switch tabs · `D` Design · `+` `-` `0` zoom (Prototype and Flow) · `C` Comments · `T` Tweaks · `/` cursor chat · `R` reload frames · Flow: `Space` play/pause, `←` `→` step, `Home` restart, `S` hides the Flows panel (a player bar takes its place on stage) · `P` Present (Prototype and Flow): full screen, no chrome, `←` `→` walk the screens or steps, `F` full screen again, `Esc` leaves · `Shift+R` record a video (Prototype and Flow; `Esc` or `Shift+R` stops) · Canvas: `F` fit, `+` `-` zoom, `V` select, `H` hand tool, `Space` + drag or middle-button drag to pan, double-click a screen to open it in Prototype.
 

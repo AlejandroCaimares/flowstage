@@ -83,28 +83,32 @@ export function createBoardStore(ctx) {
     changed();
   }
 
-  async function variants(previous, request) {
+  async function variants(previous, request, onError = (message) => ctx.toast(message, 'error')) {
     if (!editable() || held || saving) {
-      ctx.toast('Wait for the board to finish saving, then try again.');
+      onError('Wait for the board to finish saving, then try again.');
       return;
     }
     const snapshot = current;
     await flush();
-    if (current !== snapshot || dirty || saving || !editable()) return;
+    if (current !== snapshot || dirty || saving || !editable()) {
+      onError('The board changed or could not save. Try again.');
+      return;
+    }
     writingVariants = true;
     try {
-      const res = await fetch('__fs/variants', { method: 'POST', body: JSON.stringify({
+      const variations = request.action.endsWith('-variations');
+      const res = await fetch(variations ? '__fs/variations' : '__fs/variants', { method: 'POST', body: JSON.stringify({
         ...request, base, ...(base === null && { board: previous }),
       }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not save the iteration.');
-      if (request.action === 'cleanup') history.clear();
+      if (variations || request.action === 'cleanup') history.clear();
       else history.record(previous);
       current = data.board;
       base = data.base;
       return data.page;
     } catch (err) {
-      if (err.message) ctx.toast(err.message, 'error');
+      onError(err.message || 'Could not save the iteration.');
     } finally {
       writingVariants = false;
       if (refreshWanted) void refresh();

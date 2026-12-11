@@ -1,4 +1,6 @@
 import { h } from './util.js';
+import { confirmVariationCancellation } from './variations.js';
+import { pendingVariation } from './variations-core.js';
 import { closeMenu, menu } from './menu.js';
 import { updateBoardItems } from './board-core.js';
 import { newId } from './comments-core.js';
@@ -124,7 +126,8 @@ export function createPages(ctx, opts) {
     };
     if (index > 0) add('Move up', () => move(group[index - 1], false));
     if (index + 1 < group.length) add('Move down', () => move(group[index + 1], true));
-    if (page.iteration && !page.iteration.promoted && !page.archived) {
+    const request = ctx.comments.all().find((c) => c.id === page.iteration?.request && pendingVariation(c));
+    if (page.iteration && !page.iteration.promoted && !page.archived && !request) {
       const status = (value) => {
         const before = opts.model();
         const live = getPage(page.id);
@@ -146,7 +149,8 @@ export function createPages(ctx, opts) {
           'Send to agent', () => promote(page, plan)));
       }
     }
-    if (board.pages.length > 1) add('Delete…', () => {
+    if (request) add('Cancel request…', () => confirmVariationCancellation(ctx, request, opts.model));
+    else if (board.pages.length > 1) add('Delete…', () => {
       const count = getPage(page.id)?.items.length ?? 0;
       confirm('Delete this page?', `“${page.name}” and its ${count} board ${count === 1 ? 'item' : 'items'} will be removed.`, 'Delete page', () => {
         const before = opts.model();

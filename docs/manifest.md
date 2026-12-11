@@ -202,6 +202,9 @@ Pages are at the top of **Layers** (L). Use **+** to add a page, double-click to
 
 **Duplicate as iteration** in the page menu copies its layout with new variant screens. The command palette action copies only the selected screens when there is a selection, with the sections they are in and whatever else sits inside those sections. Other sections and loose items stay behind. Connectors come along when all their ends do. Flowstage assigns the next available variant number for each base screen. A page’s `iteration` records its source page ID in `of`, its own number in `n`, and its `status` as `exploring`, `final`, or `dropped`.
 
+**Make variations** creates two to four entries for the same base screen and places them in a section named for the brief. A page created this way has an optional `iteration.request` field containing the comment ID in `comments.json`. That task has `context.kind: "variations"` and records the page, base screen and path, brief, keep options, generated IDs and numbers, and available source hints. Cancelling a pending request removes the entries, page and task.
+
+
 **Mark final** drops the other open iterations from the same source. **Promote to base…** sends one task asking the agent to make the chosen versions the defaults. Open **View promotion task** and accept the agent’s result with **Looks good**. Then **Clean up variants** removes the retired screen entries, points their placements back to the base screens, and puts dropped pages under **Archive**. Their layouts stay on the board. The final page records `iteration.promoted: true`, and pages under Archive have `archived: true`.
 
 #### Sections

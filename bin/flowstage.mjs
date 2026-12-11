@@ -26,6 +26,7 @@ import { checkGrids } from '../host/grid-core.js';
 import { BOARD_FILE } from '../host/board-core.js';
 import { readBoard, saveBoard } from './board.mjs';
 import { saveVariants } from './variants.mjs';
+import { saveVariations } from './variations.mjs';
 import { checkVariants } from '../host/variants-core.js';
 import { BOARD_ASSETS } from '../host/annotation-core.js';
 import { boardAssetFile, checkAssets, saveAsset, SVG_CSP } from './assets.mjs';
@@ -344,7 +345,7 @@ async function dev(args) {
       if (gate(req, res, u)) return;
       if (!local) {
         // Guests look and comment; only this machine writes the project.
-        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes', '/__fs/variants'].includes(p)) {
+        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes', '/__fs/variants', '/__fs/variations'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
         }
       }
@@ -515,6 +516,16 @@ async function dev(args) {
         try { body = JSON.parse(await readBody(req)); } catch {}
         const comments = body?.action === 'cleanup' ? (await readComments(dir)).comments : [];
         const { status, ...result } = saveVariants(dir, MANIFEST, body, comments);
+        res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify(result));
+      }
+      if (req.method === 'POST' && p === '/__fs/variations') {
+        let body;
+        try { body = JSON.parse(await readBody(req)); } catch {}
+        const run = commentsQueue.then(() => saveVariations(dir, MANIFEST, COMMENTS, body));
+        commentsQueue = run.catch(() => {});
+        const { status, ...result } = await run;
+        if (status === 200) { commentsWrote = Date.now(); broadcast('comments'); }
         res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(result));
       }

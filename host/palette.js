@@ -5,6 +5,7 @@ import { canvasPageHash } from './pages-core.js';
 import { adoptLayout, openPage } from './board-core.js';
 import { sectionTitle } from './section-core.js';
 import { paletteResults, rememberPick } from './palette-core.js';
+import { canMakeVariations, openVariations } from './variations.js';
 import { whereNow } from './tweaks.js';
 
 const SEARCH = '<svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="7" cy="7" r="4.25"/><path d="m10 10 3.5 3.5"/></svg>';
@@ -81,6 +82,11 @@ function actions(ctx, { setTool, setPresent, canPresent, hasTweaks }) {
     add('notes', 'Toggle Notes', '', canvas.toggleNotes);
     add('arrows', 'Toggle Arrows', '', canvas.toggleArrows);
   }
+  const target = canMakeVariations(ctx) && ctx.view?.variationTarget?.();
+  if (target?.screen) result.push({
+    id: 'action:variations', group: 'Actions', label: 'Make variations…',
+    detail: target.screen.title || target.screen.id, run: () => openVariations(ctx, target),
+  });
   add('prototype', 'Open Prototype', '1', () => ctx.go('#/prototype'));
   add('canvas', 'Open Canvas', '2', () => ctx.go('#/canvas'));
   add('flow', 'Open Flow', '3', () => ctx.go('#/flow'));

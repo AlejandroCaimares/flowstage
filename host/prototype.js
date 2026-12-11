@@ -1,6 +1,7 @@
 // Prototype: the live app in its device(s). States list on the left, Record to turn clicks into a flow.
 import { h, md, fitScale } from './util.js';
 import { menu } from './menu.js';
+import { variationMenu } from './variations.js';
 import { createFrame, scaled } from './frame.js';
 import { applyOrder, reorderable } from './reorder.js';
 import { gridHash } from './grid-core.js';
@@ -261,6 +262,7 @@ export function mountPrototype(root, ctx, route) {
         f.state ? h('span', { class: 'state' }, f.state) : null,
         gridBtn(f),
         signoffPill(f),
+        !recording && !ctx.deviceMode ? variationMenu(ctx, { screen: screenOf(f), frame: f }) : null,
         c.left, c.right,
       ].filter(Boolean));
     });
@@ -468,6 +470,11 @@ export function mountPrototype(root, ctx, route) {
         f.env = envFor(f);
         return f.rpc('tweak', { key, value }).catch(() => {});
       }));
+    },
+    variationTarget() {
+      if (recording || ctx.deviceMode) return null;
+      const frame = frames.find((f) => selected && screenOf(f)?.id === selected) || frames.find((f) => screenOf(f));
+      return frame ? { screen: screenOf(frame), frame } : null;
     },
     onParams(p) { applyParams(p); },
     onComments() { if (!recording) paintSide(); paintLabels(); },

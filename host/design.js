@@ -1096,6 +1096,7 @@ export function createDesign(ctx) {
 
   paintPanel();
   return {
+    sourceHint: (frame) => frame && sel?.L.f === frame ? sel.snap.source : null,
     load, layer, setOpen, toggle: () => setOpen(!open), isOpen: () => open, panel, layersPanel: layersEl,
     /** For the Canvas Layers panel: a live screen's layer tree (null when it can't be read), and its kind icons. */
     async screenTree(f, { open: openIds = [], closed = [] } = {}) {

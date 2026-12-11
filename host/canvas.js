@@ -1,4 +1,5 @@
 import { createPages } from './pages.js';
+import { paintVariationCard, variationMenu } from './variations.js';
 import { canvasPageHash } from './pages-core.js';
 // Canvas: every screen as a frozen live frame on a pan/zoom board, notes under each, arrows from touch points.
 import { h, md, esc, debounce } from './util.js';
@@ -149,7 +150,8 @@ export function mountCanvas(root, ctx, route) {
             e.stopPropagation();
             const r = await fetch('__fs/cover', { method: 'POST', body: JSON.stringify({ screen: id }) }).then((x) => x.json()).catch(() => ({}));
             ctx.toast(r.ok ? `“${sc.title || id}” is the cover now` : r.error || 'Could not set the cover', r.ok ? 'info' : 'error');
-          } }, 'Set as cover')) : null),
+          } }, 'Set as cover')) : null,
+        variationMenu(ctx, { screen: sc, frame: f, board: model, get page() { return pageId; } })),
       frameBox,
       notesEl(sc));
     // Designing, a click selects layers (on the screen) and never leaves the Canvas.
@@ -301,6 +303,7 @@ export function mountCanvas(root, ctx, route) {
     } else {
       const data = model();
       const page = pageOf(data);
+      board.classList.toggle('cv-variation-page', !!page.iteration?.request);
       const unplaced = unplacedOn(data, page);
       connectors = page.items.filter((item) => item.type === 'connector');
       const items = [...page.items.filter((item) => item.type !== 'connector'), ...unplaced];
@@ -541,9 +544,10 @@ export function mountCanvas(root, ctx, route) {
     const inL = parseFloat(css.getPropertyValue('--dock-l')) || 0, inR = parseFloat(css.getPropertyValue('--dock-w')) || 0;
     const W = viewport.clientWidth - inL - inR, H = viewport.clientHeight;
     const { left, top, w, h } = sizeBoard();
-    z = Math.min(1, (W - 80) / w, (H - 80) / h);
+    const topPad = pageOf(model())?.iteration?.request ? 76 : 40;
+    z = Math.min(1, (W - 80) / w, (H - topPad - 40) / h);
     if (savedLayout) z = Math.max(.05, z);
-    tx = inL + (W - w * z) / 2 - left * z; ty = Math.max(40, (H - h * z) / 2) - top * z; apply();
+    tx = inL + (W - w * z) / 2 - left * z; ty = Math.max(topPad, (H - h * z) / 2) - top * z; apply();
   }
   /** Tidy up: the selection (2+ items) in even rows, or with nothing selected the whole page (sections stacked, members in rows). */
   function tidy() {
@@ -750,7 +754,18 @@ export function mountCanvas(root, ctx, route) {
 
   // ---------- review status: a pill on each card, the summary in the tool bar narrows the board to one status ----------
   const soSummary = h('span', { class: 'so-slot so-tools' });
+  function paintVariations() {
+    const tasks = new Map();
+    const request = pageOf(model())?.iteration?.request;
+    const task = request && ctx.comments.all().find((c) => c.id === request && c.context?.kind === 'variations' && c.context.page === pageId);
+    if (Array.isArray(task?.context.variants)) {
+      for (const { id } of task.context.variants) tasks.set(id, task);
+    }
+    for (const entry of activeCards) paintVariationCard(ctx, entry, tasks.get(entry.screen.id), model);
+  }
+
   function paintSignoff() {
+    paintVariations();
     if (!ctx.signoff) return;
     for (const c of activeCards) {
       const id = c.screen.id;
@@ -918,6 +933,10 @@ export function mountCanvas(root, ctx, route) {
         e.preventDefault();
         tidy();
       }
+    },
+    variationTarget() {
+      const entry = cards.get(editor.selected()) || activeCards[0];
+      return entry ? { screen: entry.screen, frame: entry.frame, board: model, page: pageId } : null;
     },
     sectionTool: () => ctx.board.editable(),
     paletteCanvas: { focus, focusItem, hasScreen: (id) => cards.has(id), fit, tidy, toggleNotes: () => notesToggle.click(), toggleArrows: () => arrowsToggle.click(), duplicateIteration: () => pages.duplicateIteration(), page: () => pageId },
