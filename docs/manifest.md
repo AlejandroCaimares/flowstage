@@ -196,6 +196,8 @@ Each cell is the screen with its own `tweaks` and the cell's values on top (the 
 - `hold`: ms the step stays on screen at 1× (default `flowDefaults.hold`, else 1800).
 - `who` labels the actor (Customer, Barista, Dispatch, System, Agent).
 
+`flowstage video <id> [dir]` records a flow as a video (`--format mp4|webm|gif`, `--size 1920x1080`, `--speed 2`, `--theme dark`, `--no-card`, `--all`); each step's `title` becomes a chapter of the MP4, and the flow's `title` and `blurb` open it on a title card. It plays `#/flow/<id>?present=1` (add `&theme=dark` for a theme) and reads the player's state from `window.__fsFlow` (`{ id, total, done, busy, playing, ready, ended, error: { step, message }, starts, play() }`; a `fs-flow` event on `window` carries each change), which any script driving the host headless can use too.
+
 ### Actions
 
 | action | does |

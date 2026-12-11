@@ -51,6 +51,17 @@ export function mountFlow(root, ctx, route) {
   let flowTweaks = {};
   const open = new Set([flow.id]);
 
+  // window.__fsFlow: the player's state for scripts that drive the host headless (flowstage video).
+  // { id, total, done, busy, playing, ready, ended, error: { step, message } | null, starts: [Date.now() each step began
+  // while playing], play() }. A "fs-flow" event on window carries the same object each time it changes.
+  let failed = null, ready = false, starts = [];
+  function publish() {
+    const state = { id: flow.id, total: flow.steps.length, done, busy, playing, ready, ended: ready && !playing && busy < 0 && done >= flow.steps.length,
+      error: failed, starts: [...starts], play: () => { failed = null; starts = []; play(); } };
+    window.__fsFlow = state;
+    window.dispatchEvent(new CustomEvent('fs-flow', { detail: state }));
+  }
+
   const speed = () => ctx.prefs.speed || 1;
   const holdOf = (st) => (st.hold ?? m.flowDefaults?.hold ?? 1800) / speed();
 
@@ -248,7 +259,9 @@ export function mountFlow(root, ctx, route) {
 
   async function runStep(i, animate, tk) {
     const st = flow.steps[i];
-    busy = i; paintSide(); paintCaption();
+    busy = i;
+    if (animate && playing) starts[i] = Date.now();
+    paintSide(); paintCaption(); publish();
     for (const a of actionsOf(st)) await act(a, st, animate, tk);
     busy = -1;
   }
@@ -300,14 +313,16 @@ export function mountFlow(root, ctx, route) {
   function fail(e) {
     console.error(e);
     ctx.toast(`Step ${busy + 1}: ${e.message}`, 'error', 6000);
+    failed = { step: busy + 1, message: String(e && e.message || e) };
     busy = -1;
+    publish();
   }
 
   async function select(f, { autoplay = false, step = 0 } = {}) {
     token++;
     playing = false;
     const rebuild = JSON.stringify(surfaceDefs(f)) !== JSON.stringify(surfaceDefs(flow)) || !frames.length;
-    flow = f; open.add(f.id); done = 0;
+    flow = f; open.add(f.id); done = 0; failed = null; starts = [];
     syncHash();
     if (rebuild) build();
     paint();
@@ -325,7 +340,7 @@ export function mountFlow(root, ctx, route) {
     ctx.setHash(`#/flow/${encodeURIComponent(flow.id)}${q.toString() ? '?' + q : ''}`);
   }
 
-  function paint() { paintSide(); paintCaption(); paintLabels(); syncHash(); ctx.comments.paint(); }
+  function paint() { paintSide(); paintCaption(); paintLabels(); syncHash(); ctx.comments.paint(); publish(); }
 
   function paintCaption() {
     const i = busy >= 0 ? busy : done - 1;
@@ -459,10 +474,10 @@ export function mountFlow(root, ctx, route) {
   paint();
   const startStep = Number(route.params.get('step') || 0);
   if (route.params.get('speed')) ctx.prefs.speed = Number(route.params.get('speed'));
-  jumpTo(startStep).then(() => { if (route.params.get('play') === '1') play(); });
+  jumpTo(startStep).then(() => { ready = true; publish(); if (route.params.get('play') === '1') play(); });
 
   return {
-    unmount() { token++; ro.disconnect(); frames.forEach((f) => f.destroy()); },
+    unmount() { token++; ro.disconnect(); if (window.__fsFlow?.id === flow.id) delete window.__fsFlow; frames.forEach((f) => f.destroy()); },
     reload() { jumpTo(done); },
     onTheme(theme) { frames.forEach((f) => f.setTheme(theme)); jumpTo(done); },
     onTweak() { jumpTo(done); },

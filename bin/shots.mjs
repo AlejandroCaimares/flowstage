@@ -3,12 +3,9 @@
 // the canvas shows pictures and pans smoothly; double-click still opens the live app.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+import { launchChrome, connect, sleep } from './cdp.mjs';
 
 export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, timeout = 60000 }) {
   let browser = null;
@@ -21,19 +18,9 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     if (browser) return browser;
     if (launching) return launching;
     launching = (async () => {
-      const port = 9800 + Math.floor(Math.random() * 150);
-      const profile = await fsp.mkdtemp(path.join(os.tmpdir(), 'flowstage-shots-'));
-      const proc = spawn(chrome, [
-        '--headless=new', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--mute-audio',
-        '--use-angle=swiftshader', '--enable-unsafe-swiftshader', `--remote-debugging-port=${port}`,
-        `--user-data-dir=${profile}`, 'about:blank',
-      ], { stdio: 'ignore' });
-      proc.on('exit', () => { if (browser && browser.proc === proc) browser = null; });
-      for (let i = 0; i < 80; i++) {
-        try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) break; } catch {}
-        await sleep(150);
-      }
-      browser = { proc, port, profile };
+      const b = await launchChrome(chrome, { prefix: 'flowstage-shots-', basePort: 9800 });
+      b.proc.on('exit', () => { if (browser && browser.proc === b.proc) browser = null; });
+      browser = b;
       return browser;
     })();
     try { return await launching; } finally { launching = null; }
@@ -41,8 +28,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
 
   function stop() {
     if (!browser) return;
-    try { browser.proc.kill('SIGKILL'); } catch {}
-    fs.rm(browser.profile, { recursive: true, force: true }, () => {});
+    browser.close();
     browser = null;
   }
 
@@ -50,12 +36,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     const b = await launch();
     const url = `${hostUrl()}/#/capture?screen=${encodeURIComponent(screenId)}&theme=${encodeURIComponent(theme)}&tweaks=${encodeURIComponent(JSON.stringify(tweaks || {}))}${over ? `&over=${encodeURIComponent(JSON.stringify(over))}` : ''}`;
     const t = await (await fetch(`http://127.0.0.1:${b.port}/json/new?about:blank`, { method: 'PUT' })).json();
-    const ws = new WebSocket(t.webSocketDebuggerUrl);
-    await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
-    let id = 0;
-    const waiting = new Map();
-    ws.onmessage = (ev) => { const m = JSON.parse(ev.data); if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); } };
-    const send = (method, params = {}) => new Promise((r) => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+    const { send, close } = await connect(t.webSocketDebuggerUrl);
     try {
       await send('Emulation.setDeviceMetricsOverride', { width: 2400, height: 2400, deviceScaleFactor: 2, mobile: false });
       await send('Page.navigate', { url });
@@ -74,7 +55,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       await fsp.writeFile(file.replace(/\.png$/, '.json'), JSON.stringify({ rects: cap.rects || {}, targets: cap.targets || null, w: cap.rect.w, h: cap.rect.h }));
       await fsp.writeFile(file, Buffer.from(s.result.data, 'base64'));
     } finally {
-      try { ws.close(); } catch {}
+      close();
       fetch(`http://127.0.0.1:${b.port}/json/close/${t.id}`).catch(() => {});
     }
   }

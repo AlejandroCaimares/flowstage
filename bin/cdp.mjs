@@ -1,0 +1,77 @@
+// Headless Chrome over the DevTools protocol, shared by `flowstage shot`, `flowstage video` and canvas pictures.
+// Real time only: virtual time stalls on the dev server's live-reload stream and breaks frames and network.
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Start a headless Chromium with a throwaway profile. Resolves once its DevTools endpoint answers.
+ * Returns { proc, port, profile, close() }; close() kills it and removes the profile (retrying while Chrome lets go of it).
+ */
+export async function launchChrome(chrome, { size, prefix = 'flowstage-chrome-', basePort = 9300, args = [] } = {}) {
+  const port = basePort + Math.floor(Math.random() * 500);
+  const profile = await fsp.mkdtemp(path.join(os.tmpdir(), prefix));
+  const proc = spawn(chrome, [
+    '--headless=new', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--mute-audio',
+    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', `--remote-debugging-port=${port}`,
+    `--user-data-dir=${profile}`, ...(size ? [`--window-size=${size.w},${size.h}`] : []), ...args, 'about:blank',
+  ], { stdio: 'ignore' });
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    const gone = proc.exitCode !== null || proc.signalCode !== null ? Promise.resolve() : new Promise((r) => proc.once('exit', r));
+    try { proc.kill('SIGKILL'); } catch {}
+    await Promise.race([gone, sleep(3000)]);
+    // Chrome's helpers can still be writing to the profile for a moment after the main process exits.
+    await fsp.rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }).catch(() => {});
+  };
+  for (let i = 0; i < 80; i++) {
+    if (proc.exitCode !== null) break;
+    try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) return { proc, port, profile, close }; } catch {}
+    await sleep(150);
+  }
+  await close();
+  throw new Error('Chrome did not start');
+}
+
+/** The first page target of a launched Chrome (the about:blank it opened with). */
+export async function firstPage(port) {
+  for (let i = 0; i < 60; i++) {
+    try {
+      const page = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page');
+      if (page) return page;
+    } catch {}
+    await sleep(150);
+  }
+  throw new Error('Chrome did not open a page');
+}
+
+/**
+ * A DevTools session on one target. send(method, params) resolves with the reply ({ result } or { error });
+ * on(method, fn) receives events; evaluate(expr) returns the value of an expression (promises awaited).
+ */
+export async function connect(wsUrl) {
+  const ws = new WebSocket(wsUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('Could not connect to Chrome')); });
+  let id = 0;
+  const waiting = new Map();
+  const handlers = new Map();
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); return; }
+    if (m.method) for (const fn of handlers.get(m.method) || []) fn(m.params);
+  };
+  ws.onclose = () => { for (const r of waiting.values()) r({ error: { message: 'connection closed' } }); waiting.clear(); };
+  const send = (method, params = {}) => new Promise((r) => {
+    if (ws.readyState !== WebSocket.OPEN) return r({ error: { message: 'connection closed' } });
+    const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params }));
+  });
+  const on = (method, fn) => { if (!handlers.has(method)) handlers.set(method, []); handlers.get(method).push(fn); };
+  const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.result?.value;
+  return { send, on, evaluate, close: () => { try { ws.close(); } catch {} } };
+}
+

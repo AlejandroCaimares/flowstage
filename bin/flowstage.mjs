@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
+import { launchChrome, firstPage, connect } from './cdp.mjs';
+import { videoCmd } from './video-cmd.mjs';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
 import { publishCmd, unpublishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
 import { addProject, ensureLocationFor } from './projects.mjs';
@@ -673,7 +675,9 @@ async function dev(args) {
   const hostUrl = `http://localhost:${port}`;
   // Agents' commands (flowstage who/go/point/comment/watch) find this server here.
   const serverFile = path.join(assetsDir, 'server.json');
-  const writeServerFile = () => { try { fs.mkdirSync(assetsDir, { recursive: true }); fs.writeFileSync(serverFile, JSON.stringify({ url: hostUrl, port, pid: process.pid, hosting, id: saved?.id || null }) + '\n'); } catch {} };
+  // FLOWSTAGE_ISOLATED=1 (flowstage video's own server): no server.json, so agents keep finding the real dev server.
+  const isolated = process.env.FLOWSTAGE_ISOLATED === '1';
+  const writeServerFile = () => { if (isolated) return; try { fs.mkdirSync(assetsDir, { recursive: true }); fs.writeFileSync(serverFile, JSON.stringify({ url: hostUrl, port, pid: process.pid, hosting, id: saved?.id || null }) + '\n'); } catch {} };
   writeServerFile();
 
   /** The app's dev server for guests, on a port of its own (only for an app.url on this machine's localhost). */
@@ -725,8 +729,7 @@ async function dev(args) {
     const live = Object.entries(rec.sites || {}).filter(([, x]) => x.live && x.url).map(([k]) => k);
     if (live.length) console.log(c.dim(`  comments from your published links come in every 2 min (${live.join(', ')})`));
   }).catch(() => {});
-  syncNow();
-  setInterval(syncNow, 120000).unref();
+  if (!isolated) { syncNow(); setInterval(syncNow, 120000).unref(); }
   const chromePath = findChrome();
   if (chromePath) {
     shooter = createShooter({ chrome: chromePath, hostUrl: () => hostUrl, cacheDir: path.join(assetsDir, 'shots'), concurrency: manifest.canvas?.concurrency || 3 });
@@ -940,33 +943,14 @@ async function shot(args) {
   const out = path.resolve(args.out || 'flowstage-shot.png');
   const [w, h] = String(args.size || '1600x1000').split('x').map(Number);
   const wait = Number(args.wait || 5000);
-  const port = 9300 + Math.floor(Math.random() * 500);
-  const profile = await fsp.mkdtemp(path.join((await import('node:os')).tmpdir(), 'flowstage-chrome-'));
-  const proc = spawn(chrome, [
-    '--headless=new', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--mute-audio',
-    '--use-angle=swiftshader', '--enable-unsafe-swiftshader', `--remote-debugging-port=${port}`,
-    `--user-data-dir=${profile}`, `--window-size=${w},${h}`, 'about:blank',
-  ], { stdio: 'ignore' });
-  const kill = () => { try { proc.kill('SIGKILL'); } catch {} fs.rm(profile, { recursive: true, force: true }, () => {}); };
+  const browser = await launchChrome(chrome, { size: { w, h } });
   try {
-    let list;
-    for (let i = 0; i < 60; i++) {
-      try { list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); if (list.find((t) => t.type === 'page')) break; } catch {}
-      await new Promise((r) => setTimeout(r, 150));
-    }
-    const page = list && list.find((t) => t.type === 'page');
-    if (!page) throw new Error('Chrome did not start');
-    const ws = new WebSocket(page.webSocketDebuggerUrl);
-    await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
-    let id = 0; const waiting = new Map(); const problems = [];
-    ws.onmessage = (ev) => {
-      const m = JSON.parse(ev.data);
-      if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); return; }
-      if (m.method === 'Runtime.exceptionThrown') problems.push('exception: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
-      if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type)) problems.push(`console.${m.params.type}: ` + m.params.args.map((a) => a.value ?? a.description).join(' '));
-      if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') problems.push('log: ' + m.params.entry.text + (m.params.entry.url ? ` (${m.params.entry.url})` : ''));
-    };
-    const send = (method, params = {}) => new Promise((r) => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+    const page = await firstPage(browser.port);
+    const { send, on, close } = await connect(page.webSocketDebuggerUrl);
+    const problems = [];
+    on('Runtime.exceptionThrown', (p) => problems.push('exception: ' + (p.exceptionDetails.exception?.description || p.exceptionDetails.text)));
+    on('Runtime.consoleAPICalled', (p) => { if (['error', 'warning'].includes(p.type)) problems.push(`console.${p.type}: ` + p.args.map((a) => a.value ?? a.description).join(' ')); });
+    on('Log.entryAdded', (p) => { if (p.entry.level === 'error') problems.push('log: ' + p.entry.text + (p.entry.url ? ` (${p.entry.url})` : '')); });
     await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: Number(args.scale || 1), mobile: false });
     await send('Page.navigate', { url: target });
@@ -993,10 +977,10 @@ async function shot(args) {
     }
     const shotRes = await send('Page.captureScreenshot', { format: 'png' });
     await fsp.writeFile(out, Buffer.from(shotRes.result.data, 'base64'));
-    ws.close();
+    close();
     console.log(out);
     if (problems.length) { console.log(c.yellow(`${problems.length} console problem(s):`)); [...new Set(problems)].slice(0, 30).forEach((p) => console.log('  ' + p)); }
-  } finally { kill(); }
+  } finally { await browser.close(); }
 }
 
 // ---------- export: a shared copy as plain files ----------
@@ -1768,6 +1752,10 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       The folder this Flowstage runs from (docs/manifest.md, examples/ are in it) · its version.
   flowstage shot [#/canvas | #/flow/<id>?step=3 | url] [--out file.png] [--size 1600x1000] [--wait 5000] [--clicks x,y;x,y] [--hover selector] [--eval js]
       Screenshot the running host in headless Chrome (real time) and list console errors.
+  flowstage video <flow-id> [dir] [--out file] [--size 1920x1080] [--format mp4|webm|gif] [--speed 1] [--theme light|dark] [--no-card] [--port <n>] [--all]
+      Record a flow as a video for people who won't open Flowstage: headless Chrome plays it in Present, ffmpeg encodes it
+      (mp4 with a chapter per step; gif ≤ 960 wide). Starts its own server on localhost (or --port: use a running one).
+      --all: one file per flow into --out (default flowstage-videos/). No ffmpeg: a folder of frames with a player page.
   flowstage export [dir] [--out folder] [--app <build folder>] [--pictures] [--zip [file.zip]] [--no-comments] [--force]
       Write a shared copy: plain files for any static host (Prototype, Canvas, Flow, comments).
   flowstage serve [folder] [--port 4500] [--open]
@@ -1806,6 +1794,6 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
 if (cmd === 'version' || (!cmd && (args.version || args.v))) { console.log(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version); process.exit(0); }
-const run = { desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, 'install-skill': installSkill }[cmd];
+const run = { desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(1); });

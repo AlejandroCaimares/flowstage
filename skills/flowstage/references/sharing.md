@@ -29,6 +29,17 @@ When they ask to share it online, send it to someone, or "host it": the user can
 - `.flowstage/published.json` holds the code and an owner token: never commit or print the token.
 - Before "go through my comments", run `flowstage comments pull <dir>` so comments from published links are in.
 
+## A video of a flow
+
+For people who won't open a link at all (a ticket, a chat, a slide): `flowstage video <flow-id> <dir> [--out file.mp4]`.
+
+- Headless Chrome (any Chromium) plays the flow in Present with captions and the finger, after a 2 s title card (project, flow title, blurb; `--no-card` to skip it). ffmpeg encodes it: MP4 by default with a chapter per step, `--format webm`, or `--format gif` (15 fps, 960 wide at most; it warns above 15 MB). `--all` writes one file per flow into `flowstage-videos/` (or `--out <folder>`); each flow plays in a fresh browser profile, so what one saved in the app can't change the next.
+- `--size 1920x1080` (default; above 1920 wide the screencast may drop frames), `--speed 2` (applied at encode time; holds shrink with it), `--theme dark`.
+- It starts its own server on localhost (a free port, not on the network, nothing written in the project) and stops it after; `--port <n>` records from a dev server already running instead.
+- A step that fails stops the recording: it prints `Step N: message`, exits 1 and writes nothing.
+- No ffmpeg: it says how to install it (`brew install ffmpeg`, `winget install ffmpeg`, `sudo apt install ffmpeg`) and writes `<name>-frames/` with an `index.html` that plays the frames at their timings, offline in any browser.
+- The video shows whatever data the app showed while recording: tell the user to check it before sharing. Nothing is uploaded.
+
 ## A shared copy (folder or zip)
 
 The user clicks **Share** in the header (export, download the zip, open the copy), or `flowstage export <dir> [--zip] [--pictures]` writes a static copy (`<dir>/flowstage-export/`) that works on any static host; check it with `flowstage serve <folder>` + `shot`.

@@ -77,7 +77,8 @@ function loadPrefs() {
   const themes = m.themes || ['light'];
   ctx.prefs = {
     device: saved.device && ctx.devices[saved.device] ? saved.device : m.defaults?.device || 'iphone-16',
-    theme: themes.includes(saved.theme) ? saved.theme : m.defaults?.theme || themes[0],
+    // ?theme=dark on the route (flowstage video --theme) wins over the saved one.
+    theme: themes.includes(route().params.get('theme')) ? route().params.get('theme') : themes.includes(saved.theme) ? saved.theme : m.defaults?.theme || themes[0],
     tweaks: { ...defaults, ...pick(saved.tweaks || {}, Object.keys(defaults)) },
     finger: saved.finger ?? true,
     captions: saved.captions ?? true,

@@ -92,6 +92,8 @@ flowstage shot '#/flow/<id>?play=1&speed=2' --wait <ms for the whole flow> --out
 `flowstage shot '#/grid?screen=<id>&x=<tweak>&y=theme'` shows one screen at every value of a tweak in one picture (the state grid).
 Green dot above a frame = bridge connected; gray = URL-only.
 
+When they want a video of a flow (for people who won't open Flowstage, a ticket, a slide): `flowstage video <flow-id> <dir> --out <file>.mp4` (or `.gif`, `.webm`; `--all` for every flow). It starts its own server, so the dev server can keep running. A failed step exits non-zero with the step and its message and writes nothing: fix the flow and run it again. Extract a still or two (`ffmpeg -ss 5 -i <file> -frames:v 1 <scratch>/still.jpg`) and look before handing it over. See `references/sharing.md`.
+
 Then give the user the links (`http://localhost:4400/#/prototype`, `#/canvas`, `#/flow/<id>?play=1`) and the command to start it again.
 Leave the dev server running for them. Don't publish or upload anything unless they ask.
 
