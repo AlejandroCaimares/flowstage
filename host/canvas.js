@@ -55,6 +55,50 @@ export function mountCanvas(root, ctx, route) {
   const rows = [];
   let n = 0;
 
+  // ---------- notes under each screen: double-click to edit; saved into flowstage.json (this machine only) ----------
+  const notesEditable = () => !ctx.static && !ctx.guest && !ctx.present;
+  function paintNotes(el, sc) {
+    el.classList.toggle('empty', !sc.notes);
+    el.innerHTML = sc.notes ? md(sc.notes) : '';
+    if (!sc.notes) el.dataset.placeholder = 'Double-click to add a note';
+    el.hidden = !sc.notes && !notesEditable();
+  }
+  function notesEl(sc) {
+    const el = h('div', { class: 'cv-notes', title: notesEditable() ? 'Double-click to edit' : null });
+    paintNotes(el, sc);
+    return el;
+  }
+  let notesEdit = null;
+  function editNotes(sc, el) {
+    if (notesEdit) return;
+    const input = h('textarea', { class: 'cv-notes-input', 'aria-label': `Notes for ${sc.title || sc.id}`, spellcheck: 'true' });
+    input.value = sc.notes || '';
+    const size = () => { input.style.height = '0px'; input.style.height = input.scrollHeight + 'px'; };
+    el.classList.add('editing');
+    el.replaceChildren(input);
+    requestAnimationFrame(size);
+    input.addEventListener('input', size);
+    notesEdit = async (commit) => {
+      notesEdit = null;
+      el.classList.remove('editing');
+      const value = input.value.replace(/\s+$/, '');
+      const changed = commit && value !== (sc.notes || '');
+      const previous = sc.notes;
+      if (changed) { if (value) sc.notes = value; else delete sc.notes; }
+      paintNotes(el, sc);
+      if (!changed) return;
+      const r = await fetch('__fs/screen-notes', { method: 'POST', body: JSON.stringify({ screen: sc.id, notes: value }) }).then((x) => x.json()).catch(() => ({ error: 'Could not save the note.' }));
+      if (r.error) { if (previous) sc.notes = previous; else delete sc.notes; paintNotes(el, sc); ctx.toast(r.error, 'error'); }
+    };
+    input.addEventListener('blur', () => notesEdit?.(true), { once: true });
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); input.blur(); }
+    });
+    input.addEventListener('pointerdown', (e) => e.stopPropagation());
+    input.focus();
+  }
+
   function createCard(sc) {
     const id = sc.id;
     const d = ctx.device(sc.device);
@@ -87,10 +131,12 @@ export function mountCanvas(root, ctx, route) {
             ctx.toast(r.ok ? `“${sc.title || id}” is the cover now` : r.error || 'Could not set the cover', r.ok ? 'info' : 'error');
           } }, 'Set as cover')) : null),
       frameBox,
-      sc.notes ? h('div', { class: 'cv-notes', html: md(sc.notes) }) : null);
+      notesEl(sc));
     // Designing, a click selects layers (on the screen) and never leaves the Canvas.
     card.addEventListener('dblclick', (e) => {
-      if (!e.target.closest('button, a') && !ctx.hand && !ctx.comments.isPinning() && !ctx.design?.isOpen()) {
+      const notes = e.target.closest('.cv-notes');
+      if (notes && notesEditable()) { e.stopPropagation(); editNotes(sc, notes); return; }
+      if (!e.target.closest('button, a, textarea') && !ctx.hand && !ctx.comments.isPinning() && !ctx.design?.isOpen()) {
         ctx.go('#/prototype?screen=' + encodeURIComponent(id) + '&solo=auto');
       }
     });
@@ -764,6 +810,17 @@ export function mountCanvas(root, ctx, route) {
       ctx.comments.rescale();
       ctx.design.rescale();
       ctx.renderTopbar();
+    },
+    /** flowstage.json changed only in notes (app.js): repaint them in place. */
+    onNotes() {
+      const fresh = new Map((ctx.manifest.screens || []).map((s) => [s.id, s]));
+      for (const list of pool.values()) for (const c of list) {
+        const next = fresh.get(c.screen.id);
+        const el = c.el.querySelector('.cv-notes');
+        if (!next || !el || el.classList.contains('editing')) continue;
+        if (next.notes) c.screen.notes = next.notes; else delete c.screen.notes;
+        paintNotes(el, c.screen);
+      }
     },
     onUndo: editor.onUndo,
     onModifiedKey(e) {

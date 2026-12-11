@@ -341,7 +341,7 @@ async function dev(args) {
       if (gate(req, res, u)) return;
       if (!local) {
         // Guests look and comment; only this machine writes the project.
-        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background'].includes(p)) {
+        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
         }
       }
@@ -507,6 +507,30 @@ async function dev(args) {
         return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : `Covers need ${BROWSER_NAMES} (or CHROME_PATH pointing at one).` });
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
+      if (req.method === 'POST' && p === '/__fs/screen-notes') {
+        // A screen's notes, edited under its card on the Canvas. Read and replace in one server turn, atomically.
+        let body;
+        try { body = JSON.parse(await readBody(req, 64 * 1024)); } catch {}
+        res.setHeader('Content-Type', MIME['.json']);
+        if (typeof body?.screen !== 'string' || typeof body?.notes !== 'string' || body.notes.length > 20000) {
+          res.statusCode = 400;
+          return res.end(JSON.stringify({ error: 'Send { screen, notes } with notes under 20,000 characters.' }));
+        }
+        const file = path.join(dir, MANIFEST);
+        const m = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const sc = (m.screens || []).find((s) => s?.id === body.screen);
+        if (!sc) { res.statusCode = 404; return res.end(JSON.stringify({ error: `No screen "${body.screen}" in ${MANIFEST}.` })); }
+        const notes = body.notes.replace(/\s+$/, '');
+        if ((sc.notes || '') !== notes) {
+          if (notes) sc.notes = notes; else delete sc.notes;
+          const temp = path.join(dir, `.${MANIFEST}.${crypto.randomUUID()}.tmp`);
+          try {
+            fs.writeFileSync(temp, JSON.stringify(m, null, 2) + '\n', { flag: 'wx' });
+            fs.renameSync(temp, file);
+          } finally { fs.rmSync(temp, { force: true }); }
+        }
+        return res.end(JSON.stringify({ ok: true, notes }));
+      }
       if (req.method === 'POST' && p === '/__fs/present-background') {
         let body;
         try { body = JSON.parse(await readBody(req)); } catch {}

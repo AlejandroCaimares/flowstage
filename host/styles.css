@@ -1490,3 +1490,12 @@ html[data-app-theme="dark"] {
 /* On the Canvas the left panel (Layers, or Design's) stops above the zoom bar, so the bar never slides under the tool bar. */
 html[data-view="canvas"] #dock-left { bottom: 64px; }
 html[data-view="canvas"] .cv-tools:not(.cv-view) { left: var(--gap); }
+
+/* ---------- notes under screens: edit in place (canvas.js editNotes) ---------- */
+/* No note yet: an overlay below the card that takes no space (layouts and Fit don't change), shown on hover. */
+.cv-notes.empty { position: absolute; left: 0; right: 0; top: calc(100% + 10px); background: transparent; box-shadow: none; border: 1px dashed transparent; min-height: 54px; }
+.cv-notes.empty::before { content: attr(data-placeholder); opacity: 0; transition: opacity .15s; }
+.cv-card:hover .cv-notes.empty { border-color: var(--line2); }
+.cv-card:hover .cv-notes.empty::before { opacity: .7; }
+.cv-notes.editing { padding: 10px 12px; box-shadow: 0 0 0 2px var(--accent); background: var(--bg); }
+.cv-notes-input { display: block; width: 100%; min-height: 54px; resize: none; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; line-height: 1.5; }

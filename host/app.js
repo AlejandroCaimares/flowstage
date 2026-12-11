@@ -522,6 +522,11 @@ function fitBrand() {
   clearTimeout(fitBrand.t); fitBrand.t = setTimeout(run, 360); // after the logo slides with the panels
 }
 addEventListener('resize', () => fitBrand());
+/** Whether two manifests differ only in their screens' notes. */
+function notesOnly(a, b) {
+  const strip = (m) => JSON.stringify({ ...m, screens: (m.screens || []).map(({ notes, ...s }) => s) });
+  return strip(a) === strip(b);
+}
 /** The stage makes room for whatever is floating on the right. */
 function updateDock() {
   const left = $('#dock-left > .side');
@@ -724,7 +729,10 @@ function onPresence() { ctx.view?.onPresence?.(); ctx.deviceSheet?.onPresence();
 function listen() {
   const es = new EventSource('__fs/events');
   es.addEventListener('manifest', async () => {
+    const before = ctx.manifest;
     if (!(await loadManifest())) return;
+    // Only screens' notes changed (edited under a card on the Canvas): repaint them, don't reload every screen.
+    if (before && notesOnly(before, ctx.manifest) && ctx.view?.onNotes) { ctx.view.onNotes(); return; }
     await ctx.board.refresh();
     tweaks.rebuild();
     // Mid-comment: the view (and the popover with it) waits until the comment is sent or closed.
