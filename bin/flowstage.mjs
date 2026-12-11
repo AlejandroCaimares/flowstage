@@ -15,6 +15,7 @@ import { findChrome, BROWSER_NAMES } from './browsers.mjs';
 import { publishCmd, unpublishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
 import { addProject, ensureLocationFor } from './projects.mjs';
 import { MIME, readBody, lanAddresses } from './net.mjs';
+import { createAppProxy, guestAppUrl, isLoopbackUrl } from './proxy.mjs';
 import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
 import { desktopCmd, offerDock } from './desktop.mjs';
 import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, isSent, TASK_LABEL } from '../host/comments-core.js';
@@ -157,6 +158,8 @@ function isLocal(req) {
   const fwd = req.headers['x-forwarded-for'] || req.headers['forwarded'] || req.headers['cf-connecting-ip'] || req.headers['x-real-ip'];
   return loop && !fwd;
 }
+/** A request a tunnel or proxy forwarded (it says who it came from). */
+const fromTunnel = (req) => !!(req.headers['x-forwarded-for'] || req.headers['forwarded'] || req.headers['cf-connecting-ip'] || req.headers['x-real-ip']);
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).find((x) => x.startsWith(name + '=')) || '').slice(name.length + 1);
 const sameKey = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
@@ -245,8 +248,22 @@ async function dev(args) {
   let exporting = null, lastExport = null; // the Share button's export
   const jobs = {}; // the Share panel's publish and login runs, by host
   // --host: listen on the network; guests need the access code once (a cookie keeps it). This machine never does.
-  const hosting = !!args.host;
-  const key = hosting && !args['no-key'] ? String(args.key && args.key !== true ? args.key : crypto.randomBytes(6).toString('base64url')) : null;
+  // "Open on device" can switch it on later (POST __fs/network), with a code.
+  let hosting = !!args.host;
+  const newKey = () => crypto.randomBytes(6).toString('base64url');
+  let key = hosting && !args['no-key'] ? String(args.key && args.key !== true ? args.key : newKey()) : null;
+  let appProxy = null, proxyPort = null; // the app's dev server, for guests (bin/proxy.mjs)
+  const netServers = []; // listeners on the network added after start
+  // A tunnel's public URL for the app proxy (one tunnel reaches one port): guests who came through a tunnel load the app there.
+  const appTunnel = typeof args['app-tunnel'] === 'string' ? args['app-tunnel'].replace(/\/$/, '') : null;
+  // Where phones mirror from: who drives (the desktop viewer, or the phone) and which desktop tab. In memory only.
+  let mirror = { drive: 'desktop', by: null };
+  // The last phone on #/device left: the desktop drives again (a phone that comes back starts by following).
+  const phonesLeft = () => {
+    if (mirror.drive !== 'phone' || [...peers.values()].some((x) => String(x.view || '').startsWith('device'))) return;
+    mirror = { ...mirror, drive: 'desktop' };
+    broadcast('mirror', mirror);
+  };
   // Presence: who has the host open, where, and their cursor. In memory only.
   const peers = new Map(); // session id -> { id, name, color, ... , seen }
   const exportInfo = (r) => ({ out: r.out, rel: path.relative(dir, r.out) || '.', size: r.size, zipSize: r.zipSize, comments: r.comments, pictures: r.pictures, at: new Date().toISOString() });
@@ -254,26 +271,36 @@ async function dev(args) {
   let takeCover = async () => false, coverT = null;
   const coverSoon = (ms) => { clearTimeout(coverT); coverT = setTimeout(() => takeCover(), ms); coverT.unref?.(); };
 
-  const server = http.createServer(async (req, res) => {
+  /** Guests from the network: the access code, once (the link's ?key= becomes a cookie). True = answered here. */
+  const gate = (req, res, u = new URL(req.url, 'http://x')) => {
+    if (isLocal(req)) return false;
+    if (!hosting) { res.writeHead(403); res.end('Forbidden'); return true; }
+    if (!key) return false;
+    const given = u.searchParams.get('key');
+    if (given && sameKey(given, key)) {
+      // The link's code becomes a cookie, and the address bar loses it (the #/device part stays: browsers keep the hash).
+      u.searchParams.delete('key');
+      res.writeHead(302, { 'Set-Cookie': `fs_key=${key}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`, Location: u.pathname + (u.search || '') });
+      res.end();
+      return true;
+    }
+    if (!sameKey(cookieOf(req, 'fs_key'), key)) {
+      res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><meta charset="utf-8"><title>Flowstage</title><body style="font:15px system-ui;display:grid;place-items:center;height:90vh;color:#444"><div><b>This Flowstage needs its access code.</b><p>Ask the person sharing it for the full link (it ends in <code>?key=…</code>).</p></div>');
+      return true;
+    }
+    return false;
+  };
+  // A WebSocket (the app's HMR through the proxy) has no redirect to set a cookie with: the cookie must be there already.
+  const gateUpgrade = (req) => isLocal(req) || (hosting && (!key || sameKey(cookieOf(req, 'fs_key'), key)));
+
+  const handle = async (req, res) => {
     try {
       const u = new URL(req.url, 'http://x');
       const p = u.pathname;
       const local = isLocal(req);
+      if (gate(req, res, u)) return;
       if (!local) {
-        if (!hosting) { res.writeHead(403); return res.end('Forbidden'); }
-        if (key) {
-          const given = u.searchParams.get('key');
-          if (given && sameKey(given, key)) {
-            // The link's code becomes a cookie, and the address bar loses it.
-            u.searchParams.delete('key');
-            res.writeHead(302, { 'Set-Cookie': `fs_key=${key}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`, Location: u.pathname + (u.search || '') });
-            return res.end();
-          }
-          if (!sameKey(cookieOf(req, 'fs_key'), key)) {
-            res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
-            return res.end('<!doctype html><meta charset="utf-8"><title>Flowstage</title><body style="font:15px system-ui;display:grid;place-items:center;height:90vh;color:#444"><div><b>This Flowstage needs its access code.</b><p>Ask the person sharing it for the full link (it ends in <code>?key=…</code>).</p></div>');
-          }
-        }
         // Guests look and comment; only this machine writes the project.
         if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
@@ -290,7 +317,7 @@ async function dev(args) {
       if (p === '/__fs/presence' && req.method === 'POST') {
         const b = JSON.parse((await readBody(req)) || '{}');
         if (!b.id || typeof b.id !== 'string' || b.id.length > 64) { res.writeHead(400); return res.end(); }
-        if (b.leave) { if (peers.delete(b.id)) broadcast('leave', { id: b.id }); }
+        if (b.leave) { if (peers.delete(b.id)) { broadcast('leave', { id: b.id }); phonesLeft(); } }
         else {
           const prev = peers.get(b.id) || {};
           const pick = (k, max) => (typeof b[k] === 'string' ? b[k].slice(0, max) : prev[k]);
@@ -304,13 +331,46 @@ async function dev(args) {
         }
         res.writeHead(204); return res.end();
       }
+      // Open on device: is this server on the network, at which addresses, with which code; POST switches it on.
+      if (p === '/__fs/network') {
+        const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+        if (!local) return json(403, { ok: false, error: 'Only the person hosting can do that.' });
+        if (req.method === 'POST') {
+          try { await startNetwork(); } catch (e) { return json(500, { ok: false, error: e.message }); }
+        }
+        return json(200, { ok: true, ...networkInfo() });
+      }
+      // Who drives the mirror between a desktop and a phone on #/device: { drive: 'desktop'|'phone', by: <desktop session> }.
+      if (p === '/__fs/mirror') {
+        if (req.method === 'POST') {
+          const b = JSON.parse((await readBody(req, 4096)) || '{}');
+          if (b.drive === 'desktop' || b.drive === 'phone') mirror.drive = b.drive;
+          // Only this machine's tabs say which desktop phones follow.
+          if (local && typeof b.by === 'string' && b.by.length <= 64) mirror.by = b.by;
+          broadcast('mirror', mirror);
+        }
+        res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify(mirror));
+      }
+      // "Add to Home Screen" from #/device: full screen, no browser bar. The start URL carries the code (a home-screen
+      // app has its own cookies), so it is only given to someone who already has the code.
+      if (p === '/__fs/device.webmanifest') {
+        const m = await readManifest(dir).catch(() => ({}));
+        res.writeHead(200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ name: `${m.name || 'Flowstage'} on device`, short_name: m.name || 'Flowstage', display: 'standalone',
+          start_url: key ? `/?key=${encodeURIComponent(key)}#/device` : '/#/device', scope: '/', background_color: '#000000', theme_color: '#000000',
+          icons: [{ src: '/flowstage.svg', sizes: 'any', type: 'image/svg+xml' }] }));
+      }
       if (p === '/__fs/manifest') {
         const m = await readManifest(dir).catch((e) => ({ __error: e.message }));
         if (!m.__error) {
           m.__check = checkManifest(m);
           if (m.app && appUrl) m.app.url = appUrl;
-          // A guest's browser can't reach this machine's "localhost": point it at the address it used to reach the host.
-          if (!local && m.app?.url) {
+          // A guest's browser can't reach this machine's "localhost": the app proxy's port on the address it used to reach
+          // the host (or the app tunnel, for a guest who came through a tunnel); without a proxy, that address and the app's port.
+          if (!local && m.app?.url && proxyPort && isLoopbackUrl(m.app.url)) {
+            try { m.app.url = guestAppUrl(m.app.url, { hostHeader: req.headers.host, proxyPort, tunnel: fromTunnel(req) ? appTunnel : null }); } catch {}
+          } else if (!local && m.app?.url) {
             try { const a2 = new URL(m.app.url); if (/^(localhost|127\.0\.0\.1)$/.test(a2.hostname)) { a2.hostname = (req.headers.host || '').replace(/:\d+$/, '') || a2.hostname; m.app.url = a2.href.replace(/\/$/, m.app.url.endsWith('/') ? '/' : ''); } } catch {}
           }
         }
@@ -590,10 +650,11 @@ async function dev(args) {
     } catch (e) {
       res.writeHead(500); res.end(String(e && e.stack || e));
     }
-  });
+  };
+  const server = http.createServer(handle);
   setInterval(() => broadcast('ping'), 25000).unref();
   // Tabs that stopped answering (closed, asleep) leave after 15 s.
-  setInterval(() => { for (const [id, x] of peers) if (Date.now() - x.seen > (x.kind === 'agent' ? 600000 : 15000)) { peers.delete(id); broadcast('leave', { id }); } }, 5000).unref();
+  setInterval(() => { for (const [id, x] of peers) if (Date.now() - x.seen > (x.kind === 'agent' ? 600000 : 15000)) { peers.delete(id); broadcast('leave', { id }); phonesLeft(); } }, 5000).unref();
 
   // Every project is on the list in ~/.flowstage, with a port of its own that it keeps (so bookmarks, layouts and shared links survive).
   const saved = process.env.FLOWSTAGE_NO_REGISTRY === '1' ? null : await addProject(dir, { touch: true }).catch(() => null);
@@ -604,7 +665,39 @@ async function dev(args) {
   const hostUrl = `http://localhost:${port}`;
   // Agents' commands (flowstage who/go/point/comment/watch) find this server here.
   const serverFile = path.join(assetsDir, 'server.json');
-  try { fs.mkdirSync(assetsDir, { recursive: true }); fs.writeFileSync(serverFile, JSON.stringify({ url: hostUrl, port, pid: process.pid, hosting, id: saved?.id || null }) + '\n'); } catch {}
+  const writeServerFile = () => { try { fs.mkdirSync(assetsDir, { recursive: true }); fs.writeFileSync(serverFile, JSON.stringify({ url: hostUrl, port, pid: process.pid, hosting, id: saved?.id || null }) + '\n'); } catch {} };
+  writeServerFile();
+
+  /** The app's dev server for guests, on a port of its own (only for an app.url on this machine's localhost). */
+  async function startAppProxy() {
+    if (appProxy || !hosting || staticDir || !appUrl || !isLoopbackUrl(appUrl)) return;
+    appProxy = createAppProxy({ target: new URL(appUrl).origin, gate: (req, res) => gate(req, res), allowUpgrade: gateUpgrade });
+    const want = Number(args['proxy-port'] || port + 1000);
+    try { proxyPort = await listen(appProxy, want, '0.0.0.0'); }
+    catch (e) { appProxy = null; console.log(c.yellow(`  The app proxy could not listen (${e.code || e.message}); guests reach the app only if its dev server is on the network.`)); }
+  }
+  /** Switch the network on after start ("Open on device"): a listener on every address, an access code, the app proxy. */
+  async function startNetwork() {
+    if (!hosting) {
+      key = key || newKey();
+      // The server already listens on 127.0.0.1:port; add the network on the same port. Systems that refuse
+      // 0.0.0.0 next to it (Linux) get one listener per LAN address.
+      const add = (addr) => new Promise((resolve, reject) => { const s2 = http.createServer(handle); s2.once('error', reject); s2.listen(port, addr, () => { netServers.push(s2); resolve(); }); });
+      try { await add('0.0.0.0'); }
+      catch { for (const ip of lanAddresses()) await add(ip).catch(() => {}); }
+      if (!netServers.length) throw new Error(`Could not listen on the network on port ${port}.`);
+      hosting = true;
+      writeServerFile();
+      console.log(`\n  ${c.bold('On the network')} (Open on device)  ${lanAddresses().map((ip) => c.cyan(`http://${ip}:${port}/?key=${key}`)).join('  ')}`);
+      console.log(c.dim('  Anyone on this Wi-Fi with the code can open it. Stop the server to switch it off.'));
+    }
+    await startAppProxy();
+    if (proxyPort) console.log(c.dim(`  The app reaches guests through Flowstage at :${proxyPort} (same access code).`));
+  }
+  function networkInfo() {
+    return { hosting, key: hosting ? key : null, port, lan: lanAddresses(), proxyPort, appProxy: !!proxyPort, appTunnel,
+      needsProxy: !!(appUrl && !staticDir && isLoopbackUrl(appUrl)), mirror };
+  }
   process.on('exit', () => { try { if (JSON.parse(fs.readFileSync(serverFile, 'utf8')).pid === process.pid) fs.unlinkSync(serverFile); } catch {} });
   // Published links with comments saved on the host: bring new ones in every 2 minutes (hosts' free tiers count reads).
   // (published.json is read each time, so a link published while this runs is picked up too.)
@@ -658,6 +751,7 @@ async function dev(args) {
     if (a.command) a.command = a.command.replaceAll('{port}', p);
   }
   appUrl = a.url || null;
+  await startAppProxy();
   if (a.command && !args['no-app']) {
     const already = a.url ? await waitForUrl(a.url, 600) : false;
     if (already) console.log(c.yellow(`something already answers at ${a.url}; using it. If that is not this app, use "{port}" in app.url and app.command.`));
@@ -686,13 +780,17 @@ async function dev(args) {
     console.log(c.dim(`  Anywhere else: a tunnel to http://localhost:${port} (cloudflared tunnel --url http://localhost:${port}), then add ${q} to its link.`));
     if (!key) console.log(c.yellow('  No access code (--no-key): anyone who can reach this machine can open it.'));
     else console.log(c.dim(`  Access code ${key} (a new one each start; --key <code> to keep one). Guests can look and comment, not change the project.`));
-    if (appUrl && !staticDir) console.log(c.yellow(`  The app runs at ${appUrl}: guests load it from this machine's address, so start its dev server on the network too (e.g. vite --host).`));
+    if (proxyPort) {
+      console.log(c.dim(`  The app (${appUrl}) reaches guests through Flowstage at :${proxyPort}, behind the same code; its dev server can stay on localhost.`));
+      console.log(c.dim(`  Through a tunnel, tunnel both ports (one tunnel reaches one port) and pass --app-tunnel <the app tunnel's URL>.`));
+    } else if (appUrl && !staticDir && isLoopbackUrl(appUrl)) console.log(c.yellow(`  The app runs at ${appUrl}: guests load it from this machine's address, so start its dev server on the network too (e.g. vite --host).`));
     console.log('');
   }
   if (args.open) { try { execFileSync('open', [hostUrl]); } catch {} }
 
   if (!args['no-cover']) coverSoon(2500);
   const stop = () => { if (child) child.kill('SIGTERM'); process.exit(0); };
+  if (!hosting) console.log(c.dim('  Open on device (top right) puts this on your Wi-Fi with an access code, for a phone or tablet.\n'));
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
 }
 
@@ -1639,9 +1737,12 @@ async function watchCmd(args) {
 // ---------- main ----------
 const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app that runs in a browser
 
-  flowstage dev [dir] [--port <n>] [--open] [--no-app] [--no-cover] [--host [--key code | --no-key]]
+  flowstage dev [dir] [--port <n>] [--open] [--no-app] [--no-cover] [--host [--key code | --no-key] [--proxy-port <n>] [--app-tunnel <url>]]
       Serve the host for <dir>/flowstage.json on the project's saved port (picked once, from 4401); start app.command if it is set.
       --host lets people on your network (or a tunnel) join, with live cursors, presence and follow.
+      With --host, an app.url on localhost reaches guests through Flowstage on its own port (port + 1000, or --proxy-port <n>),
+      behind the same code, HMR included. Through a tunnel: tunnel that port too and pass --app-tunnel <its https URL>.
+      Open on device (top right in the browser) switches the network on later and shows a QR code for a phone.
   flowstage init [dir] [--stack html|react|<other>] [--name "My app"]
       Scaffold a project (html and react have templates; other stacks get a manifest only).
   flowstage check [dir]

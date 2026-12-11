@@ -108,9 +108,18 @@ flowstage dev my-idea --host            # prints http://<your-ip>:4400/?key=<cod
 - **Access code**: a new one each start, in the link (`--key <code>` keeps one; `--no-key` turns it off). The link sets a cookie and drops the code from the address bar. Your own machine never needs it.
 - **Guests look and comment.** Record, Save as defaults, Share and Retake stay with you, and the server refuses them from anyone else. Guests name themselves when they join; they can delete only their own comments.
 - **Outside your network**: run a tunnel to `http://localhost:4400` (for example `cloudflared tunnel --url http://localhost:4400`) and add `/?key=<code>` to its link. Requests through a tunnel count as guests.
-- **Apps on their own dev server** (`app.url`): guests load the app from your machine's address, so start that dev server on the network too (`vite --host`). Through a tunnel, prefer `app.serve` or an export.
+- **Apps on their own dev server** (`app.url` on localhost): guests load the app through Flowstage, on a port of its own (your port + 1000, or `--proxy-port <n>`), behind the same access code. Hot reload (Vite, Next) comes through too, and the app's dev server can stay on localhost. Through a tunnel, see [Open on a phone or tablet](#open-on-a-phone-or-tablet).
 
 People stay connected only while your dev server runs. For a copy that works without your machine, export one (below).
+
+### Open on a phone or tablet
+
+Press **Device** (top right) and scan the QR code with the phone's camera. The phone shows the app alone, full screen, at its real size (no Flowstage chrome, no drawn device frame), and keeps in step with you:
+
+- **This screen drives** (default): the phone shows the screen you pick in Prototype, and the flow step you play in Flow (with the caption at the bottom; no finger).
+- **Phone drives**: your window follows the phone as it is tapped, its frame at the phone's size (the sheet lists it: "Sam's iPhone · 393×852").
+
+The phone's tab on the right edge switches between the two, reloads the app or leaves. If the server isn't on the network yet, the sheet puts it there with an access code (anyone on your Wi-Fi who has the code can open it; it stays on until the server stops). The phone needs to be on the same Wi-Fi; otherwise use a tunnel. Camera, location and clipboard need HTTPS (a tunnel or `tailscale serve`). `#/device?screen=<id>` opens a screen directly. "Add to Home Screen" from the device view opens it without the browser bar.
 
 ### Agents in the room
 
@@ -159,7 +168,7 @@ Press `D`. **Layers** opens on the left (the selected screen's layer tree, like 
 
 ## Deep links
 
-`#/prototype?screen=cart` · `#/prototype?screen=cart&solo=auto` (only that app) · `?solo=all` · `#/canvas?focus=cart` · `#/canvas?z=0.5&x=0&y=0` · `#/flow/order-latte?step=8` · `#/flow/order-latte?play=1&speed=2` · `#/prototype?app=phone&path=%23%2Fcart` (one app at any path) · `#/flow/order-latte?present=1` · `#/prototype/menu?present=1` (open in Present; the browser only goes full screen after a key or click, so it offers `F`)
+`#/prototype?screen=cart` · `#/prototype?screen=cart&solo=auto` (only that app) · `?solo=all` · `#/canvas?focus=cart` · `#/canvas?z=0.5&x=0&y=0` · `#/flow/order-latte?step=8` · `#/flow/order-latte?play=1&speed=2` · `#/prototype?app=phone&path=%23%2Fcart` (one app at any path) · `#/flow/order-latte?present=1` · `#/prototype/menu?present=1` (open in Present; the browser only goes full screen after a key or click, so it offers `F`) · `#/device` · `#/device?screen=cart` (the app alone, full screen, for a phone: see [Open on a phone or tablet](#open-on-a-phone-or-tablet))
 
 Reference: [docs/manifest.md](docs/manifest.md). Agent skill: [skills/flowstage/SKILL.md](skills/flowstage/SKILL.md).
 

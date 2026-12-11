@@ -1137,3 +1137,63 @@ html.present .so-pill, html.present .so-pop { display: none !important; }
 .so-foot { margin: 0; font-size: 11.5px; }
 .so-row-head b { white-space: nowrap; }
 .so-row-head .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* ---------- Open on device: the sheet (desktop) ---------- */
+.dv-btn svg { display: block; opacity: .85; }
+.dv-pop { width: 360px; }
+.dv-qr { align-self: center; width: 216px; height: 216px; padding: 6px; border-radius: 12px; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.dv-qr svg { display: block; width: 100%; height: 100%; }
+.dv-scan { text-align: center; margin: -4px 0 0 !important; font-size: 12px !important; }
+.dv-link { display: flex; gap: 6px; align-items: center; }
+.dv-link code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; padding: 6px 8px; border-radius: 8px; background: var(--bg2); user-select: all; }
+.dv-addrs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.dv-addrs .seg button { font: 500 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.dv-small { font-size: 11.5px !important; }
+.dv-warn { color: var(--text); background: color-mix(in srgb, #f5a524 16%, transparent); border-radius: 8px; padding: 7px 9px; font-size: 12px !important; }
+.dv-phones { display: flex; flex-direction: column; gap: 4px; padding-top: 10px; border-top: 1px solid var(--line); }
+.dv-phones ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.dv-phones li { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.dv-phones li .mp-dot { border-color: var(--bg); box-shadow: 0 0 0 1px var(--line); }
+.dv-phones p { margin: 0; font-size: 12px; }
+.dv-drive { display: flex; flex-direction: column; gap: 6px; }
+.dv-drive .seg { align-self: flex-start; }
+.dv-drive small { font-size: 11.5px; }
+.dv-notes { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; padding-top: 10px; border-top: 1px solid var(--line); }
+.dv-notes p { margin: 0; }
+.dv-banner { --follow: #30a46c; }
+
+/* ---------- #/device: the app alone on a real phone or tablet ---------- */
+.dv-probe { position: fixed; visibility: hidden; pointer-events: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+html.device-mode, html.device-mode body { background: #000; overscroll-behavior: none; }
+html.device-mode #topbar, html.device-mode #toolbar, html.device-mode #dock, html.device-mode #dock-left, html.device-mode #errors,
+html.device-mode .mp-cursors, html.device-mode .mp-banner, html.device-mode .mp-welcome, html.device-mode .cm-layer, html.device-mode .ds-layer,
+html.device-mode .dv-inner aside.side, html.device-mode .fs-player, html.device-mode .frame-label, html.device-mode .view-switch, html.device-mode .fs-finger,
+html.device-mode .ds-zoom, html.device-mode .cm-pop, html.device-mode .mp-chat, html.device-mode .sh-pop, html.device-mode .present-hud, html.device-mode .present-hint { display: none !important; }
+html.device-mode .dv-inner { position: fixed; inset: 0; }
+html.device-mode .dv-inner .stage { position: fixed; inset: 0; transition: none; align-items: flex-start; justify-content: flex-start; }
+html.device-mode .stage-row { padding: 0; gap: 0; margin: 0 !important; align-items: flex-start; }
+html.device-mode .surface { gap: 0; }
+html.device-mode .surface[hidden] { display: none; }
+html.device-mode .fs-device.bare { box-shadow: none; }
+html.device-mode .fs-screen { border-radius: 0 !important; }
+/* Flow captions: small, over the bottom of the app, clear of the home indicator. */
+html.device-mode .caption { bottom: calc(env(safe-area-inset-bottom) + 10px); padding: 0 10px; z-index: 5; }
+html.device-mode .cap-in { padding: 7px 11px; border-radius: 11px; font-size: 12.5px; max-width: 100%; }
+html.device-mode .cap-in .cap-top { font-size: 12.5px; }
+html.device-mode .cap-in p { font-size: 12px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* The handle: a slim tab on the right edge (a 24×56 target), the menu beside it. */
+.dv-handle { position: fixed; z-index: 60; right: 0; top: 50%; width: 24px; height: 56px; margin-top: -28px; padding: 0; border: 0; background: transparent; cursor: pointer; display: grid; place-items: center end; -webkit-tap-highlight-color: transparent; }
+.dv-handle i { display: block; width: 5px; height: 40px; margin-right: 3px; border-radius: 3px; background: rgba(120, 120, 130, .55); box-shadow: 0 0 0 1px rgba(255,255,255,.5); }
+.dv-handle.phone i { background: #30a46c; }
+.dv-handle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.dv-menu { position: fixed; z-index: 61; right: 30px; top: 50%; transform: translateY(-50%); min-width: 220px; display: flex; flex-direction: column; padding: 6px; border-radius: 14px; background: rgba(28, 28, 34, .94); color: #f0f0f4; backdrop-filter: blur(12px); box-shadow: 0 18px 48px -12px rgba(0,0,0,.6); font: 15px system-ui, -apple-system, sans-serif; }
+.dv-menu-head { display: flex; flex-direction: column; padding: 8px 10px 10px; border-bottom: 1px solid rgba(255,255,255,.1); margin-bottom: 4px; }
+.dv-menu-head small { color: #a0a0ac; font-size: 12px; }
+.dv-menu button { min-height: 44px; text-align: left; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.dv-menu button.on::after { content: '✓'; float: right; color: #6ee7a8; }
+.dv-menu button:hover, .dv-menu button:focus-visible { background: rgba(255,255,255,.1); outline: none; }
+.dv-menu .dv-menu-close { color: #a0a0ac; }
+/* Each step's caption shows, then fades after a few seconds so it doesn't sit on the app's own bottom buttons. */
+html.device-mode .cap-in { animation: dv-cap 7s ease forwards; }
+@keyframes dv-cap { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { html.device-mode .cap-in { animation: none; } }

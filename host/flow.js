@@ -72,7 +72,7 @@ export function mountFlow(root, ctx, route) {
     surfaces = surfaceDefs(flow);
     frames = surfaces.map((s) => {
       const d = ctx.device(s.device);
-      const f = createFrame({ device: d, theme: ctx.prefs.theme, bezel: !builtBare, readyTimeout: m.app.readyTimeout, keyboard: !!m.defaults?.keyboard, onEvent: (fr, msg) => { if (msg.event === 'state' || msg.event === 'ready') paintLabels(); } });
+      const f = createFrame({ device: d, theme: ctx.prefs.theme, bezel: !builtBare, chrome: ctx.deviceMode ? false : undefined, readyTimeout: m.app.readyTimeout, keyboard: !!m.defaults?.keyboard, onEvent: (fr, msg) => { if (msg.event === 'state' || msg.event === 'ready') paintLabels(); } });
       ctx.live.add(f);
       f.surfaceId = s.id;
       f.labelEl = h('div', { class: 'frame-label' });
@@ -103,6 +103,7 @@ export function mountFlow(root, ctx, route) {
 
   function fit() {
     if (!frames.length) return;
+    if (ctx.deviceMode) { frames.forEach((f) => f.box.setScale(1)); stageWrap.style.setProperty('--cap', '0px'); return; } // a real device: full screen, the caption floats
     // Room below the devices for the caption, and the player bar under it when it shows (styles.css: .has-player .caption).
     // Present: no labels, a thin margin, and the devices may grow past 1:1 to fill the screen.
     const p = ctx.present;
@@ -120,6 +121,7 @@ export function mountFlow(root, ctx, route) {
     frames.forEach((f, i) => {
       const s = surfaces[i];
       f.wrap.classList.toggle('active', surfaces.length > 1 && s.id === on);
+      if (ctx.deviceMode) f.wrap.hidden = s.id !== (on || surfaces[0].id); // a phone shows the device the step is on
       const c = re ? re.controls(s.id) : {};
       f.labelEl.innerHTML = '';
       f.labelEl.append(...[
@@ -164,7 +166,7 @@ export function mountFlow(root, ctx, route) {
 
   async function act(a, step, animate, tk) {
     const f = frameFor(a.on || step.on);
-    const fingerOn = animate && ctx.prefs.finger !== false && !a.noFinger;
+    const fingerOn = animate && ctx.prefs.finger !== false && !a.noFinger && !ctx.deviceMode; // a real phone shows the app, not a finger
     const move = 650 / speed();
     const kind = ACTIONS.find((k) => k in a);
     const touch = async (target) => {

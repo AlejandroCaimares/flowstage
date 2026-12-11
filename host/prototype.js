@@ -41,7 +41,8 @@ export function mountPrototype(root, ctx, route) {
     if (ctx.prefs.protoSolo && surfaces.some((x) => x.id === ctx.prefs.protoSolo)) return [ctx.prefs.protoSolo];
     return surfaces.map((x) => x.id);
   })();
-  const shown = () => surfaces.filter((x) => shownIds.includes(x.id));
+  // On a real device (#/device) one app fills the screen: the first of those shown.
+  const shown = () => { const l = surfaces.filter((x) => shownIds.includes(x.id)); return ctx.deviceMode ? l.slice(0, 1) : l; };
 
   function loadFrame(f) {
     const s = f.surface;
@@ -56,6 +57,8 @@ export function mountPrototype(root, ctx, route) {
   const KINDS = [['phone', 'Phones'], ['tablet', 'Tablets'], ['desktop', 'Web']];
   const baseDevice = (s) => s.device || m.defaults?.device || 'iphone-16';
   function deviceOf(s) {
+    // Phone drives (Open on device): the app the phone shows takes the phone's size.
+    if (ctx.peerDevice && (!ctx.peerDevice.surface || ctx.peerDevice.surface === s.id)) return ctx.peerDevice;
     const pick = (ctx.prefs.appDevice || {})[s.id];
     return ctx.device(pick && ctx.devices[pick] ? pick : baseDevice(s));
   }
@@ -99,7 +102,7 @@ export function mountPrototype(root, ctx, route) {
   /** The URL the app is on now: read live when same-origin (the app moves on as people click), else the last one loaded. */
   function hrefOf(f) {
     try { const u = f.iframe.contentWindow.location.href; if (u && u !== 'about:blank') return u; } catch {}
-    return f.url || '';
+    return f.href || f.url || ''; // another origin: what the bridge last said, else the last URL loaded
   }
   const norm = (u) => { try { const x = new URL(u, location.href); return x.origin + x.pathname.replace(/\/index\.html$/, '/') + x.search + (x.hash === '#' ? '' : x.hash); } catch { return u; } };
   /** The listed screen a frame shows, if its URL is one (the selected screen wins a tie: variants can share a URL). */
@@ -182,7 +185,7 @@ export function mountPrototype(root, ctx, route) {
       if (switchEl) { const next = viewSwitch(); switchEl.replaceWith(next); switchEl = next; }
       syncHash();
     });
-    switchEl = multi() ? viewSwitch() : null;
+    switchEl = multi() && !ctx.deviceMode ? viewSwitch() : null;
     if (switchEl) stage.append(switchEl);
     fit();
     frames.forEach(loadFrame);
@@ -230,6 +233,7 @@ export function mountPrototype(root, ctx, route) {
 
   function fit() {
     if (!frames.length) return;
+    if (ctx.deviceMode) return frames.forEach((f) => f.box.setScale(1)); // a real device: the app at its own size
     // Present: no labels or app switch, a thin margin, and the device may grow past 1:1 to fill the screen.
     const p = ctx.present;
     const pad = p ? 24 : 64, gap = 56, labelH = p ? 0 : 38 + (multi() ? 44 : 0);
@@ -332,7 +336,7 @@ export function mountPrototype(root, ctx, route) {
     // tweaks: values that win over the screen's own (a cell opened from the state grid).
     s.tweaks = tweaks ? { ...(sc.tweaks || {}), ...tweaks } : sc.tweaks || null;
     let next = shownIds;
-    if (focus) next = [s.id];
+    if (focus || ctx.deviceMode) next = [s.id];
     else if (!shownIds.includes(s.id)) next = shownIds.length === 1 ? [s.id] : ids([...shownIds, s.id]);
     const rebuild = next.join() !== shownIds.join();
     if (rebuild) { shownIds = next; ctx.prefs.protoShown = next; ctx.savePrefs(); }
@@ -450,11 +454,11 @@ export function mountPrototype(root, ctx, route) {
     onParams(p) { applyParams(p); },
     onComments() { if (!recording) paintSide(); paintLabels(); },
     // Multiplayer: the apps on stage and the state each one is in (apps move on as people click).
-    mpState: () => ({ shown: shownIds, paths: Object.fromEntries(frames.map((f) => [f.surfaceId, pathOf(f)])) }),
+    mpState: () => ({ shown: ctx.deviceMode ? shown().map((x) => x.id) : shownIds, paths: Object.fromEntries(frames.map((f) => [f.surfaceId, pathOf(f)])) }),
     mpApply(s) {
       if (!s) return;
       const want = ids(s.shown || []);
-      if (want.length && want.join() !== shownIds.join()) { shownIds = want; ctx.prefs.protoShown = want; ctx.savePrefs(); build(); paintSide(); }
+      if (want.length && want.join() !== shownIds.join() && !ctx.deviceMode) { shownIds = want; ctx.prefs.protoShown = want; ctx.savePrefs(); build(); paintSide(); }
       for (const f of frames) {
         const pth = s.paths?.[f.surfaceId];
         if (pth != null && pth !== pathOf(f)) { f.surface.current = pth; f.navigate(ctx.url(pth, f.device, f.surface.tweaks)); }

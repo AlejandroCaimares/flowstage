@@ -22,7 +22,7 @@ export function createMultiplayer(ctx) {
   let lastApplied = '';
   let mine = {};        // the last presence sent
 
-  const name = () => ctx.comments.author() || 'Guest';
+  const name = () => ctx.mpName?.() || ctx.comments.author() || 'Guest';
   const viewKey = () => (ctx.route ? `${ctx.route.name}/${ctx.route.arg || ''}` : '');
 
   // ---------- sending ----------
@@ -244,7 +244,7 @@ export function createMultiplayer(ctx) {
   const initials = (n) => String(n || '?').trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase() || '?';
   const where = (p) => {
     const [v] = String(p.view || '').split('/');
-    return { prototype: 'Prototype', canvas: 'Canvas', flow: 'Flow' }[v] || '';
+    return { prototype: 'Prototype', canvas: 'Canvas', flow: 'Flow', device: 'On a device' }[v] || '';
   };
   function pill() {
     const list = [...peers.values()];
@@ -262,7 +262,7 @@ export function createMultiplayer(ctx) {
     try { s = await (await fetch('__fs/session', { cache: 'no-store' })).json(); } catch {}
     ctx.guest = !!(s && !s.local);
     if (ctx.guest) ctx.onGuest?.();
-    if (!ctx.guest || ctx.comments.author()) return;
+    if (!ctx.guest || ctx.comments.author() || ctx.route?.name === 'device') return; // a phone on #/device goes by its model
     const input = h('input', { class: 'fs-input', placeholder: 'Your name', autofocus: true });
     const go = () => { const v = input.value.trim(); if (!v) return input.focus(); ctx.comments.setAuthor(v); card.remove(); if (joined) send({ name: v }); else join(); ctx.comments.reload(); };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
@@ -276,6 +276,11 @@ export function createMultiplayer(ctx) {
   welcome();
 
   return {
+    id,
+    /** Everyone else here now. */
+    list: () => [...peers.values()],
+    /** Join without waiting for input (a phone on #/device, the Open on device sheet). */
+    joinNow: () => join(),
     onRoster, upsert, remove, pill, follow, stopFollowing,
     following: () => following,
     /** Names of the agents in the room now (for @mentions). */

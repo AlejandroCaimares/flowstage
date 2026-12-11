@@ -6,6 +6,18 @@ Three ways, from most to least live. Don't share, publish or upload anything unl
 
 `flowstage dev <dir> --host` prints a network link with an access code; guests get presence, live cursors, follow and live comments, but cannot write the project. Give the user the printed link; a tunnel (cloudflared) reaches people outside the network. Only add `--host` when they ask to share live.
 
+An app with its own dev server (`app.url` on localhost) reaches guests through Flowstage on a second port (the host's port + 1000, or `--proxy-port <n>`), behind the same code, HMR included; its dev server can stay on localhost (no `vite --host` needed).
+
+## Open on a phone or tablet
+
+When the user wants to see it on their phone: tell them to press **Device** (top right) and scan the QR code. (From the terminal the same link is `http://<lan-ip>:<port>/?key=<code>#/device` once the server runs with `--host`.)
+
+- The sheet puts the server on the Wi-Fi if it isn't yet (a local-only switch that adds an access code; anyone on the Wi-Fi with the code can open it, until the server stops). Don't switch it on for them unprompted.
+- `#/device` shows the app alone, full screen at the phone's real size, safe areas reported to the app as `--fs-safe-top` / `--fs-safe-bottom` (the same variables a drawn device sets). `#/device?screen=<id>` starts on a screen.
+- Mirroring: **This screen drives** (default) — the phone follows the desktop's screen in Prototype and its flow step in Flow (caption at the bottom, no finger). **Phone drives** — the desktop's frame follows the phone's route at the phone's size. Toggle in the sheet or with the tab on the phone's right edge. Only the app's URL follows (route, query, hash); state the app keeps in memory does not. Apps on another origin need the bridge for the phone to report where it is.
+- Phone not on the same Wi-Fi: a tunnel. One tunnel reaches one port, so an `app.url` app needs two: one to the host port, one to the app proxy port, then restart with `--app-tunnel <the second tunnel's URL>`. The access code is a cookie per hostname: with two different tunnel hostnames the app's frame is a third party and Safari won't send it, so for an iPhone use `tailscale serve` with both ports on one hostname (e.g. `tailscale serve --bg --https=443 http://localhost:4400` and `--https=8443 http://localhost:5400`, then `--app-tunnel https://<machine>.<tailnet>.ts.net:8443`). `app.serve` apps need one tunnel: they are served by the host itself.
+- Camera, location and clipboard in the app need HTTPS: a tunnel or `tailscale serve`, not the plain Wi-Fi link.
+
 ## Publishing a link
 
 When they ask to share it online, send it to someone, or "host it": the user can press **Share** › **Publish** on a host card (with a **Log in** button when needed); from the terminal: `flowstage publish <dir> --to cloudflare|netlify|vercel|github|gitlab`.

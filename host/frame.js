@@ -118,6 +118,7 @@ export function createFrame(opts) {
       if (m.event === 'hostmove') { window.dispatchEvent(new Event('fs-hostmove')); return; }
       if (m.event === 'hostkey') window.dispatchEvent(new KeyboardEvent('keydown', { key: m.key, shiftKey: !!m.shift, bubbles: true }));
       if (m.event === 'state') f.state = m.label;
+      if (m.event === 'location') f.href = m.href; // where the app is now, from the bridge (cross-origin frames)
       opts.onEvent && opts.onEvent(f, m);
     }
   };
@@ -144,7 +145,7 @@ export function createFrame(opts) {
     f.iframe.name = 'fs:' + JSON.stringify(f.env || {});
     newReady();
     f.loaded = false;
-    f.url = url;
+    f.url = url; f.href = null;
     if (f.kb) f.kb.hide();
     if (f.urlEl) f.urlEl.textContent = prettyUrl(url);
     // A fresh iframe every time: a hash-only change would not reload the document otherwise.
@@ -162,7 +163,7 @@ export function createFrame(opts) {
     const next = new URL(url, location.href);
     const cur = f.url ? new URL(f.url, location.href) : null;
     if (f.bridge && cur && cur.origin === next.origin && cur.pathname === next.pathname && cur.search === next.search) {
-      f.url = url; if (f.urlEl) f.urlEl.textContent = prettyUrl(url);
+      f.url = url; f.href = null; if (f.urlEl) f.urlEl.textContent = prettyUrl(url);
       await f.rpc('goto', { path: next.hash || '#' }).catch(() => {});
       return true;
     }

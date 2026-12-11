@@ -442,6 +442,13 @@
       lastMove = now;
       post({ event: 'hostmove' });
     }, { passive: true });
+    // Where the app is now: a host on another origin can't read the frame's address, and a phone driving the
+    // desktop (Open on device) needs it. Route changes come by hash, history or a router: check twice a second.
+    var lastHref = '';
+    var sayWhere = function () { if (location.href !== lastHref) { lastHref = location.href; post({ event: 'location', href: lastHref }); } };
+    window.addEventListener('hashchange', sayWhere);
+    window.addEventListener('popstate', sayWhere);
+    setInterval(sayWhere, 500);
   }
 
   // ---------- inspect: what is under a point, for a comment the agent will act on ("make this orange") ----------

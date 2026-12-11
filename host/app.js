@@ -14,8 +14,9 @@ import { createShare, SHARE_ICON } from './share.js';
 import { createMultiplayer } from './multiplayer.js';
 import { createDesign } from './design.js';
 import { createSwitcher, CHEVRON } from './switcher.js';
+import { createDeviceSheet, mountDevice, DEVICE_ICON } from './device.js';
 
-const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture, grid: mountGrid };
+const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture, grid: mountGrid, device: mountDevice };
 const $ = (s) => document.querySelector(s);
 
 const ctx = {
@@ -55,12 +56,13 @@ ctx.url = (p, device, tweaks) => {
 ctx.usesKey = (p, key) => p != null && new RegExp(`\\{${key}\\}`).test(p);
 
 /** A device by id; with none, the manifest's default device (the per-app picker lives in Prototype). */
-ctx.device = (id) => ctx.devices[id] || ctx.devices[ctx.manifest.defaults?.device] || ctx.devices['iphone-16'];
+ctx.device = (id) => ctx.realDevice || ctx.devices[id] || ctx.devices[ctx.manifest.defaults?.device] || ctx.devices['iphone-16'];
 
 ctx.env = (device, extra) => {
   const d = device || ctx.device();
   return {
-    device: { id: d.id, kind: d.kind, os: d.os, w: d.w, h: d.h, safeTop: d.chrome === false ? 0 : d.safeTop || 0, safeBottom: d.chrome === false ? 0 : d.safeBottom || 0 },
+    // A real device (#/device) has no drawn status bar, but its own notch and home indicator: those are its safe areas.
+    device: { id: d.id, kind: d.kind, os: d.os, w: d.w, h: d.h, safeTop: d.chrome === false && !d.real ? 0 : d.safeTop || 0, safeBottom: d.chrome === false && !d.real ? 0 : d.safeBottom || 0 },
     theme: ctx.prefs.theme, tweaks: { ...ctx.prefs.tweaks }, ...extra,
   };
 };
@@ -139,6 +141,7 @@ export function toast(msg, kind = 'info', ms = 3200) {
 }
 ctx.toast = toast;
 ctx.renderTopbar = () => renderTopbar();
+ctx.remount = () => mountView(route());
 
 // ---------- present ----------
 // Present: real fullscreen when the browser allows it, and in any case a layout with none of Flowstage's chrome,
@@ -303,6 +306,9 @@ function renderTopbar() {
     // Share: export a copy for other people (only where there is a dev server to write it).
     ctx.share && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost sh-btn' + (ctx.share.isOpen() ? ' on' : ''), title: 'Share a copy', onclick: (e) => { ctx.share.toggle(e.currentTarget); renderTopbar(); },
       html: `${SHARE_ICON}<span>Share</span>` }) : null,
+    // Open on device: a QR code for a phone on this Wi-Fi (this machine only; not for guests or a shared copy).
+    ctx.deviceSheet && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost dv-btn' + (ctx.deviceSheet.isOpen() ? ' on' : ''), title: 'Open on a phone or tablet', onclick: (e) => { ctx.deviceSheet.toggle(e.currentTarget); renderTopbar(); },
+      html: `${DEVICE_ICON}<span>Device</span>` }) : null,
     PRESENTABLE.includes(name) ? h('button', { class: 'btn ghost pr-btn', title: 'Present full screen (P)', onclick: () => setPresent(true), html: `${PRESENT_ICON}<span>Present</span>` }) : null,
     h('button', { class: 'btn icon ghost', title: 'Reload frames (R)', onclick: () => ctx.view?.reload?.(), html: '&#8635;' }),
   ].filter(Boolean);
@@ -530,6 +536,7 @@ async function boot() {
   ctx.design.load();
   if (!ctx.static) ctx.share = createShare(ctx);
   if (!ctx.static) ctx.switcher = createSwitcher(ctx);
+  if (!ctx.static) { ctx.deviceSheet = createDeviceSheet(ctx); ctx.deviceSheet.init(); }
   // Multiplayer needs the dev server, or a published link with a live room; the capture page (canvas pictures) never joins.
   if (ctx.static && ctx.liveRoom && route().name !== 'capture') {
     ctx.room = connectRoom({
@@ -552,6 +559,7 @@ async function boot() {
   if (!ctx.static) listen();
   window.addEventListener('keydown', (e) => {
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || e.metaKey || e.ctrlKey) return;
+    if (current?.name === 'device') return; // a tablet's keyboard types into the app, never a shortcut
     // A comment popover is open: letters are for it, not shortcuts (C would close it, R reload the app).
     if (document.querySelector('.cm-pop')) return;
     if (ctx.present) {
@@ -587,6 +595,9 @@ function peopleChanged() {
   if (k !== peopleKey) { peopleKey = k; renderTopbar(); ctx.comments?.onPeople?.(); }
 }
 
+/** Someone moved: a phone on #/device follows the desktop; the desktop's device sheet lists phones (and follows one that drives). */
+function onPresence() { ctx.view?.onPresence?.(); ctx.deviceSheet?.onPresence(); }
+
 /** Live reload from the dev server: manifest, app files, canvas pictures, comments, people. */
 function listen() {
   const es = new EventSource('__fs/events');
@@ -602,8 +613,9 @@ function listen() {
   es.addEventListener('comments', () => ctx.comments.reload());
   es.addEventListener('edits', (e) => { try { ctx.design?.onServer(JSON.parse(e.data)); } catch {} });
   es.addEventListener('publish', () => ctx.share?.onPublish?.());
-  es.addEventListener('roster', (e) => ctx.mp?.onRoster(JSON.parse(e.data)));
-  es.addEventListener('presence', (e) => { ctx.mp?.upsert(JSON.parse(e.data)); peopleChanged(); });
+  es.addEventListener('roster', (e) => { ctx.mp?.onRoster(JSON.parse(e.data)); onPresence(); });
+  es.addEventListener('presence', (e) => { ctx.mp?.upsert(JSON.parse(e.data)); peopleChanged(); onPresence(); });
+  es.addEventListener('mirror', (e) => { const m = JSON.parse(e.data); ctx.deviceSheet?.onMirror(m); ctx.view?.onMirror?.(m); });
   es.addEventListener('leave', (e) => { ctx.mp?.remove(JSON.parse(e.data).id); peopleChanged(); });
   es.addEventListener('error', (e) => { try { const d = JSON.parse(e.data); toast(d.message, 'error', 6000); } catch {} });
 }
