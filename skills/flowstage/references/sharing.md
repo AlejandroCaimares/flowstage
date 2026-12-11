@@ -18,6 +18,14 @@ When the user wants to see it on their phone: tell them to press **Device** (top
 - Phone not on the same Wi-Fi: a tunnel. One tunnel reaches one port, so an `app.url` app needs two: one to the host port, one to the app proxy port, then restart with `--app-tunnel <the second tunnel's URL>`. The access code is a cookie per hostname: with two different tunnel hostnames the app's frame is a third party and Safari won't send it, so for an iPhone use `tailscale serve` with both ports on one hostname (e.g. `tailscale serve --bg --https=443 http://localhost:4400` and `--https=8443 http://localhost:5400`, then `--app-tunnel https://<machine>.<tailnet>.ts.net:8443`). `app.serve` apps need one tunnel: they are served by the host itself.
 - Camera, location and clipboard in the app need HTTPS: a tunnel or `tailscale serve`, not the plain Wi-Fi link.
 
+## A video of a flow
+
+When the user wants a video (a demo, a walkthrough, something to post): tell them to open the flow, press **Record** (top right in Present, the round button in the Flow player bar, or `Shift+R`) and pick this tab (Chrome, Edge) or this window (Firefox, Safari). It switches to Present, counts down, plays the flow from step 1 to the end and stops itself a second later; `Esc` stops early. The file (`<project>-<flow>.mp4` or `.webm`) is offered for download in the browser; nothing is uploaded.
+
+- It's the person's browser asking to share the screen, so an agent can't start it from the terminal.
+- It needs `localhost` or `https`. On a plain-http Wi-Fi link (`dev --host` guests) and on phones there's no Record button; Present suggests the computer's screen recorder (`Cmd+Shift+5` on a Mac, `Win+Alt+R` on Windows).
+- Flowstage's own controls are hidden while it records. The video shows whatever was on screen: remind them to check it before sharing.
+
 ## Publishing a link
 
 When they ask to share it online, send it to someone, or "host it": the user can press **Share** › **Publish** on a host card (with a **Log in** button when needed); from the terminal: `flowstage publish <dir> --to cloudflare|netlify|vercel|github|gitlab`.

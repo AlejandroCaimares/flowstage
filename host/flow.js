@@ -465,6 +465,7 @@ export function mountFlow(root, ctx, route) {
         h('span', { class: 'pl-title' }, st ? st.title || '' : done ? '' : 'Ready')),
       playAll ? h('span', { class: 'chip info pl-all' }, `Flow ${flows.indexOf(flow) + 1} of ${flows.length}`) : null,
       speedSeg(),
+      ctx.present ? null : ctx.recorder?.button({ compact: true }), // in Present it sits with the present controls
       h('button', { class: 'btn icon ghost pl-panel', title: 'Show the Flows panel (S)', 'aria-label': 'Show the Flows panel', onclick: () => setCollapsed(false), html: PANEL_ICON })));
   }
 
@@ -482,6 +483,8 @@ export function mountFlow(root, ctx, route) {
     onTheme(theme) { frames.forEach((f) => f.setTheme(theme)); jumpTo(done); },
     onTweak() { jumpTo(done); },
     sidebar: () => ({ name: 'Flows', open: !collapsed, right: true }),
+    /** Record (record.js): back to step 1 during the count, then this flow played to its end (not "Play all"). */
+    recordable: () => ({ id: flow.id, prepare: () => jumpTo(0), play: async () => { const all = playAll; playAll = false; try { await play(); } finally { playAll = all; } }, stop: pause }),
     toggleSidebar: () => setCollapsed(!collapsed),
     /** Present on or off, or its frame toggled: rebuild (and replay to this step) only when the device body comes or goes. */
     onPresent() {

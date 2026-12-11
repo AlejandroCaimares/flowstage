@@ -1083,6 +1083,32 @@ html.present-awake .present-hud { opacity: 1; pointer-events: auto; }
 .present-hint kbd { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,.14); }
 @media (prefers-reduced-motion: reduce) { .fs-player, .present-hud, .present-hint { transition: none; } .pl-seg.run::before { animation: none; } }
 
+/* ---------- record in the browser (record.js) ---------- */
+.rec-btn svg circle:last-child, .rec-tip svg circle:last-child { fill: var(--danger); }
+.present-hud .rec-tip { color: #8e8e9a; }
+.present-hud .rec-tip svg circle:last-child { fill: currentColor; }
+/* While recording, nothing of Flowstage's own is on screen except the Stop pill, and that only while the mouse moves. */
+html.fs-recording .present-hud, html.fs-recording .fs-player, html.fs-recording .present-hint, html.fs-recording .rec-hint,
+html.fs-recording #toasts .fs-toast:not(.error), html.fs-recording .fs-menu { display: none !important; }
+.rec-hint { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 70; padding: 10px 16px; border-radius: 10px; background: rgba(24, 24, 30, .92); color: #fff; font-weight: 600; pointer-events: none; }
+.rec-count { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+.rec-count b { width: 132px; height: 132px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(18, 18, 24, .78); color: #fff; font: 700 64px/1 ui-sans-serif, -apple-system, Inter, sans-serif; backdrop-filter: blur(8px); animation: rec-pop .7s ease-out both; }
+@keyframes rec-pop { 0% { transform: scale(.7); opacity: 0; } 25% { transform: scale(1); opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; } }
+.rec-live { position: fixed; top: 16px; right: 16px; z-index: 70; display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; border-radius: 12px; background: rgba(24, 24, 30, .86); color: #f0f0f4; backdrop-filter: blur(8px); opacity: 0; pointer-events: none; transition: opacity .2s; }
+html.present-awake .rec-live { opacity: 1; pointer-events: auto; }
+.rec-live .btn { height: 28px; background: rgba(255,255,255,.14); border-color: transparent; color: #fff; }
+.rec-time { font-variant-numeric: tabular-nums; min-width: 34px; }
+.rec-sheet { position: fixed; inset: 0; z-index: 80; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(10, 10, 14, .55); }
+.rec-card { --bg: #fff; --line2: #d3d3d9; --text: #17171c; --sub: #6b6b76; width: min(640px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 16px; background: var(--bg); color: var(--text); box-shadow: 0 24px 60px -12px rgba(0,0,0,.45); }
+html[data-app-theme="dark"] .rec-card { --bg: #26262c; --line2: #4a4a54; --text: #f0f0f4; --sub: #a0a0ac; }
+.rec-head { display: flex; align-items: baseline; gap: 10px; }
+.rec-head b { font-size: 15px; }
+.rec-video { width: 100%; min-height: 0; max-height: 60vh; border-radius: 10px; background: #000; object-fit: contain; }
+.rec-privacy { margin: 0; color: var(--sub); }
+.rec-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rec-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .rec-count b { animation: none; } .rec-live { transition: none; } }
+
 /* ---------- sign-off: review status per screen and flow (signoff.js) ---------- */
 .so-dot { --so: #b8b8c2; flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--so); box-sizing: border-box; }
 .so-dot.st-draft { background: transparent; border: 1.5px solid var(--so); }

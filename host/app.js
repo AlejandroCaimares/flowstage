@@ -15,6 +15,7 @@ import { createMultiplayer } from './multiplayer.js';
 import { createDesign } from './design.js';
 import { createSwitcher, CHEVRON } from './switcher.js';
 import { createDeviceSheet, mountDevice, DEVICE_ICON } from './device.js';
+import { createRecorder } from './record.js';
 
 const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture, grid: mountGrid, device: mountDevice };
 const $ = (s) => document.querySelector(s);
@@ -158,7 +159,7 @@ function wake() {
   root.classList.add('present-awake');
   clearTimeout(wakeT);
   const nap = () => {
-    if (document.querySelector('.fs-player:hover, .present-hud:hover, .fs-menu')) { wakeT = setTimeout(nap, 2000); return; }
+    if (document.querySelector('.fs-player:hover, .present-hud:hover, .rec-live:hover, .fs-menu')) { wakeT = setTimeout(nap, 2000); return; }
     root.classList.remove('present-awake');
   };
   wakeT = setTimeout(nap, 2000);
@@ -187,6 +188,8 @@ function paintHud() {
   hud.innerHTML = '';
   const framed = ctx.prefs.presentFrame !== false;
   hud.append(
+    // Record a video of this (record.js); where the browser can't, the same place says how to record instead.
+    ctx.recorder?.button({ tip: true }),
     h('div', { class: 'seg', role: 'group', 'aria-label': 'Device frame' },
       h('button', { class: framed ? 'on' : '', 'aria-pressed': String(framed), onclick: () => setPresentFrame(true) }, 'Frame'),
       h('button', { class: framed ? '' : 'on', 'aria-pressed': String(!framed), onclick: () => setPresentFrame(false) }, 'No frame')),
@@ -229,8 +232,11 @@ function setPresent(on, { fullscreen = true } = {}) {
 function leavePresent() {
   ctx.present = false;
   presentChrome(false);
+  ctx.recorder?.onPresentOff();
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 }
+
+ctx.setPresent = setPresent;
 
 // Leaving browser fullscreen (Esc is the browser's, it never reaches the page) leaves present too.
 document.addEventListener('fullscreenchange', () => {
@@ -551,6 +557,8 @@ async function boot() {
     });
   }
   if ((!ctx.static || ctx.room) && route().name !== 'capture') ctx.mp = createMultiplayer(ctx);
+  // Record in the browser (getDisplayMedia + MediaRecorder): any view that can present, any browser that can capture.
+  if (route().name !== 'capture') ctx.recorder = createRecorder(ctx);
   // A guest on a hosted server: hide what writes the project (Record, Save as defaults, Share, Retake).
   ctx.onGuest = () => { tweaks.rebuild(); ctx.design?.setOpen(false); ctx.comments.afterPop(() => mountView(route())); };
   window.addEventListener('hashchange', onRoute);
@@ -563,6 +571,11 @@ async function boot() {
     if (current?.name === 'device') return; // a tablet's keyboard types into the app, never a shortcut
     // A comment popover is open: letters are for it, not shortcuts (C would close it, R reload the app).
     if (document.querySelector('.cm-pop')) return;
+    // Recording: Esc or Shift+R stops it (Esc must not leave present mid-take). The result sheet: no shortcuts under it.
+    if (ctx.recorder?.sheetOpen()) return;
+    if (ctx.recorder?.active()) {
+      if (e.key === 'Escape' || ((e.key === 'r' || e.key === 'R') && e.shiftKey)) { e.preventDefault(); ctx.recorder.stop(); return; }
+    } else if ((e.key === 'r' || e.key === 'R') && e.shiftKey && PRESENTABLE.includes(current?.name) && ctx.recorder) { e.preventDefault(); ctx.recorder.start(); return; }
     if (ctx.present) {
       wake();
       if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') { e.preventDefault(); setPresent(false); }

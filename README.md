@@ -99,6 +99,17 @@ Whoever gets it double-clicks **Open on Mac** or **Open on Windows**. That start
 - **Viewers can play and explore, but not edit.** They use Prototype, Canvas, Flow, themes and tweaks; Record, Save as defaults and Retake are hidden.
 - **Comments in a copy** are saved in the viewer's browser. **Download my comments** in the Comments panel saves a file; send it back and run `flowstage comments import <file> --dir my-idea`. Importing the same file twice changes nothing. `--no-comments` leaves your comments out of the copy.
 
+## Record a video
+
+Press **Record** in Present (top right, with the present controls) or the round button in the Flow player bar, or `Shift+R` in Prototype or Flow. It records in the browser you're using, with nothing to install:
+
+1. The browser asks what to share. Chrome and Edge offer **this tab** first; Firefox and Safari list windows and screens (a hint says **Pick this window**).
+2. Flowstage switches to Present, counts 3-2-1 (the count isn't recorded), then plays the flow from step 1 to the end and stops a second later. On Prototype there's no flow to play: it records what you do until you stop.
+3. Stop early with `Esc`, `Shift+R`, the **Stop** pill (top right; it shows only while the mouse moves, so a still mouse keeps it out of the video), or the browser's own **Stop sharing**.
+4. A sheet shows the video with its length and size: **Download** saves `<project>-<flow>.mp4` (Safari, newer Chrome) or `.webm`, **Discard** throws it away. Nothing is uploaded. The video shows whatever was on screen, so check it before you share it.
+
+While it records, none of Flowstage's own controls are on screen; the app, the finger and the captions are. Recording needs a desktop browser on `localhost` or `https`: guests on a plain-http Wi-Fi link (`dev --host`) and phones don't get the button, and Present says to use the computer's own screen recorder instead (`Cmd+Shift+5` on a Mac, `Win+Alt+R` on Windows).
+
 ## Work on it together
 
 ```
@@ -166,7 +177,7 @@ Press `D`. **Layers** opens on the left (the selected screen's layer tree, like 
 
 ## Keys
 
-`1` `2` `3` switch tabs · `D` Design · `+` `-` `0` zoom (Prototype and Flow) · `C` Comments · `T` Tweaks · `/` cursor chat · `R` reload frames · Flow: `Space` play/pause, `←` `→` step, `Home` restart, `S` hides the Flows panel (a player bar takes its place on stage) · `P` Present (Prototype and Flow): full screen, no chrome, `←` `→` walk the screens or steps, `F` full screen again, `Esc` leaves · Canvas: `F` fit, `+` `-` zoom, drag to pan, double-click a screen to open it in Prototype.
+`1` `2` `3` switch tabs · `D` Design · `+` `-` `0` zoom (Prototype and Flow) · `C` Comments · `T` Tweaks · `/` cursor chat · `R` reload frames · Flow: `Space` play/pause, `←` `→` step, `Home` restart, `S` hides the Flows panel (a player bar takes its place on stage) · `P` Present (Prototype and Flow): full screen, no chrome, `←` `→` walk the screens or steps, `F` full screen again, `Esc` leaves · `Shift+R` record a video (Prototype and Flow; `Esc` or `Shift+R` stops) · Canvas: `F` fit, `+` `-` zoom, drag to pan, double-click a screen to open it in Prototype.
 
 ## Deep links
 
