@@ -21,7 +21,7 @@ It builds on the Phase A board.
 3. **Make variations:** the agent produces N variants of a screen from a short brief.
 4. Compare iterations side by side and as a visual diff. Mark one **Final** and promote it.
 5. The board stays fast with hundreds of screens across pages.
-6. Optionally back an iteration with a real git branch, for changes too big for a flag.
+6. Back an iteration with a real git branch, for changes too big for a flag.
 
 ## Non-goals (Phase B)
 
@@ -29,11 +29,12 @@ It builds on the Phase A board.
 - Guests creating pages or variants. Read-only for guests, as in Phase A.
 - Merging branches automatically without the owner confirming.
 
-## Decisions already made (owner to confirm the starred ones)
+## Decisions already made (confirmed by the owner, 2026-12-11)
 
-- **Iterations ship as pages with flag-backed variants first (B1–B4). Git-branch-backed iterations come last (B5)**, and B5 may be cut if B1–B4 cover the need. *(open decision #2 in the roadmap)*
-- ★ **The variant convention:** a variant screen renders the same app with a variant number passed in, and the app branches on it (below). The agent writes that branch.
-- ★ **Variant screens are real entries in `flowstage.json` `screens`.** That way Prototype, flows, comments, sign-off, the grid and video all work on them for free.
+- **Iterations ship as pages with flag-backed variants first (B1–B4), then git-branch-backed iterations (B5). B5 is in scope.**
+- **The variant convention:** a variant screen renders the same app with a variant number passed in, and the app branches on it (below). The agent writes that branch.
+- **Variant screens are real entries in `flowstage.json` `screens`.** That way Prototype, flows, comments, sign-off, the grid and video all work on them for free.
+- **After a promotion, dropped iteration pages are archived, not deleted.**
 
 ## Ground rules for the builder
 
@@ -191,7 +192,7 @@ Iterations multiply screens. Chrome keeps about 16 WebGL contexts, and every liv
 
 ---
 
-## B5 (#14): Iterations backed by a git branch (optional, last)
+## B5 (#14): Iterations backed by a git branch (last)
 
 ### What
 
@@ -219,13 +220,12 @@ For changes too big for a `variant` flag, an iteration page can be **backed by a
 - [ ] On a scratch git repo copy of barista: back with a branch → edit in the worktree → the page shows the difference live → Make final merges → the page returns to base rendering. Then a second iteration → Drop, which refuses while dirty and works after a confirm.
 - [ ] All git calls use execFile with argument arrays. No shell strings. Refs and branch names validated. Unit tests for name sanitising and command building.
 - [ ] Every endpoint is local-only. Nothing pushes. Worktrees are cleaned up on drop, and `flowstage doctor` (or `check`) lists orphaned ones.
-- [ ] If B5 is cut, the roadmap and docs say so and B1–B4 stand alone.
 
 ---
 
 ## Phase B definition of done
 
-- [ ] B1–B4 done and merged (B5 done or explicitly cut by the owner), each reviewed by Claude Code.
+- [ ] B1–B5 done and merged, each reviewed by Claude Code.
 - [ ] `npm test` passes, new pure modules tested, no new dependencies.
 - [ ] Base screens unchanged by anything in Phase B (pixel comparison on every example).
 - [ ] The scale budget from B3 is met with the iteration pages in use.
@@ -239,8 +239,6 @@ For changes too big for a `variant` flag, an iteration page can be **backed by a
   - the agent guide explains how to implement a variant and how to verify the base is unchanged.
 - [ ] A hand-off report per item in the Phase A format.
 
-## Open questions for the owner (answer before B1 starts)
+## Open questions
 
-1. Is the variant convention (`Flowstage.variant` in one codebase) acceptable as the default, with branches only in B5?
-2. Should **Clean up variants** after a promotion archive the dropped iteration pages (default) or delete them?
-3. Is B5 wanted, or should Phase B stop at B4?
+None. All answered by the owner on 2026-12-11 (see Decisions).
