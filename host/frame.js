@@ -115,6 +115,7 @@ export function createFrame(opts) {
       if (m.event === 'statusbar') f.setStatusTone(m.tone || null);
       if (m.event === 'painted') f.painted = true;
       // A shortcut pressed while the app had the keyboard: the host handles it as its own.
+      if (m.event === 'hostmove') { window.dispatchEvent(new Event('fs-hostmove')); return; }
       if (m.event === 'hostkey') window.dispatchEvent(new KeyboardEvent('keydown', { key: m.key, shiftKey: !!m.shift, bubbles: true }));
       if (m.event === 'state') f.state = m.label;
       opts.onEvent && opts.onEvent(f, m);

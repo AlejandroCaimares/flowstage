@@ -433,6 +433,15 @@
       if (editable(document.activeElement)) return;
       post({ event: 'hostkey', key: e.key, shift: e.shiftKey });
     });
+    // The pointer over the app never reaches the host page, so tell it (at most 4 times a second): in Present the
+    // device fills the window, and the player bar and controls wake on mouse movement.
+    var lastMove = 0;
+    window.addEventListener('pointermove', function () {
+      var now = Date.now();
+      if (now - lastMove < 250) return;
+      lastMove = now;
+      post({ event: 'hostmove' });
+    }, { passive: true });
   }
 
   // ---------- inspect: what is under a point, for a comment the agent will act on ("make this orange") ----------

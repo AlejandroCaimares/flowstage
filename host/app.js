@@ -232,6 +232,7 @@ document.addEventListener('fullscreenchange', () => {
   else paintHud();
 });
 addEventListener('mousemove', () => ctx.present && wake(), { passive: true });
+addEventListener('fs-hostmove', () => ctx.present && wake()); // the same, from inside an app frame (the bridge)
 
 // ---------- routing ----------
 function route() {

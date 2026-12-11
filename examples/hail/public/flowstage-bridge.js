@@ -423,15 +423,25 @@
     });
   }
 
-  // The host's single-key shortcuts (C comments, T tweaks, D design, R reload, 1-3 views, / chat, Esc) work while the app has
-  // the keyboard too, unless the app is using the key (a text field has focus, or it handled the key itself).
+  // The host's single-key shortcuts (C comments, T tweaks, D design, R reload, 1-3 views, / chat, Esc, P present, F full screen,
+  // ← → steps and screens) work while the app has the keyboard too, unless the app is using the key (a text field has focus,
+  // or it handled the key itself).
   if (inFrame) {
     window.addEventListener('keydown', function (e) {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !e.isTrusted) return;
-      if (!/^([ctrdCTRD123/]|Escape)$/.test(e.key)) return;
+      if (!/^([ctrdpfCTRDPF123/]|Escape|ArrowLeft|ArrowRight)$/.test(e.key)) return;
       if (editable(document.activeElement)) return;
       post({ event: 'hostkey', key: e.key, shift: e.shiftKey });
     });
+    // The pointer over the app never reaches the host page, so tell it (at most 4 times a second): in Present the
+    // device fills the window, and the player bar and controls wake on mouse movement.
+    var lastMove = 0;
+    window.addEventListener('pointermove', function () {
+      var now = Date.now();
+      if (now - lastMove < 250) return;
+      lastMove = now;
+      post({ event: 'hostmove' });
+    }, { passive: true });
   }
 
   // ---------- inspect: what is under a point, for a comment the agent will act on ("make this orange") ----------
