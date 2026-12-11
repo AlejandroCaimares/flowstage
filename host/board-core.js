@@ -52,6 +52,9 @@ export function checkBoard(board, screenIds) {
         add(at + '.iteration', 'expected a source page id, an iteration number ≥ 2 and an iteration status');
       }
     }
+    if (page.branch !== undefined && (!object(page.branch) || typeof page.branch.slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(page.branch.slug) || !page.iteration)) {
+      add(at + '.branch', 'expected { "slug": "<a-z0-9->" } on an iteration page');
+    }
     if (!Array.isArray(page.items)) { add(at + '.items', 'expected an array'); continue; }
     const sections = new Set(page.items.filter((item) => item?.type === 'section').map((item) => item.id));
     const onPage = new Set(page.items.filter((item) => object(item) && item.type !== 'connector').map((item) => item.id));
@@ -136,7 +139,7 @@ function ordered(value, keys) {
 export function serializeBoard(board) {
   const indent = (value, spaces) => JSON.stringify(value, null, 2).replace(/\n/g, '\n' + ' '.repeat(spaces));
   const pageText = board.pages.map(({ items, ...page }) => {
-    const fields = Object.entries(ordered(page, ['id', 'name', 'kind', 'iteration', 'archived'])).map(([key, value]) => `      ${JSON.stringify(key)}: ${indent(value, 6)}`);
+    const fields = Object.entries(ordered(page, ['id', 'name', 'kind', 'iteration', 'branch', 'archived'])).map(([key, value]) => `      ${JSON.stringify(key)}: ${indent(value, 6)}`);
     const lines = items.map((item) => '        ' + JSON.stringify(ordered(item, ['id', 'type', 'x', 'y', ...itemFields[item.type], ...common])));
     fields.push(lines.length ? `      "items": [\n${lines.join(',\n')}\n      ]` : '      "items": []');
     return `    {\n${fields.join(',\n')}\n    }`;

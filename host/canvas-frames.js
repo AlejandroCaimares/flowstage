@@ -20,7 +20,8 @@ export function canvasFrames(ctx, viewport, board) {
     const boxes = activeCards.map((c) => {
       const r = c.el.getBoundingClientRect();
       return { id: c, box: { x: r.left, y: r.top, w: r.width, h: r.height },
-        eligible: !imageOnly && (!ctx.static || c.pictureMissing === true) };
+        // A branch page (B5) has no pictures of its own: its cards go live (iteration pages are small).
+        eligible: !!ctx.appOverride || (!imageOnly && (!ctx.static || c.pictureMissing === true)) };
     });
     const { keep, evict, visible, near } = chooseLiveFrames({
       cards: boxes, viewport: { x: vr.left, y: vr.top, w: vr.width, h: vr.height },
@@ -36,7 +37,7 @@ export function canvasFrames(ctx, viewport, board) {
       if (visible.has(c)) live.set(c, now);
     }
     const nearby = new Set(near);
-    photos.request([...near, ...activeCards.filter((c) => !nearby.has(c))]);
+    if (!ctx.appOverride) photos.request([...near, ...activeCards.filter((c) => !nearby.has(c))]);
   }
 
   function reveal(c) {
@@ -82,6 +83,7 @@ export function canvasFrames(ctx, viewport, board) {
     reload(cards) {
       photos.invalidate();
       for (const c of cards) {
+        if (ctx.appOverride) c.pic?.replaceChildren(); // the base's picture would show the wrong code
         c.rects = null;
         c.pictureMissing = false;
         c.frame.setTheme(ctx.prefs.theme);

@@ -29,6 +29,8 @@ import { checkGrids } from '../host/grid-core.js';
 import { BOARD_FILE } from '../host/board-core.js';
 import { readBoard, saveBoard } from './board.mjs';
 import { saveVariants } from './variants.mjs';
+import { createBranches } from './branches.mjs';
+import { isSlug } from './branches-core.mjs';
 import { saveVariations } from './variations.mjs';
 import { checkVariants } from '../host/variants-core.js';
 import { BOARD_ASSETS } from '../host/annotation-core.js';
@@ -229,6 +231,8 @@ async function dev(args) {
   }
   let manifest = await readManifest(dir);
   let appUrl = null;
+  let branchesApi = null;
+  const branchApi = () => branchesApi;
   const report = (m) => {
     const { errs, warns } = checkManifest(m);
     warns.forEach((w) => console.log(c.yellow('  warn ') + w));
@@ -350,7 +354,7 @@ async function dev(args) {
       if (gate(req, res, u)) return;
       if (!local) {
         // Guests look and comment; only this machine writes the project.
-        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes', '/__fs/variants', '/__fs/variations'].includes(p)) {
+        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes', '/__fs/variants', '/__fs/branch', '/__fs/variations'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
         }
       }
@@ -516,6 +520,46 @@ async function dev(args) {
         return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : `Covers need ${BROWSER_NAMES} (or CHROME_PATH pointing at one).` });
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
+      // Branch-backed iterations (B5): status, create, diff, merge, drop. Nothing here pushes.
+      if (req.method === 'GET' && p === '/__fs/branches') {
+        const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+        const api = branchApi();
+        const board = readBoard(dir, (manifest.screens || []).map((s) => s.id)).board;
+        const slugs = [...new Set((board?.pages || []).map((pg) => pg.branch?.slug).filter(isSlug))];
+        try {
+          const list = await Promise.all(slugs.map(async (slug) => {
+            const st = await api.status(slug);
+            if (!st.missing && st.app.state === 'stopped' && local) await api.startApp(slug).catch(() => {});
+            return [slug, { ...st, app: api.appState(slug) }];
+          }));
+          return json(200, { repo: true, branches: Object.fromEntries(list), orphans: local ? (await api.orphaned(board)).map((w) => w.path) : [] });
+        } catch (e) { return json(200, { repo: false, branches: {}, orphans: [], error: e.message }); }
+      }
+      if (req.method === 'POST' && p === '/__fs/branch') {
+        const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+        let body;
+        try { body = JSON.parse(await readBody(req)); } catch {}
+        const api = branchApi();
+        const slug = body?.slug;
+        try {
+          if (body?.action === 'create') {
+            if (typeof body.name !== 'string' || !body.name.trim()) return json(400, { error: 'Name the page first.' });
+            const taken = Array.isArray(body.taken) ? body.taken.filter(isSlug) : [];
+            return json(200, await api.create(body.name, taken));
+          }
+          if (!isSlug(slug)) return json(400, { error: 'Choose a branch.' });
+          if (body.action === 'diff') return json(200, await api.diff(slug));
+          if (body.action === 'merge') { const r = await api.merge(slug); broadcast('app'); return json(200, r); }
+          if (body.action === 'drop') return json(200, await api.drop(slug, body.force === true));
+          return json(400, { error: 'Unknown branch action.' });
+        } catch (e) { return json(e.status || 500, { error: e.message, ...(e.extra || {}) }); }
+      }
+      if (req.method === 'GET' && p.startsWith('/__fs/branch/')) {
+        const [slug, ...rest] = p.slice('/__fs/branch/'.length).split('/');
+        const root = isSlug(slug) ? branchApi().staticRoot(slug) : null;
+        if (!root) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('No running branch app here.'); }
+        return serveDir(res, root, rest.join('/'), { inject: true });
+      }
       if (req.method === 'POST' && p === '/__fs/variants') {
         let body;
         try { body = JSON.parse(await readBody(req)); } catch {}
@@ -796,6 +840,9 @@ async function dev(args) {
 
   // Every project is on the list in ~/.flowstage, with a port of its own that it keeps (so bookmarks, layouts and shared links survive).
   const saved = process.env.FLOWSTAGE_NO_REGISTRY === '1' ? null : await addProject(dir, { touch: true }).catch(() => null);
+  branchesApi = createBranches({ dir, getManifest: () => manifest, projectId: saved?.id, freePort, waitForUrl,
+    log: (s) => console.log(c.dim('  ' + s)), onChange: () => broadcast('branches') });
+  process.on('exit', () => branchesApi.close());
   if (saved) await ensureLocationFor(dir).catch(() => {}); // so it shows under its folder in the projects home
   const want = Number(args.port || process.env.FLOWSTAGE_PORT || saved?.port || 4400);
   const port = await listen(server, want, hosting ? '0.0.0.0' : '127.0.0.1');
@@ -1056,6 +1103,11 @@ async function check(args) {
   errs.push(...board.errs);
   warns.push(...board.warns);
   if (!board.errs.length) warns.push(...await checkAssets(dir, board.board));
+  if (!board.errs.length) {
+    // Worktrees of branch-backed iterations that no page uses any more (left by a crash or a hand edit).
+    const lost = await createBranches({ dir, getManifest: () => m }).orphaned(board.board).catch(() => []);
+    for (const w of lost) warns.push(`orphaned iteration worktree ${w.path} (${w.branch}): remove it with git worktree remove "${w.path}" and git branch -D ${w.branch}`);
+  }
   warns.forEach((w) => console.log(c.yellow('warn  ') + w));
   errs.forEach((e) => console.log(c.red('error ') + e));
   const n = (k) => (m[k] || []).length;
@@ -1689,8 +1741,17 @@ async function tasksCmd(args) {
   const m = await readManifest(dir).catch(() => ({}));
   const me = args.mine ? agentName(args) : null;
   const list = store.comments.filter((x) => taskFor(x, me) && (args.all || OPEN_TASK(x)));
+  // Tasks on a branch-backed iteration page (B5) are edited in that branch's folder, not here.
+  const branchOf = new Map();
+  const board = readBoard(dir, screenIds(m)).board;
+  const api = createBranches({ dir, getManifest: () => m });
+  for (const pg of board?.pages || []) {
+    if (!pg.branch?.slug || !list.some((x) => x.anchor?.page === pg.id)) continue;
+    const st = await api.status(pg.branch.slug).catch(() => null);
+    if (st && !st.missing) branchOf.set(pg.id, { branch: st.branch, worktree: st.path, project: st.project });
+  }
   if (args.json) {
-    console.log(JSON.stringify(list.map((x) => ({ number: store.comments.indexOf(x) + 1, place: placeOf(x.anchor, m), hash: hashOf(x.anchor), ...x })), null, 2));
+    console.log(JSON.stringify(list.map((x) => ({ number: store.comments.indexOf(x) + 1, place: placeOf(x.anchor, m), hash: hashOf(x.anchor), ...(branchOf.has(x.anchor?.page) && { branch: branchOf.get(x.anchor.page) }), ...x })), null, 2));
     return;
   }
   if (!list.length) {
@@ -1698,11 +1759,11 @@ async function tasksCmd(args) {
     console.log(c.dim(`No tasks for the agent${done ? ` (${done} done, waiting for review)` : ''}. People make one with “Send to agent” on a comment, or by starting it with @agent.`));
     return;
   }
-  printTasks(store, list, m);
+  printTasks(store, list, m, branchOf);
 }
 
 /** The tasks, one block each: where, who said what, what is under the pin, how to see it. */
-function printTasks(store, list, m) {
+function printTasks(store, list, m, branchOf = new Map()) {
   for (const x of list) {
     const n = store.comments.indexOf(x) + 1;
     const st = x.resolved ? 'accepted' : isSent(x) ? 'sent' : x.task.status;
@@ -1710,6 +1771,8 @@ function printTasks(store, list, m) {
     console.log(`${c.bold('#' + n)} ${tone('✦ ' + (st === 'sent' ? 'Sent · to do' : TASK_LABEL[st] || st))}  ${placeOf(x.anchor, m)}${x.task.to !== 'agent' ? c.dim(' · for ' + x.task.to) : ''}${x.device ? c.dim(` · ${x.device}${x.theme ? ' · ' + x.theme : ''}`) : ''}`);
     console.log(`   ${c.cyan(x.author || 'Someone')}: ${x.text.replace(/\n/g, '\n   ')}`);
     for (const r of x.replies || []) console.log(`   ${c.dim('↳')} ${c.cyan(r.author || 'Someone')}: ${r.text.replace(/\n/g, '\n     ')}`);
+    const br = branchOf.get(x.anchor?.page);
+    if (br) console.log(`   ${c.dim('edit in'.padEnd(8))} ${c.yellow(br.project)} ${c.dim(`(branch ${br.branch}: commit there; this page shows it)`)}`);
     for (const [k, v] of describeContext(x)) console.log(`   ${c.dim(k.padEnd(8))} ${v}`);
     if (!x.context && !x.anchor.scope) console.log(`   ${c.dim('at'.padEnd(8))} ${x.anchor.target ? 'on ' + x.anchor.target : `${x.anchor.x},${x.anchor.y}`} ${c.dim('(no element info: the app had no bridge, or a picture)')}`);
     if (x.tweaks && Object.keys(x.tweaks).length) console.log(`   ${c.dim('tweaks'.padEnd(8))} ${Object.entries(x.tweaks).map(([a, b]) => `${a}=${JSON.stringify(b)}`).join(' ')}`);

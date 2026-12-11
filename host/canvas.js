@@ -496,8 +496,34 @@ export function mountCanvas(root, ctx, route) {
     layersBtn?.setAttribute('aria-pressed', String(layersOpen()));
     ctx.renderTopbar(); // the stage and Fit make room for the panel (--dock-l)
   }
+  // ---------- branch-backed iteration pages (B5): the page's screens load from the branch's own app ----------
+  let branchInfo = {}, branchKey = 'null', branchTimer = 0;
+  const pageBranch = () => pageOf(model())?.branch?.slug || null;
+  function applyBranch() {
+    const slug = pageBranch();
+    const st = slug && branchInfo[slug];
+    const next = !slug ? null : st?.app?.state === 'ready' && st.app.kind === 'command' ? { url: st.app.url, slug }
+      : { root: new URL(`__fs/branch/${slug}/`, document.baseURI).href, slug };
+    const key = JSON.stringify(next && (st?.app?.state === 'ready' ? next : { ...next, waiting: st?.app?.state || 'unknown' }));
+    if (key === branchKey) return;
+    branchKey = key;
+    ctx.appOverride = next;
+    reloadAll();
+  }
+  async function refreshBranches() {
+    if (ctx.static) return;
+    const data = await fetch('__fs/branches', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+    if (!data) return;
+    branchInfo = data.branches || {};
+    applyBranch();
+    pages.paint();
+  }
+  const pollBranches = () => { clearTimeout(branchTimer); branchTimer = setTimeout(async () => { if (pageBranch()) await refreshBranches(); pollBranches(); }, 5000); };
+
   const pages = createPages(ctx, {
     model, active: () => pageId, open: openCanvasPage, selected: editor.selectedIds,
+    branch: (slug) => branchInfo[slug] || null,
+    refreshBranches: () => refreshBranches(),
     unplaced: unplacedOn,
     items: (page, data = model()) => [...page.items, ...unplacedOn(data, page)],
     link(id, focusSingle) {
@@ -821,6 +847,7 @@ export function mountCanvas(root, ctx, route) {
       count, designCount));
 
   function repaintPage() {
+    applyBranch();
     renderLayout();
     paintSignoff();
     editor.paint();
@@ -878,6 +905,8 @@ export function mountCanvas(root, ctx, route) {
   ro.observe(viewport);
   for (const list of pool.values()) for (const c of list) ro.observe(c.el);
 
+  refreshBranches();
+  pollBranches();
   const reloadAll = () => {
     resolved.clear();
     frames.reload([...pool.values()].flat());
@@ -885,6 +914,8 @@ export function mountCanvas(root, ctx, route) {
 
   return {
     unmount() {
+      clearTimeout(branchTimer);
+      ctx.appOverride = null;
       editor.unmount();
       pages.close();
       if (sectionNav.firstChild?.getAttribute('aria-expanded') === 'true') closeMenu();
@@ -946,6 +977,7 @@ export function mountCanvas(root, ctx, route) {
       mountVisible();
     },
     onTweak() { reloadAll(); },
+    onBranches: () => refreshBranches(),
     onKey(e) {
       if (editor.onKey(e)) return;
       if (e.key === 'f' || e.key === 'F' || (e.shiftKey && (e.code === 'Digit1' || e.key === '!'))) fit();

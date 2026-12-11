@@ -49,15 +49,18 @@ function fill(s, vars) {
 ctx.url = (p, device, tweaks, variant = null, settings = ctx.prefs) => {
   const m = ctx.manifest;
   const d = device || ctx.device();
+  // A branch-backed iteration page (B5) loads the app from its branch: the branch is the variant, so no variant flag.
+  const branch = ctx.appOverride;
+  if (branch) variant = null;
   const vars = { theme: settings.theme, device: d.id, kind: d.kind, variant: '', ...settings.tweaks, ...(tweaks || {}), ...(variant != null && { variant }) };
   const path = fill(p == null ? (m.app.start ?? '') : p, vars);
   if (/^https?:\/\//.test(path)) return path;
   // Relative to the host page, so a shared copy works in any folder of any static host.
-  const appRoot = new URL('app/', document.baseURI).href;
-  const entry = new URL(m.app.serve ? appRoot + (m.app.entry || '') : m.app.url, location.href);
+  const appRoot = branch?.root || new URL('app/', document.baseURI).href;
+  const entry = new URL(branch?.url || (m.app.serve ? appRoot + (m.app.entry || '') : m.app.url), location.href);
   if (path.startsWith('#')) { entry.hash = path; return entry.href; }
   if (path.startsWith('?')) { const [q, hash] = path.split('#'); entry.search = q; entry.hash = hash ? '#' + hash : ''; return entry.href; }
-  if (path.startsWith('/')) return (m.app.serve ? appRoot.slice(0, -1) : entry.origin) + path;
+  if (path.startsWith('/')) return (branch?.root || (m.app.serve && !branch) ? appRoot.slice(0, -1) : entry.origin) + path;
   return new URL(path, entry).href;
 };
 
@@ -752,6 +755,7 @@ function listen() {
   es.addEventListener('board', () => ctx.board.refresh());
   es.addEventListener('open', () => ctx.board.refresh());
   es.addEventListener('app', () => ctx.view?.reload?.({ soft: true }));
+  es.addEventListener('branches', () => ctx.view?.onBranches?.());
   es.addEventListener('shots', () => ctx.view?.onShots?.());
   es.addEventListener('comments', () => ctx.comments.reload());
   es.addEventListener('edits', (e) => { try { ctx.design?.onServer(JSON.parse(e.data)); } catch {} });

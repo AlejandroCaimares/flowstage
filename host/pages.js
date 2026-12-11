@@ -10,6 +10,7 @@ import { promoteTaskText, promotionKey, promotionPlan } from './variants-core.js
 const PLUS = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M7 3v8M3 7h8"/></svg>';
 const MORE = '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="11" cy="7" r="1"/></svg>';
 const STATUS = { exploring: 'Exploring', final: 'Final', dropped: 'Dropped' };
+const BRANCH = () => h('span', { class: 'cv-branch-ico', 'aria-hidden': 'true', html: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="4" cy="3.5" r="1.8"/><circle cx="4" cy="12.5" r="1.8"/><circle cx="12" cy="5.5" r="1.8"/><path d="M4 5.3v5.4M12 7.3c0 3-5 2.4-7.4 4"/></svg>' });
 
 export function confirmPageAction(title, copy, action, run) {
   const close = () => dialog.close();
@@ -31,6 +32,27 @@ export function confirmMarkFinal(ctx, page) {
       if (live) ctx.board.commit(before, setIterationStatus(before, live, 'final'));
     });
 }
+
+/** A dialog with any content and one primary action; run(close) returns false to keep it open. */
+function branchDialog(title, body, action, run, danger = false) {
+  const error = h('p', { class: 'cv-branch-error', role: 'alert', hidden: true });
+  const primary = h('button', { class: 'btn ' + (danger ? 'vr-danger' : 'primary') }, action);
+  const dialog = h('dialog', { class: 'cv-page-dialog cv-branch-dialog', 'aria-label': title, onclose: () => dialog.remove() },
+    h('h2', null, title), ...body, error,
+    h('div', { class: 'cv-page-dialog-actions' }, h('button', { class: 'btn', autofocus: true, onclick: () => dialog.close() }, 'Cancel'), primary));
+  primary.addEventListener('click', async () => {
+    primary.disabled = true;
+    error.hidden = true;
+    try { const msg = await run(); if (typeof msg === 'string') { error.textContent = msg; error.hidden = false; } else dialog.close(); }
+    finally { primary.disabled = false; }
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+const postBranch = (body) => fetch('__fs/branch', { method: 'POST', body: JSON.stringify(body) })
+  .then(async (r) => ({ ok: r.ok, status: r.status, ...(await r.json().catch(() => ({ error: 'No answer from Flowstage.' }))) }))
+  .catch(() => ({ ok: false, error: 'No answer from Flowstage.' }));
 
 export function createPages(ctx, opts) {
   const panel = h('section', { class: 'cv-pages', 'aria-label': 'Pages' });
@@ -140,7 +162,14 @@ export function createPages(ctx, opts) {
     if (index > 0) add('Move up', () => move(group[index - 1], false));
     if (index + 1 < group.length) add('Move down', () => move(group[index + 1], true));
     const request = ctx.comments.all().find((c) => c.id === page.iteration?.request && pendingVariation(c));
-    if (page.iteration && !page.iteration.promoted && !page.archived && !request) {
+    // Branch-backed iteration (B5): the page's screens come from a git branch of the project.
+    if (page.branch && !ctx.static) {
+      add('Make final (merge branch)…', () => branchMerge(page));
+      add('Drop branch…', () => branchDrop(page));
+    } else if (page.iteration && !page.iteration.promoted && !page.archived && !request && !ctx.static) {
+      add('Back with a branch…', () => branchCreate(page));
+    }
+    if (page.iteration && !page.branch && !page.iteration.promoted && !page.archived && !request) {
       const status = (value) => {
         const before = opts.model();
         const live = getPage(page.id);
@@ -170,6 +199,73 @@ export function createPages(ctx, opts) {
       });
     });
     return actions;
+  }
+
+  function setBranch(pageId, branch, status) {
+    const before = opts.model();
+    let next = { ...before, pages: before.pages.map((p) => {
+      if (p.id !== pageId) return p;
+      const { branch: _old, ...rest } = p;
+      return branch ? { ...rest, branch } : rest;
+    }) };
+    const live = next.pages.find((p) => p.id === pageId);
+    if (status && live?.iteration) next = setIterationStatus(next, live, status);
+    commit(before, next);
+  }
+  function branchCreate(page) {
+    dialog = branchDialog('Back this iteration with a branch?', [
+      h('p', null, `Flowstage makes a branch of the project from its last commit, in a separate folder, and this page shows the app from that branch. Edit there (or ask the agent); the original screens stay as they are.`),
+      h('p', { class: 'muted' }, 'Uncommitted changes must be committed first. Nothing is pushed.'),
+    ], 'Create branch', async () => {
+      const taken = opts.model().pages.map((p) => p.branch?.slug).filter(Boolean);
+      const r = await postBranch({ action: 'create', name: page.name, taken });
+      if (!r.ok) return r.error;
+      setBranch(page.id, { slug: r.slug });
+      opts.open(page.id);
+      await opts.refreshBranches?.();
+      ctx.toast(`${r.branch} is ready in ${r.path}`, 'info', 6000);
+    });
+  }
+  async function branchMerge(page) {
+    const slug = page.branch.slug;
+    const d = await postBranch({ action: 'diff', slug });
+    if (!d.ok) { ctx.toast(d.error, 'error'); return; }
+    const changes = d.stat ? h('pre', { class: 'cv-branch-stat' }, d.stat) : h('p', { class: 'muted' }, 'The branch has no commits beyond the current branch yet.');
+    dialog = branchDialog('Make this iteration final?', [
+      h('p', null, `Merge ${d.branch} (${d.ahead} ${d.ahead === 1 ? 'commit' : 'commits'}) into the current branch: a fast-forward if possible, otherwise a merge commit. Nothing is pushed.`),
+      d.changed ? h('p', { class: 'cv-branch-warn' }, `The branch has ${d.changed} uncommitted ${d.changed === 1 ? 'change' : 'changes'}. Commit them first, or they won't be merged.`) : null,
+      changes,
+    ].filter(Boolean), 'Merge', async () => {
+      const r = await postBranch({ action: 'merge', slug });
+      if (!r.ok) return r.error + (r.detail ? `\n\n${r.detail}` : '');
+      setBranch(page.id, null, 'final');
+      await opts.refreshBranches?.();
+      ctx.toast(r.how === 'nothing to merge' ? 'Nothing to merge; the branch is removed.' : `Merged into ${r.into} (${r.how}).`, 'info', 6000);
+    });
+  }
+  function branchDrop(page) {
+    const slug = page.branch.slug;
+    const discard = h('input', { type: 'checkbox' });
+    const confirmRow = h('label', { class: 'cv-branch-discard', hidden: true }, discard, h('span'));
+    let force = false;
+    dialog = branchDialog('Drop this branch?', [
+      h('p', null, `Removes the branch's folder and deletes branch flowstage/${slug}. The page stays, marked dropped, showing the original screens.`),
+      confirmRow,
+    ], 'Drop branch', async () => {
+      const r = await postBranch({ action: 'drop', slug, force: force && discard.checked });
+      if (!r.ok) {
+        if (r.status === 409 && (r.dirty || r.unmerged)) {
+          force = true;
+          const parts = [r.dirty ? `${r.dirty} uncommitted ${r.dirty === 1 ? 'change' : 'changes'}` : '', r.unmerged ? `${r.unmerged} ${r.unmerged === 1 ? 'commit' : 'commits'}` : ''].filter(Boolean);
+          confirmRow.lastChild.textContent = `Discard ${parts.join(' and ')}`;
+          confirmRow.hidden = false;
+          return discard.checked ? null : r.error;
+        }
+        return r.error;
+      }
+      setBranch(page.id, null, 'dropped');
+      await opts.refreshBranches?.();
+    }, true);
   }
 
   function dragPage(row, page) {
@@ -220,8 +316,12 @@ export function createPages(ctx, opts) {
         const live = [...panel.querySelectorAll('.cv-page-row')].find((r) => r.dataset.page === page.id)?.querySelector('.cv-page-name');
         if (live) rename(getPage(page.id) || page, live);
       } }, page.name);
+    const b = page.branch && opts.branch?.(page.branch.slug);
+    const branchChip = page.branch ? h('span', { class: 'chip cv-branch-chip', title: b?.path ? `${b.branch} in ${b.path}` : `flowstage/${page.branch.slug}` },
+      BRANCH(), b?.missing ? 'folder missing' : b?.app && b.app.state !== 'ready' && b.app.state !== 'stopped' ? b.app.state
+        : `${b?.ahead ?? 0} ahead${b?.changed ? ` · ${b.changed} changed` : ''}`) : null;
     const row = h('div', { class: 'cv-page-row' + (current ? ' on' : ''), 'data-page': page.id },
-      button, status ? h('span', { class: 'chip' }, status) : null);
+      button, branchChip, status ? h('span', { class: 'chip' }, status) : null);
     if (editable()) {
       const more = menu({ title: `Actions for ${page.name}`, class: 'ds-ib cv-page-more', items: pageActions(board, page, button, row),
         onPick: (_, item) => { if (editable()) item.run(); } });
