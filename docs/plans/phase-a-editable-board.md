@@ -28,6 +28,10 @@ Today the Canvas is generated from `flowstage.json`: `canvas.sections` are fixed
 - **Phase A comes before Phase D.**
 - **Pasted images go in a committed `flowstage-assets/` folder next to the manifest.**
 
+## Design direction
+
+Follow [`design-direction.md`](design-direction.md): board mechanics borrow from Figma and FigJam, anything where you talk to the agent borrows from Claude's UI, and the rest stays Flowstage's own. Its definition of done applies to every item here.
+
 ## Ground rules for the builder
 
 - Zero runtime dependencies. Node ≥ 22. Vanilla JS in `host/`, ES modules.
@@ -182,7 +186,7 @@ Sections stop being rows. They become frames you can draw, move, resize, colour 
 
 ### Creating
 
-- **Stickies and text:** toolbar buttons, plus free keys. Suggested: **N** for a sticky and **X** for text, at the pointer. Check these against the keymap first.
+- **Stickies and text:** toolbar buttons, plus free keys. Suggested: **N** for a sticky at the pointer. Text uses the toolbar unless a free key is found (`T` is Tweaks). **X** is kept for connectors (A4), as in FigJam. Check every key against the keymap first.
 - **Editing text:** double-click (or Enter on the selection) edits in place with a plain textarea. Esc or a click outside commits. An empty sticky or text is deleted on commit.
 - **Images:** paste (Cmd/Ctrl+V) or drop image files onto the board. They land at the pointer, scaled to at most 800 px on the longer side.
 

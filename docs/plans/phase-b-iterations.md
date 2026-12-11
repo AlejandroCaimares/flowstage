@@ -36,6 +36,14 @@ It builds on the Phase A board.
 - **Variant screens are real entries in `flowstage.json` `screens`.** That way Prototype, flows, comments, sign-off, the grid and video all work on them for free.
 - **After a promotion, dropped iteration pages are archived, not deleted.**
 
+## Design direction
+
+Follow [`design-direction.md`](design-direction.md). In Phase B that means:
+- pages, the compare overlay and the layers panel follow Figma;
+- **Make variations** (B2), pending agent cards and the Compare side panel follow Claude's UI.
+
+Its definition of done applies to every item here.
+
 ## Ground rules for the builder
 
 The same as Phase A: zero dependencies, `*-core.js` plus tests, local-only atomic writes for new POSTs, escaped user text, no iframe reparenting, a free-keys check, one branch per item (`phase-b/<n>-<slug>`), never push. Plus:
