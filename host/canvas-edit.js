@@ -219,6 +219,7 @@ export function canvasEditor(ctx, viewport, layout) {
   function resetOnSpace(e) { if (e.key === ' ') space = false; }
   return {
     paint, paintOverlay, pickScreen, wrap,
+    selectedIds: () => new Set(selected().map(([item]) => item.id)),
     canWrap: () => active() && selected().some(([item]) => item.type !== 'section'),
     pickSection(item) { if (active() && usable(item)) select(new Set([item.id])); },
     drawing: () => drawing,

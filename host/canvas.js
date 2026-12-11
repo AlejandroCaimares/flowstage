@@ -3,7 +3,8 @@ import { h, md, esc, debounce } from './util.js';
 import { createFrame } from './frame.js';
 import { mountAppBoard, CV_ICONS } from './canvas-app.js';
 import { gridHash } from './grid-core.js';
-import { adoptLayout, pruneBoard, unplacedScreens } from './board-core.js';
+import { adoptLayout, pruneBoard, unplacedScreens, updateBoardItems } from './board-core.js';
+import { tidyBoxes, tidyPage } from './tidy-core.js';
 import { canvasEditor } from './canvas-edit.js';
 import { sectionOrder, sectionTitle } from './section-core.js';
 import { closeMenu, menu } from './menu.js';
@@ -262,7 +263,8 @@ export function mountCanvas(root, ctx, route) {
       board.style.width = board.style.height = '';
       return { left: 0, top: 0, w: board.scrollWidth, h: board.scrollHeight };
     }
-    let left = 0, top = 0, right = 80, bottom = 80;
+    // The board's CSS box starts at the origin; Fit uses only what is on it, so moved-away items are not shrunk by empty space.
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     for (const [item, el] of entries) {
       if (item.hidden) continue;
       const label = el.querySelector('.cv-section-label');
@@ -271,8 +273,9 @@ export function mountCanvas(root, ctx, route) {
       right = Math.max(right, item.x + el.offsetWidth + 40);
       bottom = Math.max(bottom, item.y + el.offsetHeight + 40);
     }
-    board.style.width = right + 'px';
-    board.style.height = bottom + 'px';
+    if (left === Infinity) { left = top = 0; right = bottom = 80; }
+    board.style.width = Math.max(80, right) + 'px';
+    board.style.height = Math.max(80, bottom) + 'px';
     return { left, top, w: right - left, h: bottom - top };
   }
 
@@ -333,6 +336,27 @@ export function mountCanvas(root, ctx, route) {
     z = Math.min(1, (W - 80) / w, (H - 80) / h);
     if (savedLayout) z = Math.max(.05, z);
     tx = (W - w * z) / 2 - left * z; ty = Math.max(40, (H - h * z) / 2) - top * z; apply();
+  }
+  /** Tidy up: the selection (2+ items) in even rows, or with nothing selected the whole page (sections stacked, members in rows). */
+  function tidy() {
+    if (!ctx.board.editable() || ctx.present) return;
+    const before = model();
+    const items = before.pages[0].items;
+    const boxes = new Map(entries.map((entry) => [entry[0].id, itemBox(entry)]));
+    const boxOf = (item) => boxes.get(item.id) || item;
+    const ids = editor.selectedIds();
+    const picked = items.filter((item) => ids.has(item.id) && !item.locked && !item.hidden);
+    let updates, page = false;
+    // A section in the selection: tidy inside it (and stack several). Two or more items: just those. Nothing: the page.
+    if (picked.some((item) => item.type === 'section')) updates = tidyPage(items, boxOf, { only: ids });
+    else if (picked.length >= 2) {
+      const at = tidyBoxes(picked.map((item) => ({ ...boxOf(item), id: item.id })));
+      updates = picked.filter((item) => at.has(item.id)).map((item) => ({ ...item, ...at.get(item.id) }));
+    } else { updates = tidyPage(items, boxOf); page = true; }
+    const next = updateBoardItems(before, updates);
+    if (next === before) { ctx.toast?.('Already tidy.'); return; }
+    ctx.board.commit(before, next);
+    if (page) requestAnimationFrame(fit);
   }
   function focus(id) {
     const c = cards.get(id); if (!c) return;
@@ -549,7 +573,9 @@ export function mountCanvas(root, ctx, route) {
       h('button', { class: 'btn icon ghost', title: 'Zoom out (-)', onclick: () => zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '−'),
       zoomLabel,
       h('button', { class: 'btn icon ghost', title: 'Zoom in (+)', onclick: () => zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '+'),
-      h('button', { class: 'btn ghost', title: 'Fit everything (F)', onclick: fit }, 'Fit'), sectionNav),
+      h('button', { class: 'btn ghost', title: 'Fit everything (F or Shift+1)', onclick: fit }, 'Fit'),
+      ctx.board.editable() ? h('button', { class: 'btn ghost', title: 'Tidy up the selection, or with nothing selected the whole page (Ctrl+Alt+T)', onclick: tidy }, 'Tidy up') : null,
+      sectionNav),
     h('div', { class: 'cv-tools cv-view' },
       tgl('Arrows', 'canvasArrows', CV_ICONS.arrows), tgl('Notes', 'canvasNotes', CV_ICONS.notes),
       pictures && !ctx.static && !ctx.guest ? h('button', { class: 'tb-btn', 'data-tb': 'Retake pictures', 'aria-label': 'Retake pictures', html: CV_ICONS.retake, onclick: () => fetch('__fs/shots/clear', { method: 'POST' }) }) : null,
@@ -610,6 +636,9 @@ export function mountCanvas(root, ctx, route) {
     onModifiedKey(e) {
       if (e.altKey && !e.shiftKey && (e.code === 'KeyG' || e.key.toLowerCase() === 'g')) {
         if (editor.wrap()) e.preventDefault();
+      } else if (e.altKey && e.ctrlKey && !e.metaKey && e.code === 'KeyT') {
+        e.preventDefault();
+        tidy();
       }
     },
     sectionTool: () => ctx.board.editable(),
@@ -619,7 +648,7 @@ export function mountCanvas(root, ctx, route) {
     onTweak() { reloadAll(); },
     onKey(e) {
       if (editor.onKey(e)) return;
-      if (e.key === 'f' || e.key === 'F') fit();
+      if (e.key === 'f' || e.key === 'F' || (e.shiftKey && (e.code === 'Digit1' || e.key === '!'))) fit();
       else if (e.key === '-') zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
       else if (e.key === '=' || e.key === '+') zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
     },
