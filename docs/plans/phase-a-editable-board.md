@@ -44,7 +44,7 @@ Follow [`design-direction.md`](design-direction.md): board mechanics borrow from
 - **Never move a live app `<iframe>` to another DOM parent. Reparenting reloads it.** Board items are absolutely positioned siblings inside `.cv-board`. Section membership is data, not DOM nesting.
 - Check shortcuts against the existing keymap before adding one. Keys taken today: `1 2 3 A C D F H P R T V S Z + = 0`, arrows, Space, Home, Esc, Shift+R. The global handler in `host/app.js` (around line 565) ignores keys pressed with Cmd or Ctrl, so a Cmd/Ctrl shortcut needs an explicit exception there.
 - The repo's `.gitignore` ignores `*.png`. Add `!examples/*/flowstage-assets/**` so example assets get committed.
-- Work on one branch per item (`phase-a/<n>-<slug>`), one or more commits per item. Never push. Never touch `examples/hail/package-lock.json`.
+- Work on one branch per item (`phase-a/<n>-<slug>`), one or more commits per item, **in its own worktree: `git worktree add ~/fs-worktrees/<branch-slug> main -b <branch>`. Never switch branches, stash, reset or clean in `~/Projects/flowstage`**: the owner keeps uncommitted work there. Never push. Never touch `examples/hail/package-lock.json`.
 - Update docs as you go: `docs/manifest.md` (or a new `docs/board.md` linked from it), README (features and Keys), `skills/flowstage/SKILL.md` and the relevant `skills/flowstage/references/*.md`, so agents know the board file exists and how to edit it.
 
 ---

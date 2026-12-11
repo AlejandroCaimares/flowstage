@@ -46,7 +46,7 @@ Its definition of done applies to every item here.
 
 ## Ground rules for the builder
 
-The same as Phase A: zero dependencies, `*-core.js` plus tests, local-only atomic writes for new POSTs, escaped user text, no iframe reparenting, a free-keys check, one branch per item (`phase-b/<n>-<slug>`), never push. Plus:
+The same as Phase A: zero dependencies, `*-core.js` plus tests, local-only atomic writes for new POSTs, escaped user text, no iframe reparenting, a free-keys check, one branch per item (`phase-b/<n>-<slug>`) in its own worktree under `~/fs-worktrees/` (never switch branches, stash, reset or clean in `~/Projects/flowstage`), never push. Plus:
 - **Agent work goes through the existing task pipeline.** That means comments with Send to agent, `flowstage tasks`, and the pending-row pattern from `host/tweak-requests.js` (#40). Do not add a second channel.
 - The bridge file `bridge/flowstage-bridge.js` has a vendored copy at `examples/hail/public/flowstage-bridge.js`. Keep the two byte-identical.
 
