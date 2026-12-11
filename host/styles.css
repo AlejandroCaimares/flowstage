@@ -15,9 +15,6 @@
   --board-border: var(--line2);
   --board-text: var(--text);
   --board-sub: var(--sub);
-  --board-sticky: var(--accent-bg);
-  --board-yellow: #fff1aa;
-  --board-yellow-text: #3e320d;
   --radius: 8px;
   --side: 340px;
   font: 13px/1.45 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
@@ -31,9 +28,6 @@ html[data-app-theme="dark"] {
   --board-border: #3a3a42;
   --board-text: #f0f0f4;
   --board-sub: #a0a0ac;
-  --board-sticky: #1c3766;
-  --board-yellow: #614e24;
-  --board-yellow-text: #ffedbc;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
@@ -1322,19 +1316,21 @@ html.hand .cv-editable .cv-board *, html.designing .cv-editable .cv-frame { curs
 .cv-board-object[data-type="section"] { border: 1px solid var(--board-border); border-radius: var(--radius); background: var(--board-section); }
 .cv-section-label { position: absolute; bottom: 100%; left: 0; padding: 0 0 6px; color: var(--board-text); font-size: 18px; font-weight: 650; width: max-content; max-width: 100%; }
 .cv-section-label .sub { display: block; font-size: 14px; font-weight: 400; color: var(--board-sub); }
-.cv-board-object[data-type="sticky"] { padding: 18px; border-radius: var(--radius); overflow: auto; overflow-wrap: anywhere; background: var(--board-sticky); color: var(--board-text); box-shadow: var(--float-shadow); }
-.cv-board-object.cv-yellow { background: var(--board-yellow); color: var(--board-yellow-text); }
 .cv-editable .cv-card.sel .cv-frame { outline-color: var(--arrow); }
 .cv-board-object.sel { outline: 3px solid var(--arrow); outline-offset: 3px; }
 .cv-unplaced { color: var(--board-sub); font-size: 18px; font-weight: 650; pointer-events: none; }
 .cv-marquee { position: absolute; border: 1px solid var(--arrow); background: color-mix(in srgb, var(--arrow) 15%, transparent); pointer-events: none; z-index: 2; }
 
-/* Named section tones are presentation tokens. The board stores the name once. */
+/* Board colors use named palette tokens in both themes. */
 :root {
+  --sticky-base: var(--bg); --sticky-mix: 27%;
+  --sticky-shadow: 0 3px 9px rgba(0, 0, 0, .15);
   --section-gray: #798298; --section-red: #c84a55; --section-orange: #b56126; --section-yellow: #94701c;
   --section-green: #228052; --section-blue: #326bcd; --section-purple: #7c56bd; --section-pink: #b94985;
 }
 html[data-app-theme="dark"] {
+  --sticky-base: var(--board-section); --sticky-mix: 23%;
+  --sticky-shadow: 0 3px 9px rgba(0, 0, 0, .33);
   --section-gray: #adb6c8; --section-red: #f5949a; --section-orange: #f0ab75; --section-yellow: #e9c765;
   --section-green: #77d6a5; --section-blue: #8eb7ff; --section-purple: #c4a6ff; --section-pink: #f097c9;
 }
@@ -1390,3 +1386,35 @@ html[data-app-theme="dark"] {
   background: var(--section-tone); cursor: pointer;
 }
 .cv-section-swatch[aria-pressed="true"], .cv-section-swatch:focus-visible { outline: 1px solid var(--board-text); }
+
+.cv-board-object[data-type="sticky"] {
+  display: flex; flex-direction: column; gap: 8px;
+  min-width: 0; padding: 16px; overflow: hidden; font-size: 18px;
+  background: color-mix(in srgb, var(--section-tone) var(--sticky-mix), var(--sticky-base));
+  color: var(--board-text); box-shadow: var(--sticky-shadow);
+}
+.cv-board-object[data-type="sticky"][hidden] { display: none; }
+.cv-board-object[data-type="sticky"] > .cv-annotation-text { flex: 1; overflow: auto; }
+.cv-sticky-author { flex: none; font-size: 12px; color: var(--board-text); opacity: .78; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-board-object[data-type="text"] {
+  font-size: 20px; line-height: 1.35;
+  color: color-mix(in srgb, var(--section-tone, var(--board-text)) 68%, var(--board-text));
+}
+.cv-board-object[data-type="text"][data-size="s"] { font-size: 15px; }
+.cv-board-object[data-type="text"][data-size="l"] { font-size: 30px; }
+.cv-board-object[data-type="text"][data-size="xl"] { font-size: 44px; }
+.cv-annotation-text, .cv-annotation-input { overflow-wrap: anywhere; white-space: pre-wrap; }
+.cv-board-object[data-type="image"] img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.cv-board-object.cv-annotation-draft { z-index: 999; }
+.cv-annotation-input {
+  display: block; width: 100%; min-height: 1.45em; flex: 1; padding: 0; border: 0;
+  background: transparent; outline: none; resize: none; font: inherit; line-height: inherit;
+  color: inherit; cursor: text; user-select: text;
+}
+.cv-board-object[data-type="text"] .cv-annotation-input { overflow: hidden; background: var(--stage); }
+.cv-viewport.cv-annotation-placing, .cv-viewport.cv-annotation-placing .cv-board * { cursor: crosshair; }
+.cv-section-handle[hidden], .cv-section-tools button[hidden] { display: none; }
+.cv-section-overlay[data-type="text"] [data-edge="w"] { left: -4px; }
+.cv-section-overlay[data-type="text"] [data-edge="e"] { left: calc(100% + 4px); }
+.cv-section-tools .cv-text-size { min-width: 26px; padding-inline: 4px; }
+.cv-text-size[aria-pressed="true"] { color: var(--accent); background: var(--accent-bg); }

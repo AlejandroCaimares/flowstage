@@ -236,6 +236,9 @@ test('export writes a static copy that runs without the dev server', async () =>
 test('the zip opens with its launcher: Node and Perl serve the copy with the right types', async () => {
   const { tmp, dir } = tmpProject();
   try {
+    const image = 'flowstage-assets/0123456789abcdef.svg';
+    fs.mkdirSync(path.join(dir, 'flowstage-assets'));
+    fs.writeFileSync(path.join(dir, image), '<svg xmlns="http://www.w3.org/2000/svg"/>');
     const out = path.join(tmp, 'out');
     assert.equal(run('export', dir, '--out', out, '--zip').status, 0);
     const unz = path.join(tmp, 'unzipped');
@@ -266,6 +269,11 @@ test('the zip opens with its launcher: Node and Perl serve the copy with the rig
         assert.match(js.headers.get('content-type'), /javascript/, bin);
         assert.equal((await (await fetch(url + '__fs/manifest.json')).json()).__static, true, bin);
         assert.match(await (await fetch(url + 'app/index.html')).text(), /__fs\/bridge\.js/, bin);
+        const svg = await fetch(url + image);
+        assert.equal(svg.status, 200, bin);
+        assert.equal(svg.headers.get('content-type'), 'image/svg+xml', bin);
+        assert.equal(svg.headers.get('x-content-type-options'), 'nosniff', bin);
+        assert.equal(svg.headers.get('content-security-policy'), "default-src 'none'; style-src 'unsafe-inline'", bin);
         assert.equal((await fetch(url + 'nope.js')).status, 404, bin);
       } finally { p.kill(); }
     }

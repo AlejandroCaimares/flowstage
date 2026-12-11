@@ -17,6 +17,8 @@ The manifest is the deliverable reviewers read, so write it like a storyboard, n
 
 - One section per story or actor, read left to right; the happy path on top, then the other actors, then edge cases.
 - Section `note`: the device or actor ("Customer app, iPhone 16").
+- Use stickies for review notes and text items for headings. Both support bold and inline code. Use the theme-aware named palette and the text size tokens `s`, `m`, `l` and `xl`.
+- For image items, paste or drop a file on the local Canvas to create a content-hashed asset. Commit `flowstage-assets/` alongside the board and use `flowstage check` to spot missing and unused files.
 - Keep each row under about 8 screens; split long stories into "part 1 / part 2" rows.
 
 ## Flows

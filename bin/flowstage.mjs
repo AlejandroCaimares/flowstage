@@ -25,6 +25,8 @@ import { isSignoff, signoffReport, summaryText, SIGNOFF_LABEL } from '../host/si
 import { checkGrids } from '../host/grid-core.js';
 import { BOARD_FILE } from '../host/board-core.js';
 import { readBoard, saveBoard } from './board.mjs';
+import { BOARD_ASSETS } from '../host/annotation-core.js';
+import { boardAssetFile, checkAssets, saveAsset, SVG_CSP } from './assets.mjs';
 import { checkPresent, parseBackground } from '../host/present-background-core.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -33,7 +35,6 @@ const BRIDGE = path.join(ROOT, 'bridge', 'flowstage-bridge.js');
 const LAUNCHER_DIR = path.join(ROOT, 'launcher');
 const MANIFEST = 'flowstage.json';
 const COMMENTS = 'comments.json';
-const BOARD_ASSETS = 'flowstage-assets';
 const screenIds = (manifest) => (manifest.screens || []).map((screen) => screen.id);
 const EXPORT_MARK = '.flowstage-export';
 
@@ -116,14 +117,27 @@ function injectBridge(html, src = '/__fs/bridge.js') {
 
 async function sendFile(res, file, { inject = false, noCache = true } = {}) {
   const ext = path.extname(file).toLowerCase();
+  const isAsset = file.split(path.sep).includes(BOARD_ASSETS);
   let body = await fsp.readFile(file);
   if (inject && ext === '.html') body = Buffer.from(injectBridge(body.toString('utf8')));
   res.writeHead(200, {
     'Content-Type': MIME[ext] || 'application/octet-stream',
     'Cache-Control': noCache ? 'no-store' : 'max-age=60',
     'Access-Control-Allow-Origin': '*',
+    ...(isAsset ? { 'X-Content-Type-Options': 'nosniff' } : {}),
+    ...(isAsset && ext === '.svg' ? { 'Content-Security-Policy': SVG_CSP } : {}),
   });
   res.end(body);
+}
+
+async function serveBoardAsset(res, root, rel) {
+  const file = await boardAssetFile(root, rel);
+  if (file) {
+    try { return await sendFile(res, file); }
+    catch (err) { if (err.code !== 'ENOENT') throw err; }
+  }
+  res.writeHead(404);
+  res.end('Board image not found.');
 }
 
 async function serveDir(res, dir, rel, opts) {
@@ -250,6 +264,7 @@ async function dev(args) {
   if (watchDir) {
     try {
       fs.watch(watchDir, { recursive: true }, (ev, name) => {
+        if (name && insideDir(path.resolve(watchDir, name), path.join(dir, BOARD_ASSETS))) return;
         if (name && path.dirname(path.resolve(watchDir, name)) === dir) {
           const leaf = path.basename(name);
           if (leaf === BOARD_FILE || (leaf.startsWith('.' + BOARD_FILE + '.') && leaf.endsWith('.tmp'))) return;
@@ -326,7 +341,7 @@ async function dev(args) {
       if (gate(req, res, u)) return;
       if (!local) {
         // Guests look and comment; only this machine writes the project.
-        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/present-background'].includes(p)) {
+        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
         }
       }
@@ -401,6 +416,13 @@ async function dev(args) {
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(m));
       }
+      if (p === '/__fs/asset' && req.method === 'POST') {
+        const { status, ...result } = manifest.canvas?.render === 'app'
+          ? { status: 400, error: 'This Canvas is owned by the app.' } : await saveAsset(dir, req);
+        res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify(result));
+      }
+      if (p.startsWith('/' + BOARD_ASSETS + '/')) return await serveBoardAsset(res, dir, p.slice(1));
       if (p === '/__fs/board' && ['GET', 'POST'].includes(req.method)) {
         let result;
         if (req.method === 'GET') result = { status: 200, ...readBoard(dir, screenIds(manifest)) };
@@ -682,7 +704,9 @@ async function dev(args) {
       if (p === '/__fs/export/site' || p.startsWith('/__fs/export/site/')) {
         if (!lastExport) { res.writeHead(404); return res.end('Export first.'); }
         if (p === '/__fs/export/site') { res.writeHead(302, { Location: '/__fs/export/site/' }); return res.end(); }
-        return serveDir(res, lastExport.out, p.slice('/__fs/export/site/'.length) || 'index.html');
+        const rel = p.slice('/__fs/export/site/'.length) || 'index.html';
+        if (rel.startsWith(BOARD_ASSETS + '/')) return await serveBoardAsset(res, lastExport.out, rel);
+        return serveDir(res, lastExport.out, rel);
       }
       if (p.startsWith('/__fs/logo/')) return serveDir(res, dir, p.slice('/__fs/logo/'.length)); // flowstage.json "logo": a file next to it
       if (p.startsWith('/__fs/assets/')) return serveDir(res, assetsDir, p.slice('/__fs/assets/'.length));
@@ -978,6 +1002,7 @@ async function check(args) {
   const board = readBoard(dir, screenIds(m));
   errs.push(...board.errs);
   warns.push(...board.warns);
+  if (!board.errs.length) warns.push(...await checkAssets(dir, board.board));
   warns.forEach((w) => console.log(c.yellow('warn  ') + w));
   errs.forEach((e) => console.log(c.red('error ') + e));
   const n = (k) => (m[k] || []).length;
@@ -1082,6 +1107,7 @@ function staticServer(root) {
   return http.createServer(async (req, res) => {
     try {
       const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/+/, '');
+      if (rel.startsWith(BOARD_ASSETS + '/')) return await serveBoardAsset(res, root, rel);
       const file = path.join(root, rel);
       if (!file.startsWith(root)) { res.writeHead(403); return res.end('Forbidden'); }
       let st = await fsp.stat(file).catch(() => null);

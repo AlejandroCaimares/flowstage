@@ -1,19 +1,23 @@
 import { h } from './util.js';
+import { TEXT_SIZES } from './annotation-core.js';
 import { SECTION_COLORS } from './section-core.js';
 
 export const SECTION_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M2.5 5.5h11v8h-11zM2.5 2.5h5"/></svg>';
 
-export function sectionOverlay(viewport, onColor, onFit) {
+export function sectionOverlay(viewport, onColor, onFit, onSize) {
   const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((edge) =>
     h('span', { class: 'cv-section-handle', 'data-edge': edge }));
   const size = h('span', { class: 'cv-section-size', hidden: true });
   const swatches = SECTION_COLORS.map((color) => {
     const name = color[0].toUpperCase() + color.slice(1);
     return h('button', { type: 'button', class: 'cv-section-swatch', 'data-tone': color,
-      'aria-label': name, title: name, onclick: () => onColor(color) });
+      'aria-label': name, title: name, 'data-fs': 'board-color-' + color, onclick: () => onColor(color) });
   });
   const fit = h('button', { type: 'button', class: 'btn ghost', onclick: onFit }, 'Fit to contents');
-  const toolbar = h('div', { class: 'cv-section-tools', role: 'toolbar', 'aria-label': 'Section tools' }, swatches, fit);
+  const sizes = TEXT_SIZES.map((size) => h('button', { type: 'button', class: 'btn ghost cv-text-size',
+    'aria-label': `Text size ${size.toUpperCase()}`, 'data-fs': 'board-text-size-' + size, onclick: () => onSize(size) }, size.toUpperCase()));
+  const toolbar = h('div', { class: 'cv-section-tools', role: 'toolbar', 'aria-label': 'Section tools' }, sizes, swatches, fit);
+  toolbar.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
   const overlay = h('div', { class: 'cv-section-overlay', hidden: true }, handles, size, toolbar);
   const preview = h('div', { class: 'cv-section-draft', hidden: true });
   viewport.append(overlay, preview);
@@ -25,14 +29,28 @@ export function sectionOverlay(viewport, onColor, onFit) {
       overlay.hidden = !box;
       if (!box) return;
       position(overlay, box);
-      for (const swatch of swatches) swatch.setAttribute('aria-pressed', String(swatch.dataset.tone === (item.color || 'gray')));
-      toolbar.hidden = !!resizing;
+      const isText = item.type === 'text';
+      overlay.dataset.type = item.type;
+      for (const handle of handles) handle.hidden = isText && !['e', 'w'].includes(handle.dataset.edge);
+      for (const swatch of swatches) {
+        swatch.setAttribute('aria-pressed', String(swatch.dataset.tone === (item.color
+          || (item.type === 'section' ? 'gray' : item.type === 'sticky' ? 'yellow' : ''))));
+      }
+      sizes.forEach((button, index) => {
+        button.hidden = !isText;
+        button.setAttribute('aria-pressed', String(TEXT_SIZES[index] === item.size));
+      });
+      fit.hidden = item.type !== 'section';
       fit.disabled = !hasContents;
+      toolbar.setAttribute('aria-label', { section: 'Section tools', sticky: 'Sticky tools', text: 'Text tools' }[item.type]);
+      toolbar.hidden = !!resizing;
       size.hidden = !resizing;
-      if (resizing) size.textContent = `${resizing.w} × ${resizing.h}`;
-      const nearHeader = box.y < 132;
-      toolbar.style.bottom = nearHeader ? 'auto' : '';
-      toolbar.style.top = nearHeader ? '16px' : '';
+      if (resizing) size.textContent = isText ? `${resizing.w} px` : `${resizing.w} × ${resizing.h}`;
+      const section = item.type === 'section';
+      const gap = section ? 37 : 12;
+      const above = box.y - gap - toolbar.offsetHeight >= 68;
+      toolbar.style.bottom = above ? `calc(100% + ${gap}px)` : 'auto';
+      toolbar.style.top = above ? '' : section ? Math.max(16, 68 - box.y) + 'px' : `calc(100% + ${gap}px)`;
       const x = Math.min(viewport.clientWidth - toolbar.offsetWidth - 8, box.x);
       toolbar.style.left = Math.max(8, x) - box.x + 'px';
     },

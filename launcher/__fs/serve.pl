@@ -60,7 +60,12 @@ while (my $c = $server->accept) {
     local $/; my $body = <$fh>; close $fh;
     my ($ext) = $file =~ /\.([^.\/]+)$/;
     my $type = $TYPES{lc($ext // '')} || 'application/octet-stream';
-    print $c "HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: " . length($body) . "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
+    my $asset_headers = '';
+    if (substr($file, length($root)) =~ m{/flowstage-assets/}) {
+      $asset_headers .= "X-Content-Type-Options: nosniff\r\n";
+      $asset_headers .= "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n" if $type eq 'image/svg+xml';
+    }
+    print $c "HTTP/1.1 200 OK\r\n${asset_headers}Content-Type: $type\r\nContent-Length: " . length($body) . "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
     binmode $c; print $c $body;
   } else {
     my $msg = "Not found: $path";

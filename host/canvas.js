@@ -7,6 +7,7 @@ import { adoptLayout, pruneBoard, unplacedScreens, updateBoardItems } from './bo
 import { tidyBoxes, tidyPage } from './tidy-core.js';
 import { canvasEditor } from './canvas-edit.js';
 import { sectionOrder, sectionTitle } from './section-core.js';
+import { paintAnnotation } from './annotation-ui.js';
 import { closeMenu, menu } from './menu.js';
 
 export function mountCanvas(root, ctx, route) {
@@ -127,6 +128,7 @@ export function mountCanvas(root, ctx, route) {
   let autoBoard;
   let savedLayout = false;
   const decorations = new Map();
+  const painted = new WeakMap();
   const unplacedLabel = h('div', { class: 'cv-unplaced', hidden: true }, 'Unplaced');
   board.append(unplacedLabel);
 
@@ -161,6 +163,14 @@ export function mountCanvas(root, ctx, route) {
     activeCards = placements.map(({ entry }) => entry);
   }
 
+  function annotationDraft(item) {
+    const el = h('div', { class: 'cv-board-object cv-annotation-draft sel', 'data-type': item.type });
+    previewBox(el, item);
+    paintAnnotation(el, item);
+    board.append(el);
+    return el;
+  }
+
   function decoration(item) {
     let el = decorations.get(item.id);
     if (el && el.dataset.type !== item.type) { el.remove(); el = null; }
@@ -169,17 +179,19 @@ export function mountCanvas(root, ctx, route) {
       board.append(el);
       decorations.set(item.id, el);
     }
-    previewSection(el, item);
+    previewBox(el, item);
+    const fields = item.type === 'section' ? ['color', 'title', 'note']
+      : item.type === 'image' ? ['src', 'alt'] : ['color', 'size', 'text', 'author'];
+    const prior = painted.get(el);
+    if (prior && fields.every((key) => prior[key] === item[key])) return el;
+    painted.set(el, item);
     if (item.type === 'section') {
       el.dataset.tone = item.color || 'gray';
       const label = h('div', { class: 'cv-section-label' },
         h('span', { class: 'cv-section-title', html: esc(sectionTitle(item)) }),
         item.note ? h('span', { class: 'sub', html: md(item.note) }) : null);
       el.replaceChildren(label);
-    } else {
-      el.replaceChildren(h('div', { html: md(item.text || '') }));
-      el.classList.toggle('cv-yellow', item.color === 'yellow');
-    }
+    } else paintAnnotation(el, item);
     return el;
   }
 
@@ -279,13 +291,14 @@ export function mountCanvas(root, ctx, route) {
     return { left, top, w: right - left, h: bottom - top };
   }
 
-  function previewSection(el, item) {
+  function previewBox(el, item) {
     position(el, item.x, item.y);
     el.style.width = item.w + 'px';
-    el.style.height = item.h + 'px';
+    el.style.height = item.h === undefined ? '' : item.h + 'px';
   }
 
   function itemBox([item, el]) {
+    if (item.type === 'text') return { ...item, h: el.offsetHeight };
     if (item.type !== 'screen') return item;
     const frame = pool.get(item.screen)[0].frame;
     const r = rel(el);
@@ -305,7 +318,7 @@ export function mountCanvas(root, ctx, route) {
       const card = rel(el), frame = rel(el.querySelector('.cv-frame'));
       return { x: item.x + frame.x - card.x, y: item.y + frame.y - card.y, w: frame.w, h: frame.h };
     },
-    previewSection,
+    previewBox, annotationDraft,
     selection: paintSectionMenu,
     point(clientX, clientY) {
       const r = board.getBoundingClientRect();
@@ -643,6 +656,8 @@ export function mountCanvas(root, ctx, route) {
     },
     sectionTool: () => ctx.board.editable(),
     sectionToolOn: editor.drawing,
+    annotationToolOn: editor.placement,
+    setAnnotationTool: editor.setPlacement,
     setSectionTool: editor.setDrawing,
     onToolChange() { editor.paintOverlay(); paintSectionMenu(); },
     onTweak() { reloadAll(); },

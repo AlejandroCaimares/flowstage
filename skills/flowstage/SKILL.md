@@ -79,7 +79,7 @@ The user also writes to the manifest from the UI (**Record**, tweaks' **Save as 
 
 For a demo, set `present.background` to a named preset or hex color, or use `?present=1&bg=light` on the review link. The Present picker remembers the browser choice and can save the project default. Pass `--background light` to `flowstage video` to override that default for a recording and its title card.
 
-After the first Canvas layout edit, the arrangement lives in `flowstage.board.json` next to the manifest. You may edit the board file directly. Read the latest file first, preserve item order and other pages, and run `flowstage check`. See `docs/manifest.md#editable-canvas-layout` for the v1 format and how automatic rows are adopted. To group screens or stickies, add a section and set each member’s `parent` to its item ID. Sections cannot nest. App-rendered boards keep their layout in the app.
+After the first Canvas layout edit, the arrangement lives in `flowstage.board.json` next to the manifest. You may edit the board file directly. Read the latest file first, preserve item order and other pages, and run `flowstage check`. See `docs/manifest.md#editable-canvas-layout` for the v1 format and how automatic rows are adopted. To group screens and annotations, add a section and set each member’s `parent` to its item ID. Sections cannot nest. Use sticky notes for short review cues, text for labels, and image items for references. Commit hashed files in `flowstage-assets/` alongside the board. App-rendered boards keep their layout in the app.
 
 ## 5. Run and verify (every time)
 

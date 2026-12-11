@@ -56,6 +56,12 @@ while ($listener.IsListening) {
       $ext = [System.IO.Path]::GetExtension($file).ToLower()
       $res.ContentType = if ($Types.ContainsKey($ext)) { $Types[$ext] } else { 'application/octet-stream' }
       $res.Headers.Add('Cache-Control', 'no-store')
+      if ($file.Substring($Root.Length) -match '\\flowstage-assets\\') {
+        $res.Headers.Add('X-Content-Type-Options', 'nosniff')
+        if ($ext -eq '.svg') {
+          $res.Headers.Add('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'")
+        }
+      }
       $res.ContentLength64 = $bytes.Length
       $res.OutputStream.Write($bytes, 0, $bytes.Length)
     } else {

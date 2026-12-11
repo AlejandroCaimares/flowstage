@@ -1,10 +1,13 @@
 import { h } from './util.js';
-import { addSection, moveSelection, removeItems, setSection } from './board-core.js';
+import { addAnnotations, addSection, moveSelection, removeItems, setSection, updateBoardItems } from './board-core.js';
 import { MIN_SECTION_SIZE, moveTargets, resizeSection, sectionBounds, sectionTitle } from './section-core.js';
+import { resizeAnnotation } from './annotation-core.js';
+import { annotationTextarea, isTextAnnotation, paintAnnotation, uploadImage } from './annotation-ui.js';
 import { sectionOverlay } from './section-ui.js';
 
 const arrowDelta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-const controls = 'button, a, input, textarea, select, [contenteditable], .cm-pin, .ds-layer';
+const textFields = 'input, textarea, select, [contenteditable]';
+const controls = `button, a, ${textFields}, .cm-pin, .ds-layer`;
 
 export function canvasEditor(ctx, viewport, layout) {
   const store = ctx.board;
@@ -12,21 +15,32 @@ export function canvasEditor(ctx, viewport, layout) {
   viewport.append(marquee);
   let selection = new Set(), gesture = null, space = false, selectedScreen = null;
   let suppressClick = false, drawing = false, rename = null;
-  const overlays = sectionOverlay(viewport, (color) => updateSection({ color }), fitSection);
+  let placement = null, pointer = null, edit = null, mounted = true;
+  const pendingImages = [];
+  const overlays = sectionOverlay(viewport, (color) => updateAppearance({ color }), fitSection,
+    (size) => updateAppearance({ size }));
 
   const canEdit = () => store.editable() && !ctx.present && !ctx.design?.isOpen() && !ctx.comments.isPinning();
   const active = () => canEdit() && !ctx.hand;
   const entries = () => layout.entries();
   const usable = (item) => !item.locked && !item.hidden;
   const selected = () => entries().filter(([item]) => selection.has(item.id) && usable(item));
-  function singleSection() {
+  function single() {
     const picked = selected();
-    return picked.length === 1 && picked[0][0].type === 'section' ? picked[0] : null;
+    return picked.length === 1 ? picked[0] : null;
+  }
+  function singleSection() {
+    const entry = single();
+    return entry?.[0].type === 'section' ? entry : null;
+  }
+  function singleResizable() {
+    const entry = single();
+    return entry && (entry[0].type === 'section' || isTextAnnotation(entry[0])) ? entry : null;
   }
   function paintOverlay() {
-    const section = active() && !drawing && !rename && singleSection();
-    if (!section) { overlays.update(null); return; }
-    const [item, el] = section;
+    const entry = active() && !drawing && !placement && !rename && !edit && singleResizable();
+    if (!entry) { overlays.update(null); return; }
+    const [item, el] = entry;
     const rect = el.getBoundingClientRect(), view = viewport.getBoundingClientRect();
     overlays.update({ x: rect.left - view.left, y: rect.top - view.top, w: rect.width, h: rect.height },
       item, gesture?.resize, entries().some(([child]) => child.parent === item.id));
@@ -80,6 +94,7 @@ export function canvasEditor(ctx, viewport, layout) {
       input.replaceWith(title);
       if (commit) updateSection({ title: input.value.trim() || 'Section' }, item.id);
       paintOverlay();
+      placeReadyImages();
     };
     title.replaceWith(input);
     paintOverlay();
@@ -90,6 +105,129 @@ export function canvasEditor(ctx, viewport, layout) {
     input.focus();
     input.select();
   }
+  function setPlacement(type) {
+    placement = type;
+    viewport.classList.toggle('cv-annotation-placing', !!type);
+    paintOverlay();
+  }
+  function updateAppearance(changes) {
+    const item = singleResizable()?.[0];
+    if (!item || !active() || gesture || edit) return;
+    if (item.type === 'section') updateSection(changes, item.id);
+    else updateAnnotation(item, changes);
+  }
+  function updateAnnotation(item, changes) {
+    if (Object.keys(changes).every((key) => item[key] === changes[key])) return;
+    const before = layout.model();
+    store.commit(before, updateBoardItems(before, [{ ...item, ...changes }]));
+  }
+  function addItems(items, bounds) {
+    const before = layout.model();
+    const result = addAnnotations(before, items, bounds);
+    store.commit(before, result.board);
+    select(new Set(result.ids));
+  }
+  function editAnnotation(item, el, draft = false) {
+    if (!active() || drawing || rename || gesture || edit) return;
+    const input = annotationTextarea(item);
+    const content = el.querySelector('.cv-annotation-text');
+    content.replaceWith(input);
+    edit = { input, finish(commit) {
+      edit = null;
+      const value = input.value;
+      if (draft) {
+        const next = { ...item, text: value };
+        paintAnnotation(el, next);
+        const bounds = { h: el.offsetHeight };
+        el.remove();
+        if (commit && value.trim()) addItems([next], [bounds]);
+      } else {
+        input.replaceWith(content);
+      }
+      if (commit && !draft) {
+        if (value.trim()) updateAnnotation(item, { text: value });
+        else {
+          const before = layout.model();
+          store.commit(before, removeItems(before, new Set([item.id])));
+          select(new Set());
+        }
+      }
+      paintOverlay();
+      store.release();
+      placeReadyImages();
+    } };
+    store.hold();
+    paintOverlay();
+    input.addEventListener('blur', () => edit?.finish(true), { once: true });
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      edit?.finish(true);
+    });
+    input.focus({ preventScroll: true });
+  }
+  function createAnnotation(type, point) {
+    if (!active() || gesture || rename || edit) return;
+    const author = type === 'sticky' && ctx.comments.author();
+    const styling = type === 'sticky' ? { w: 240, h: 240, color: 'yellow', ...(author ? { author } : {}) }
+      : { w: 320, size: 'm' };
+    const item = { type, ...point, ...styling, text: '' };
+    setDrawing(false);
+    setPlacement(null);
+    select(new Set());
+    ctx.renderTopbar();
+    editAnnotation(item, layout.annotationDraft(item), true);
+  }
+  function currentPoint() {
+    const view = viewport.getBoundingClientRect();
+    return layout.point(...(pointer || [view.left + view.width / 2, view.top + view.height / 2]));
+  }
+  function placeReadyImages() {
+    if (!mounted || gesture || edit || rename) return;
+    while (pendingImages[0]?.items) {
+      const { items } = pendingImages.shift();
+      if (items.length && canEdit()) addItems(items, []);
+    }
+  }
+  async function insertImages(files, point) {
+    const pending = {};
+    pendingImages.push(pending);
+    const results = await Promise.allSettled(files.map(uploadImage));
+    if (!mounted) return;
+    pending.items = results.flatMap((result, i) => {
+      if (result.status === 'fulfilled') return [{ ...result.value, x: point.x + 24 * i, y: point.y + 24 * i }];
+      ctx.toast(result.reason.message, 'error');
+      return [];
+    });
+    placeReadyImages();
+  }
+  function paste(e) {
+    if (e.defaultPrevented || !active() || e.target.closest?.(textFields) || document.querySelector('.cm-pop')) return;
+    const files = [...(e.clipboardData?.files || [])];
+    if (!files.length) return;
+    e.preventDefault();
+    void insertImages(files, currentPoint());
+  }
+  function outsideEditor(e) {
+    if (edit && !edit.input.contains(e.target)) edit.finish(true);
+  }
+  document.addEventListener('paste', paste);
+  document.addEventListener('pointerdown', outsideEditor, true);
+  viewport.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = active() ? 'copy' : 'none';
+  });
+  viewport.addEventListener('drop', (e) => {
+    const files = [...e.dataTransfer.files];
+    if (!files.length) return;
+    e.preventDefault();
+    if (!active() || e.target.closest(controls)) return;
+    edit?.finish(true);
+    void insertImages(files, layout.point(e.clientX, e.clientY));
+  });
+
   function pickScreen(screen) {
     selectedScreen = screen;
     if (!active()) return;
@@ -103,14 +241,24 @@ export function canvasEditor(ctx, viewport, layout) {
     const title = e.target.closest('.cv-section-title');
     const entry = title && entries().find(([, el]) => el.contains(title));
     if (entry) editTitle(entry[0], title);
+    else if (!placement && !e.target.closest(controls)) {
+      const hit = e.target.closest('[data-board-id]');
+      const match = entries().find(([item, el]) => el === hit && usable(item) && isTextAnnotation(item));
+      if (match) editAnnotation(...match);
+    }
   });
 
   viewport.addEventListener('pointerdown', (e) => {
     suppressClick = false;
     if (!active() || space || e.button !== 0 || gesture || e.target.closest(controls)) return;
+    if (placement) {
+      e.preventDefault();
+      createAnnotation(placement, layout.point(e.clientX, e.clientY));
+      return;
+    }
     const edge = e.target.closest('[data-edge]')?.dataset.edge;
     const hit = e.target.closest('[data-board-id]');
-    const entry = edge ? singleSection() : entries().find(([, el]) => el === hit);
+    const entry = edge ? singleResizable() : entries().find(([, el]) => el === hit);
     const item = entry?.[0];
     if (!drawing && item?.locked) return;
     const previous = new Set(selection);
@@ -133,6 +281,7 @@ export function canvasEditor(ctx, viewport, layout) {
   });
 
   viewport.addEventListener('pointermove', (e) => {
+    pointer = [e.clientX, e.clientY];
     if (!gesture || gesture.pointer !== e.pointerId) return;
     const g = gesture;
     const dx = e.clientX - g.x, dy = e.clientY - g.y;
@@ -153,8 +302,9 @@ export function canvasEditor(ctx, viewport, layout) {
       g.box = sectionBounds([{ ...g.origin, w: 0, h: 0 }, { ...end, w: 0, h: 0 }], 0);
       overlays.draw({ x: Math.min(g.x, e.clientX) - g.left, y: Math.min(g.y, e.clientY) - g.top, w: Math.abs(dx), h: Math.abs(dy) });
     } else if (g.edge) {
-      g.resize = resizeSection(g.item, g.edge, g.dx, g.dy);
-      layout.previewSection(g.entry[1], g.resize);
+      const resize = g.item.type === 'section' ? resizeSection : resizeAnnotation;
+      g.resize = resize(g.item, g.edge, g.dx, g.dy);
+      layout.previewBox(g.entry[1], { ...g.item, ...g.resize });
       paintOverlay();
     } else if (g.moving) {
       for (const [, el] of g.targets) el.style.translate = `${g.dx}px ${g.dy}px`;
@@ -187,8 +337,9 @@ export function canvasEditor(ctx, viewport, layout) {
     if (g.moved) {
       suppressClick = true;
       if (g.resize) {
-        layout.previewSection(g.entry[1], g.item);
-        if (commit) store.commit(g.before, setSection(g.before, g.item.id, g.resize));
+        layout.previewBox(g.entry[1], g.item);
+        if (commit && g.item.type === 'section') store.commit(g.before, setSection(g.before, g.item.id, g.resize));
+        else if (commit) updateAnnotation(g.item, g.resize);
       } else if (g.draw && commit && g.box?.w >= MIN_SECTION_SIZE && g.box.h >= MIN_SECTION_SIZE) {
         setDrawing(false);
         createSection(g.before, g.box);
@@ -202,6 +353,7 @@ export function canvasEditor(ctx, viewport, layout) {
     if (!commit) select(g.previous);
     paintOverlay();
     store.release();
+    placeReadyImages();
   }
 
   function pointerUp(e) { if (gesture?.pointer === e.pointerId) finish(true); }
@@ -223,14 +375,20 @@ export function canvasEditor(ctx, viewport, layout) {
     canWrap: () => active() && selected().some(([item]) => item.type !== 'section'),
     pickSection(item) { if (active() && usable(item)) select(new Set([item.id])); },
     drawing: () => drawing,
-    setDrawing,
+    setDrawing, setPlacement, placement: () => placement,
     selected: () => selectedScreen, panAllowed: (e) => !active() || space || e.button === 1,
-    diskChanged() { finish(false); rename?.(false); },
+    diskChanged() { finish(false); rename?.(false); edit?.finish(false); },
     onKey(e) {
       if (!active() || e.altKey) return false;
-      if (e.key === 'Escape' && drawing) {
+      if (e.key === 'Escape' && (drawing || placement)) {
         setDrawing(false);
+        setPlacement(null);
         ctx.renderTopbar();
+        e.preventDefault();
+        return true;
+      }
+      if (e.key.toLowerCase() === 'n' && !e.repeat && !gesture && !rename && !edit && !e.target?.closest?.(textFields)) {
+        createAnnotation('sticky', currentPoint());
         e.preventDefault();
         return true;
       }
@@ -251,7 +409,11 @@ export function canvasEditor(ctx, viewport, layout) {
           const members = entries().filter(([item]) => item.parent === section[0].id && usable(item));
           if (!members.length) return false;
           select(new Set(members.map(([item]) => item.id)));
-        } else return false;
+        } else {
+          const entry = single();
+          if (!entry || !isTextAnnotation(entry[0])) return false;
+          editAnnotation(...entry);
+        }
       }
       else if (Object.hasOwn(arrowDelta, e.key) && selection.size) {
         const [x, y] = arrowDelta[e.key], step = e.shiftKey ? 10 : 1;
@@ -272,8 +434,12 @@ export function canvasEditor(ctx, viewport, layout) {
       store.undo(e.shiftKey);
     },
     unmount() {
+      mounted = false;
       finish(false);
       rename?.(false);
+      edit?.finish(true);
+      document.removeEventListener('paste', paste);
+      document.removeEventListener('pointerdown', outsideEditor, true);
       window.removeEventListener('keyup', resetOnSpace);
       window.removeEventListener('blur', blur);
       window.removeEventListener('pointerup', pointerUp);

@@ -39,7 +39,13 @@ const server = http.createServer((req, res) => {
   try { rel = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400); return res.end(); }
   const file = find(rel);
   if (!file) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found: ' + rel); }
-  res.writeHead(200, { 'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+  const ext = path.extname(file).toLowerCase();
+  const headers = { 'Content-Type': TYPES[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' };
+  if (path.relative(root, file).split(path.sep).includes('flowstage-assets')) {
+    headers['X-Content-Type-Options'] = 'nosniff';
+    if (ext === '.svg') headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'";
+  }
+  res.writeHead(200, headers);
   fs.createReadStream(file).pipe(res);
 });
 

@@ -1,11 +1,14 @@
 // The board file and layout operations shared by the editor and CLI.
 import { moveTargets, SECTION_COLORS, sectionAt, sectionOrder } from './section-core.js';
+import { isAssetPath, TEXT_SIZES } from './annotation-core.js';
 export const BOARD_FILE = 'flowstage.board.json';
 
 const itemFields = {
   screen: ['screen'],
   section: ['w', 'h', 'title', 'note', 'color'],
-  sticky: ['w', 'h', 'text', 'color'],
+  sticky: ['w', 'h', 'text', 'color', 'author'],
+  text: ['w', 'text', 'size', 'color'],
+  image: ['w', 'h', 'src', 'alt'],
 };
 const common = ['z', 'parent', 'locked', 'hidden', 'name'];
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -58,15 +61,27 @@ export function checkBoard(board, screenIds) {
       if (item.type === 'section' && sections.has(item.parent) && item.parent !== item.id) {
         warns.push(`${BOARD_FILE} item "${item.id}" has a section parent; it will be cleared on the next save`);
       }
-      if (item.type === 'section' && item.color !== undefined && !SECTION_COLORS.includes(item.color)) {
+      if (item.type === 'sticky' && item.author !== undefined && typeof item.author !== 'string') {
+        add(where + '.author', 'expected text');
+      }
+      if (['section', 'sticky', 'text'].includes(item.type) && item.color !== undefined && !SECTION_COLORS.includes(item.color)) {
         add(where + '.color', `expected one of ${SECTION_COLORS.join(', ')}`);
+      }
+      if (item.type === 'text') {
+        if (item.text === undefined) add(where + '.text', 'expected text');
+        if (!TEXT_SIZES.includes(item.size)) add(where + '.size', `expected one of ${TEXT_SIZES.join(', ')}`);
+        if ('h' in item) add(where + '.h', 'text height comes from its contents');
+      }
+      if (item.type === 'image') {
+        if (!isAssetPath(item.src)) add(where + '.src', 'expected a hashed path in flowstage-assets/');
+        if (typeof item.alt !== 'string') add(where + '.alt', 'expected text');
       }
       if (item.type === 'screen') {
         if ('w' in item || 'h' in item) add(where, 'screen sizes come from the device');
         if (!id(item.screen)) add(where + '.screen', 'expected a screen id');
         else if (!screens.has(item.screen)) warns.push(`${BOARD_FILE} item "${item.id}" refers to missing screen "${item.screen}"`);
       } else {
-        for (const key of ['w', 'h']) {
+        for (const key of item.type === 'text' ? ['w'] : ['w', 'h']) {
           if (!Number.isInteger(item[key]) || item[key] <= 0) add(where + '.' + key, 'expected positive integer board pixels');
         }
       }
@@ -168,6 +183,19 @@ export function addSection(board, bounds, members = []) {
   const section = { id, type: 'section', ...bounds, title: 'Section' };
   const children = members.filter((item) => item.type !== 'section' && !item.locked && !item.hidden);
   return { id, board: updateBoardItems(board, [...children.map((item) => ({ ...item, parent: id })), section]) };
+}
+
+/** Add one gesture's annotations and assign their initial section membership. */
+export function addAnnotations(board, drafts, bounds) {
+  const taken = new Set(board.pages.flatMap((page) => page.items.map((item) => item.id)));
+  const sections = firstPage(board).items.filter((item) => item.type === 'section').sort(sectionOrder);
+  const items = drafts.map((draft, index) => {
+    const prefix = { sticky: 'st', text: 'txt', image: 'img' }[draft.type];
+    const id = makeId(taken, prefix, 'new');
+    const parent = sectionAt(sections, { ...draft, ...bounds[index] });
+    return { id, ...draft, ...(parent ? { parent: parent.id } : {}) };
+  });
+  return { ids: items.map((item) => item.id), board: updateBoardItems(board, items) };
 }
 
 /** Apply a drop (including keyboard movement) to directly moved items and whole sections. */

@@ -154,7 +154,7 @@ Each section starts as a row. Screens not listed go into a last "Other" row. On 
 
 ### Editable Canvas layout
 
-On the local Canvas, use the cursor tool to click a card, Shift-click another card, or drag from empty space to select several items. Drag the selection or nudge it with the arrow keys (hold Shift for 10 px). Use the hand tool (H), Space-drag, middle-button drag, or the trackpad to pan. Escape clears the selection. Delete or Backspace removes selected sections and stickies. Screens are defined in the manifest. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z undo and redo up to 100 board edits in the current browser session. Design mode uses the same keys for its own undo history while it is open.
+On the local Canvas, use the cursor tool to click a card, Shift-click another card, or drag from empty space to select several items. Drag the selection or nudge it with the arrow keys (hold Shift for 10 px). Use the hand tool (H), Space-drag, middle-button drag, or the trackpad to pan. Escape clears the selection. Delete or Backspace removes selected sections, stickies, text and images. Screens are defined in the manifest. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z undo and redo up to 100 board edits in the current browser session. Design mode uses the same keys for its own undo history while it is open.
 
 Before the first layout edit, the Canvas uses the manifest rows and there is no board file. The first edit adopts the current card positions and converts each explicit manifest row, including **Other**, into a section. Screens added to the manifest later appear under **Unplaced** to the right of the arrangement. Moving an unplaced screen adds it to the file. Removed screens are skipped, flagged by `flowstage check`, and cleaned up on the next save. Notes, comment pins, review pills and manifest arrows travel with the cards.
 
@@ -170,22 +170,34 @@ Commit `flowstage.board.json` next to `flowstage.json`. It is plain JSON and can
       "items": [
         {"id":"s-menu","type":"screen","x":0,"y":0,"screen":"menu","parent":"sec-1"},
         {"id":"sec-1","type":"section","x":-40,"y":-80,"w":1400,"h":980,"title":"Order a drink"},
-        {"id":"st-1","type":"sticky","x":1500,"y":0,"w":240,"h":240,"text":"Check copy","color":"yellow"}
+        {"id":"st-1","type":"sticky","x":1500,"y":0,"w":240,"h":240,"text":"Check copy","color":"yellow"},
+        {"id":"txt-1","type":"text","x":1500,"y":280,"w":320,"text":"**References**","size":"l"},
+        {"id":"img-1","type":"image","x":1500,"y":360,"w":640,"h":360,"src":"flowstage-assets/0123456789abcdef.png","alt":"Order screen"}
       ]
     }
   ]
 }
 ```
 
-Page IDs are unique, and item IDs are unique across all pages. The Canvas opens the first page. The editor preserves other pages. Item coordinates are integer board pixels at 100% zoom and can be negative. Screen items take their size from their device. Sections and stickies have positive integer dimensions. Sections can have a `title` and a Markdown `note`. Stickies added by hand can contain Markdown `text` and use `color: "yellow"`. All items support optional `z`, `locked`, `hidden` and `name`. Screens and stickies can set `parent` to a section ID on the same page. Sections sit beneath their contents, with larger sections behind smaller ones. Equal-area sections follow `z` and then file order. Flowstage keeps item order, appends new items and writes one item per line to make moves easy to review in Git.
+Page IDs are unique, and item IDs are unique across all pages. The Canvas opens the first page. The editor preserves other pages. Item coordinates are integer board pixels at 100% zoom and can be negative. Screen items take their size from their device. Sections, stickies and images have positive integer dimensions. Sections can have a `title` and a Markdown `note`. All items support optional `z`, `locked`, `hidden` and `name`. Screens, stickies, text and images can set `parent` to a section ID on the same page. Sections sit beneath their contents, with larger sections behind smaller ones. Equal-area sections follow `z` and then file order. Flowstage keeps item order, appends new items and writes one item per line to make moves easy to review in Git.
 
 #### Sections
 
-Choose **Draw section** in the bottom toolbar and drag on the Canvas. Select screens or stickies and use **Section from selection** in the **Sections** menu or press Cmd/Ctrl+Alt+G to wrap them with 40 px of padding. Select a section, then use its eight handles, color swatches, or **Fit to contents**. Double-click its label to rename it. Press Enter on a selected section to select its members, or Shift+Enter on a member to select its section.
+Choose **Draw section** in the bottom toolbar and drag on the Canvas. Select board items and use **Section from selection** in the **Sections** menu or press Cmd/Ctrl+Alt+G to wrap them with 40 px of padding. Select a section, then use its eight handles, color swatches, or **Fit to contents**. Double-click its label to rename it. Press Enter on a selected section to select its members, or Shift+Enter on a member to select its section.
 
 Dropping an item assigns it to the topmost section containing its center. For screen cards, membership uses the device frame and fitting includes the notes. Moving a section carries its members. Resizing and fitting keep their positions and membership. Deleting the section clears membership and leaves the items in place. Sections do not nest. Section colors are theme-aware named tokens: `gray`, `red`, `orange`, `yellow`, `green`, `blue`, `purple`, and `pink`. The default is `gray`.
 
 Pick a section in the **Sections** menu to zoom to it, or link directly with `#/canvas?section=sec-1`.
+
+#### Stickies, text and images
+
+- **Sticky notes** use `w`, `h`, Markdown `text`, a named `color` from the section palette, and an optional `author`. They start at 240 × 240 in yellow. Drag a handle to scale a selected note and pick its color in the floating toolbar.
+- **Text** uses a positive integer `w`, Markdown `text`, a `size` of `s`, `m`, `l` or `xl`, and optional `color` from the same palette. Text starts at size `m`. Drag a side handle to change the width. Height comes from the contents.
+- **Images** use `w`, `h`, `alt` text and a `src` of the form `flowstage-assets/<16 lowercase SHA-256 hex characters>.<ext>`. Paste a clipboard image or drop a file onto the Canvas. The long side starts at 800 board pixels or less. The local server accepts PNG, JPEG, GIF, WebP and SVG up to 10 MB, using the file contents to identify its type. Identical bytes share one file. Commit the asset directory with the board. `flowstage check` reports missing and unused assets. Files stay on disk when their last board item is removed.
+
+Choose **Sticky note** or **Board text** in the bottom toolbar and click the Canvas to place it, or press **N** for a sticky at the pointer. Double-click a note or text item or press **Enter** with it selected to edit. **Esc** or a click outside saves the text. Saving a blank edit removes the item. Bold, inline code and line breaks render in notes and text. HTML displays as literal text.
+
+When hosting an export on your own server, serve `flowstage-assets/` with the image MIME types and `X-Content-Type-Options: nosniff`. Serve its SVG files with `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`. Flowstage’s dev server, export preview, zip launchers and `flowstage serve` set these headers.
 
 ## present
 
