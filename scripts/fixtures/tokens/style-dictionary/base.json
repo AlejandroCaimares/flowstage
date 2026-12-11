@@ -1,0 +1,64 @@
+{
+  "color": {
+    "base": {
+      "brown": {
+        "700": {
+          "value": "#6b3f1d"
+        }
+      },
+      "cream": {
+        "50": {
+          "value": "#fbf8f4"
+        }
+      }
+    },
+    "brand": {
+      "primary": {
+        "value": "{color.base.brown.700}",
+        "comment": "Buttons and links"
+      }
+    },
+    "bg": {
+      "value": "{color.base.cream.50}"
+    },
+    "text": {
+      "value": "#22160d"
+    }
+  },
+  "space": {
+    "sm": {
+      "value": "8px"
+    },
+    "md": {
+      "value": "16px"
+    }
+  },
+  "radius": {
+    "md": {
+      "value": "12px"
+    }
+  },
+  "font": {
+    "family": {
+      "base": {
+        "value": "Inter, sans-serif"
+      }
+    },
+    "weight": {
+      "bold": {
+        "value": 700
+      }
+    }
+  },
+  "shadow": {
+    "card": {
+      "value": {
+        "color": "#00000026",
+        "offsetX": "0px",
+        "offsetY": "2px",
+        "blur": "8px",
+        "spread": "0px"
+      }
+    }
+  }
+}

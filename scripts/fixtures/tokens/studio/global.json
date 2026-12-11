@@ -1,0 +1,75 @@
+{
+  "color": {
+    "base": {
+      "brown": {
+        "700": {
+          "value": "#6b3f1d",
+          "type": "color"
+        }
+      },
+      "cream": {
+        "50": {
+          "value": "#fbf8f4",
+          "type": "color"
+        }
+      }
+    },
+    "brand": {
+      "primary": {
+        "value": "{color.base.brown.700}",
+        "type": "color",
+        "description": "Buttons and links"
+      }
+    },
+    "bg": {
+      "value": "{color.base.cream.50}",
+      "type": "color"
+    },
+    "text": {
+      "value": "#22160d",
+      "type": "color"
+    }
+  },
+  "space": {
+    "sm": {
+      "value": "8px",
+      "type": "spacing"
+    },
+    "md": {
+      "value": "{space.sm} * 2",
+      "type": "spacing"
+    }
+  },
+  "radius": {
+    "md": {
+      "value": "12px",
+      "type": "borderRadius"
+    }
+  },
+  "font": {
+    "family": {
+      "base": {
+        "value": "Inter, sans-serif",
+        "type": "fontFamilies"
+      }
+    },
+    "weight": {
+      "bold": {
+        "value": 700,
+        "type": "fontWeights"
+      }
+    }
+  },
+  "shadow": {
+    "card": {
+      "value": {
+        "color": "#00000026",
+        "offsetX": "0px",
+        "offsetY": "2px",
+        "blur": "8px",
+        "spread": "0px"
+      },
+      "type": "boxShadow"
+    }
+  }
+}

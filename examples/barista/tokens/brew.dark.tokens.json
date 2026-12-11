@@ -1,0 +1,7 @@
+{
+  "color": {
+    "$type": "color",
+    "bg": { "$value": "#14100d" }, "card": { "$value": "#201a15" }, "text": { "$value": "#f6eee6" },
+    "sub": { "$value": "#a59484" }, "line": { "$value": "#2f271f" }, "soft": { "$value": "#2a221c" }
+  }
+}

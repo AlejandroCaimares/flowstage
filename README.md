@@ -117,6 +117,10 @@ flowstage diff menu my-idea --from HEAD  # compare against working files
 
 The command uses Chrome and supports `app.serve` projects. It uses the baseline screen’s device and effective tweaks and the baseline project’s theme for both captures. The output directory defaults to `./flowstage-diff` and contains `before.png`, `after.png`, `diff.png`, and `summary.json`. The summary includes the percent of changed pixels and the bounding boxes in capture pixels. Changes of up to 16 per channel count as unchanged.
 
+## Design tokens
+
+Point Flowstage at your token files (W3C DTCG, Tokens Studio or Style Dictionary) with `"tokens"` in `flowstage.json`, or keep them in `tokens/`. `flowstage tokens` lists them with their light and dark values; `flowstage tokens --live` checks them against the CSS custom properties the running app actually uses, and lists what is only in code and only in files. `flowstage tokens export --format css` writes them as custom properties.
+
 ## Present
 
 In Prototype or Flow, press `P` or click **Present**. **Frame** and **No frame** control the device chrome. **Background** offers three solids, four gradients, a custom color, and **Brand** when your project supplies one. Flowstage remembers your choice in this browser. Owners can save the displayed background as the project default. A link with `?present=1&bg=light` or `?present=1&bg=ffde59` opens with that background.

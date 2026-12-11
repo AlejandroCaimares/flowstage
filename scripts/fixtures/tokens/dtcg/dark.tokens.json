@@ -1,0 +1,11 @@
+{
+  "color": {
+    "$type": "color",
+    "bg": {
+      "$value": "#14100d"
+    },
+    "text": {
+      "$value": "#f6eee6"
+    }
+  }
+}

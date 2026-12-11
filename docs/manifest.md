@@ -244,6 +244,21 @@ Optional. Set `"present": { "background": "mist" }` to choose the project's Pres
 
 The **Background** picker remembers the browser's choice. **Brand** uses the project background when set, or the current value of the `brand` tweak when its type is `color`. An owner can use **Save as project default** to write the currently displayed preset or color to the manifest. A link like `#/flow/order-latte?present=1&bg=light` or `#/flow/order-latte?present=1&bg=ffde59` overrides the browser preference for that visit. `flowstage video --background` accepts the same presets and hex colors. Without the flag, the CLI uses the project default or Dark.
 
+## tokens
+
+Optional. Where the project's design tokens are, for `flowstage tokens` (and the Tokens page, Phase C):
+
+```json
+"tokens": { "files": ["tokens/**/*.json"], "format": "auto", "modes": { "dark": "tokens/brew.dark.tokens.json" }, "cssPrefix": "" }
+```
+
+- **files**: paths or globs, relative to the manifest. Without `tokens`, Flowstage looks in `tokens/`, `design-tokens/`, `properties/` and at any `*.tokens.json`, and finds Tokens Studio folders (with `$metadata.json` or `$themes.json`) wherever they are.
+- **format**: `auto` (default), `dtcg` (W3C Design Tokens: `$value`, `$type`, group `$type` inherited, `{a.b}` aliases), `tokens-studio` (`value`/`type`, sets and `$themes`, simple math like `{space.sm} * 2`) or `style-dictionary` (`value`, `{a.b}` references; types inferred from paths and values). All three read into one model.
+- **modes**: a theme name → the file with that theme's values. Without it, a file named `…dark…` or `…light…` is that mode, and with only a dark file the base is light. Tokens Studio `$themes` are modes.
+- **cssPrefix**: when the app's custom properties carry a prefix (`--ds-color-bg` for `color.bg`).
+
+`flowstage tokens --live` reads the app's CSS custom properties in each theme and matches them: by name (`color.bg` → `--color-bg`, or `--bg` when that's unique), then colours by value. `flowstage tokens export --format dtcg|css` writes one DTCG file (modes kept in `$extensions`) or CSS custom properties. `flowstage check` reports alias cycles and unknown references as errors.
+
 ## grids
 
 A state grid shows one screen once per value of a tweak, side by side, to catch edge cases (empty, loading, error, light and dark, long text, locales). Open one with **Grid** beside a screen's label in Prototype or on its card in Canvas, or by URL:

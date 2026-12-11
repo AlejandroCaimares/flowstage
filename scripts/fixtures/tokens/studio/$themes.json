@@ -1,0 +1,17 @@
+[
+  {
+    "id": "l",
+    "name": "light",
+    "selectedTokenSets": {
+      "global": "enabled"
+    }
+  },
+  {
+    "id": "d",
+    "name": "dark",
+    "selectedTokenSets": {
+      "global": "source",
+      "dark": "enabled"
+    }
+  }
+]

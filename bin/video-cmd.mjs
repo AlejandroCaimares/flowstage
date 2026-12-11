@@ -30,7 +30,7 @@ class FlowFailed extends Error {}
  * A Flowstage server of its own for the project: localhost only, a free port, no projects list, no server.json
  * (so a dev server you have running keeps its place), no cover picture. Resolves { url, stop() }.
  */
-async function startServer(dir, { verbose } = {}) {
+export async function startServer(dir, { verbose } = {}) {
   const env = { ...process.env, FLOWSTAGE_NO_REGISTRY: '1', FLOWSTAGE_NO_WELCOME: '1', FLOWSTAGE_ISOLATED: '1' };
   delete env.FLOWSTAGE_PORT;
   const port = 4900 + Math.floor(Math.random() * 400);

@@ -12,6 +12,8 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
 import { diffCmd } from './diff.mjs';
+import { tokensCmd, projectTokens } from './tokens.mjs';
+import { checkTokensConfig } from '../host/tokens-core.js';
 import { shotName } from '../host/canvas-pictures.js';
 import { LIVE_FRAME_LIMIT } from '../host/live-frames-core.js';
 import { launchChrome, firstPage, connect } from './cdp.mjs';
@@ -95,7 +97,7 @@ function checkManifest(m) {
     for (const id of sec.screens || []) if (!screens.has(id)) errs.push(`canvas section "${sec.title}" lists unknown screen "${id}"`);
   }
   if (m.cover && !screens.has(m.cover)) errs.push(`cover is unknown screen "${m.cover}"`);
-  errs.push(...checkGrids(m), ...checkPresent(m.present));
+  errs.push(...checkGrids(m), ...checkPresent(m.present), ...checkTokensConfig(m.tokens));
   const ACTIONS = ['goto', 'tap', 'type', 'drag', 'scroll', 'cmd', 'wait', 'tweak', 'reset', 'point'];
   (m.flows || []).forEach((f) => {
     if (!f.id) errs.push('a flow has no id');
@@ -1103,6 +1105,10 @@ async function check(args) {
   errs.push(...board.errs);
   warns.push(...board.warns);
   if (!board.errs.length) warns.push(...await checkAssets(dir, board.board));
+  // Token files (Phase C): broken aliases and cycles are errors; anything else a warning.
+  if (!checkTokensConfig(m.tokens).length) {
+    for (const p of projectTokens(dir, m).problems) (/alias cycle|unknown reference/.test(p) ? errs : warns).push(`tokens: ${p}`);
+  }
   if (!board.errs.length) {
     // Worktrees of branch-backed iterations that no page uses any more (left by a crash or a hand edit).
     const lost = await createBranches({ dir, getManifest: () => m }).orphaned(board.board).catch(() => []);
@@ -1965,6 +1971,12 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       The folder this Flowstage runs from (docs/manifest.md, examples/ are in it) · its version.
   flowstage shot [#/canvas | #/flow/<id>?step=3 | url] [--out file.png] [--size 1600x1000] [--wait 5000] [--clicks x,y;x,y] [--hover selector] [--eval js]
       Screenshot the running host in headless Chrome (real time) and list console errors.
+  flowstage tokens [dir] [--json] [--live]
+      The design tokens from the project's token files (W3C DTCG, Tokens Studio, Style Dictionary; "tokens" in flowstage.json,
+      or found in tokens/), with their modes. --live also reads the app's CSS custom properties in each theme (needs Chrome)
+      and matches them: by name, then colours by value; what is only in code and only in files is listed.
+  flowstage tokens export [dir] --format dtcg|css [--out file]
+      Write the tokens as one DTCG file (modes kept) or as CSS custom properties (:root plus [data-fs-theme] per mode).
   flowstage video <flow-id> [dir] [--out file] [--size 1920x1080] [--format mp4|webm|gif] [--speed 1] [--theme light|dark] [--iteration 2] [--background preset|hex] [--no-card] [--port <n>] [--all]
       Record a flow as a video for people who won't open Flowstage: headless Chrome plays it in Present, ffmpeg encodes it
       (mp4 with a chapter per step; gif ≤ 960 wide). Starts its own server on localhost (or --port: use a running one).
@@ -2007,6 +2019,11 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
 if (cmd === 'version' || (!cmd && (args.version || args.v))) { console.log(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version); process.exit(0); }
-const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), 'install-skill': installSkill }[cmd];
+async function tokensCmdRun(a) {
+  const { startServer } = await import('./video-cmd.mjs');
+  const { launchChrome, connect, firstPage, sleep } = await import('./cdp.mjs');
+  return tokensCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage, sleep });
+}
+const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(e.exitCode || 1); });

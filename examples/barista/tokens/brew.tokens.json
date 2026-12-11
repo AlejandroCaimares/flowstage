@@ -1,0 +1,19 @@
+{
+  "color": {
+    "$type": "color",
+    "accent": { "$value": "#6b3f1d", "$description": "Buttons, links and the brand mark" },
+    "bg": { "$value": "#fbf8f4" },
+    "card": { "$value": "#ffffff" },
+    "text": { "$value": "#22160d" },
+    "sub": { "$value": "#8a7a6c", "$description": "Secondary text" },
+    "line": { "$value": "#eee5dc" },
+    "soft": { "$value": "#f3ece4" },
+    "ok": { "$value": "#1f8a5b", "$description": "Ready, success" }
+  },
+  "space": { "$type": "dimension", "xs": { "$value": "4px" }, "sm": { "$value": "8px" }, "md": { "$value": "16px" }, "lg": { "$value": "24px" } },
+  "radius": { "$type": "dimension", "md": { "$value": "12px" }, "pill": { "$value": "999px" } },
+  "font": {
+    "family": { "base": { "$type": "fontFamily", "$value": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", Inter, \"Segoe UI\", Roboto, sans-serif" } },
+    "size": { "$type": "dimension", "body": { "$value": "15px" }, "title": { "$value": "26px" } }
+  }
+}

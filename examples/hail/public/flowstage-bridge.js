@@ -888,6 +888,26 @@
     for (var c = el.firstElementChild; c; c = c.nextElementSibling) if (shown(c)) out.push(c);
     return out;
   }
+  // The app's CSS custom properties on :root (and theme roots) with their values now (Phase C tokens).
+  function cssVars() {
+    var names = {}, pick = /(^|,)\s*(:root|html|body|:host|\[data-[\w-]*theme[^\]]*\]|\.(dark|light)\b)/;
+    function scan(rules) {
+      for (var i = 0; i < rules.length; i++) {
+        var r = rules[i];
+        if (r.cssRules && !r.selectorText) { try { scan(r.cssRules); } catch (e) {} continue; }
+        if (!r.style || !r.selectorText || !pick.test(r.selectorText)) continue;
+        for (var j = 0; j < r.style.length; j++) if (r.style[j].indexOf('--') === 0) names[r.style[j]] = 1;
+      }
+    }
+    for (var s = 0; s < document.styleSheets.length; s++) { try { scan(document.styleSheets[s].cssRules); } catch (e) {} }
+    var st = document.documentElement.style;
+    for (var k = 0; k < st.length; k++) if (st[k].indexOf('--') === 0) names[st[k]] = 1;
+    var cs = getComputedStyle(document.documentElement), out = {};
+    Object.keys(names).sort().forEach(function (n) { out[n] = cs.getPropertyValue(n).trim(); });
+    return out;
+  }
+  ops.cssVars = function () { return cssVars(); };
+
   ops.editTree = function (m) {
     var open = {};
     (m.open || []).forEach(function (n) { open[n] = 1; });
@@ -999,6 +1019,7 @@
   function off(list, fn) { return function () { var i = list.indexOf(fn); if (i >= 0) list.splice(i, 1); }; }
   window.Flowstage = {
     __bridge: true,
+    cssVars: cssVars,
     version: VERSION,
     /** True when running inside Flowstage. */
     active: inFrame,

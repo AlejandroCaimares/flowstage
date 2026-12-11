@@ -1,0 +1,12 @@
+{
+  "color": {
+    "bg": {
+      "value": "#14100d",
+      "type": "color"
+    },
+    "text": {
+      "value": "#f6eee6",
+      "type": "color"
+    }
+  }
+}
