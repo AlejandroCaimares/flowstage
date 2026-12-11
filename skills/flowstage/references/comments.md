@@ -8,6 +8,10 @@ People press `C` and pin comments on screens and flow steps; they land in `comme
 
 Comments from published links: run `flowstage comments pull <dir>` first. Comments from shared copies come back as files: `flowstage comments import <file> --dir <dir>`.
 
+## Review status (sign-off)
+
+People mark each screen and flow **In review**, **Approved** or **Changes requested** in the host (a pill beside the screen's label, on the flow in the Flows panel, on Canvas cards). `flowstage status <dir>` (`--json` for agents) reports where each one stands, who set it and when; **Changed since approved** means its `flowstage.json` entry changed after the approval (code changes aren't detected). Report it when asked "what's approved?"; never set a status yourself. A **Changes requested** sent to the agent is a normal task in `flowstage tasks` (`context.kind: "signoff"`, with the entry): work it like any other; the person reviews again afterwards. The records are comments with a `signoff` field, kept out of `flowstage comments`: don't resolve or delete them.
+
 ## Tasks for the agent ("go through my comments")
 
 "Make this orange", "make this button larger", "change this component": people press **Send to agent** on a comment (or **For agent** while writing one), or start it with `@agent` / `@claude`. The comment becomes a task, marked sent, with what was under the pin: the `data-fs` name, tag, text, CSS selector, computed styles, box, the component and source file (React/Vue/Svelte dev builds), the app path and the tweak values.

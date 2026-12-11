@@ -252,6 +252,7 @@ export function mountPrototype(root, ctx, route) {
         devicePicker(f),
         f.state ? h('span', { class: 'state' }, f.state) : null,
         gridBtn(f),
+        signoffPill(f),
         c.left, c.right,
       ].filter(Boolean));
     });
@@ -264,6 +265,12 @@ export function mountPrototype(root, ctx, route) {
     if (!sc || ctx.present) return null;
     return h('button', { class: 'fl-grid', title: `See “${sc.title || sc.id}” across tweak values, side by side (state grid)`, onclick: () => ctx.go(gridHash({ screen: sc.id })),
       html: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg><span>Grid</span>' });
+  }
+
+  /** The review status of the listed screen in this frame (the same screen as Grid). */
+  function signoffPill(f) {
+    const sc = screenOf(f) || (selected && appOf(screens.find((x) => x.id === selected) || {}) === f.surface ? screens.find((x) => x.id === selected) : null);
+    return sc && !ctx.present && ctx.signoff ? ctx.signoff.pill('screen', sc.id, { compact: true }) : null;
   }
 
   // ---------- side ----------
@@ -281,20 +288,26 @@ export function mountPrototype(root, ctx, route) {
       side.append(h('p', { class: 'empty' }, 'No screens yet. Add "screens" to flowstage.json: each one is a state of the app the URL can open.'));
       return;
     }
+    // How far the review has got: each part narrows the list to it.
+    const sum = ctx.signoff?.summary('screen');
+    if (sum) side.append(h('div', { class: 'so-side' }, sum));
     const sections = (m.canvas && m.canvas.sections) || [];
     const listed = new Set(sections.flatMap((x) => x.screens || []));
     const groups = sections.map((x) => [x.title, x.screens || []]);
     const rest = screens.filter((s) => !listed.has(s.id)).map((s) => s.id);
     if (rest.length) groups.push([sections.length ? 'Other' : 'Screens', rest]);
     for (const [title, ids] of groups) {
+      const inList = ids.filter((id) => !ctx.signoff || ctx.signoff.matches('screen', id) || id === selected);
+      if (!inList.length) continue;
       side.append(h('h5', null, title));
       const ul = h('ul', { class: 'states' });
-      ids.forEach((id) => {
+      inList.forEach((id) => {
         const sc = screens.find((s) => s.id === id);
         if (!sc) return;
         ul.append(h('li', { class: id === selected ? 'on' : '', onclick: () => openScreen(sc) },
           h('span', { class: 'n' }, String(screens.indexOf(sc) + 1)),
           h('span', null, sc.title || sc.id),
+          ctx.signoff?.dot('screen', sc.id),
           ctx.comments.badge(ctx.comments.countWhere((a) => a.view !== 'flow' && a.screen === sc.id)),
           multi() ? h('span', { class: 'chip' }, appOf(sc).label || appOf(sc).id) : null));
       });
@@ -435,7 +448,7 @@ export function mountPrototype(root, ctx, route) {
       }));
     },
     onParams(p) { applyParams(p); },
-    onComments() { if (!recording) paintSide(); },
+    onComments() { if (!recording) paintSide(); paintLabels(); },
     // Multiplayer: the apps on stage and the state each one is in (apps move on as people click).
     mpState: () => ({ shown: shownIds, paths: Object.fromEntries(frames.map((f) => [f.surfaceId, pathOf(f)])) }),
     mpApply(s) {

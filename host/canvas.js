@@ -60,6 +60,7 @@ export function mountCanvas(root, ctx, route) {
       const card = h('div', { class: 'cv-card', 'data-id': id, style: `width:${f.outerW}px` },
         h('div', { class: 'cv-title' }, h('span', { class: 'n' }, sc.number ?? String(n)), h('b', null, sc.title || sc.id),
           sc.tag ? h('span', { class: 'chip ' + (sc.tagTone || '') }, sc.tag) : null,
+          h('span', { class: 'so-slot' }), // its review status (paintSignoff)
           // This screen across tweak values, side by side.
           h('button', { class: 'cv-cover cv-grid', title: 'See this screen across tweak values (state grid)', onclick: (e) => { e.stopPropagation(); ctx.go(gridHash({ screen: id })); } }, 'Grid'),
           // The picture on this project's card in the projects home.
@@ -261,6 +262,19 @@ export function mountCanvas(root, ctx, route) {
     sel = id; cards.get(id)?.el.classList.add('sel');
   }
 
+  // ---------- review status: a pill on each card, the summary in the tool bar narrows the board to one status ----------
+  const soSummary = h('span', { class: 'so-slot so-tools' });
+  function paintSignoff() {
+    if (!ctx.signoff) return;
+    for (const [id, c] of cards) {
+      c.el.querySelector('.cv-title > .so-slot')?.replaceChildren(ctx.signoff.pill('screen', id));
+      c.el.classList.toggle('so-dim', !ctx.signoff.matches('screen', id));
+    }
+    const sum = ctx.signoff.summary('screen');
+    soSummary.replaceChildren(...(sum ? [sum] : []));
+    soSummary.hidden = !sum;
+  }
+
   // ---------- toolbar ----------
   const zoomLabel = h('span', { class: 'zl' });
   const tgl = (label, key, icon) => h('button', { class: 'tb-btn' + (ctx.prefs[key] !== false ? ' on' : ''), 'data-tb': label, 'aria-label': label, onclick: (e) => {
@@ -281,9 +295,11 @@ export function mountCanvas(root, ctx, route) {
       tgl('Arrows', 'canvasArrows', CV_ICONS.arrows), tgl('Notes', 'canvasNotes', CV_ICONS.notes),
       pictures && !ctx.static && !ctx.guest ? h('button', { class: 'tb-btn', 'data-tb': 'Retake pictures', 'aria-label': 'Retake pictures', html: CV_ICONS.retake, onclick: () => fetch('__fs/shots/clear', { method: 'POST' }) }) : null,
       h('span', { class: 'sep' }),
+      soSummary,
       h('span', { class: 'muted cv-hint', title: 'Double-click a screen to open it in Prototype' }, `${cards.size} screens`),
       h('span', { class: 'muted cv-hint-ds' }, `${cards.size} screens · click a layer to design it`)));
 
+  paintSignoff();
   apply();
   requestAnimationFrame(() => {
     if (p.has('focus')) focus(p.get('focus'));
@@ -302,6 +318,7 @@ export function mountCanvas(root, ctx, route) {
     reload: reloadAll,
     onTheme(theme) { for (const c of cards.values()) c.frame.setTheme(theme); reloadAll(); },
     onShots: reloadAll,
+    onComments: paintSignoff,
     onTweak() { reloadAll(); },
     onKey(e) {
       if (e.key === 'f' || e.key === 'F') fit();

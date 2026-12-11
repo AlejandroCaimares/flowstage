@@ -260,6 +260,26 @@ Comments live next to the manifest, in `comments.json`, written by the host (`C`
 }
 ```
 
-`anchor` is where the pin sits: `screen` (Canvas, or Prototype on a listed screen), or `surface` + `path` (a prototype state that isn't a listed screen), or `flow` + `step` + `surface` (a flow after that many steps). `view` is the tab it was left in, which is where clicking it in the panel goes.
+`anchor` is where the pin sits: `screen` (Canvas, or Prototype on a listed screen), or `surface` + `path` (a prototype state that isn't a listed screen), or `flow` + `step` + `surface` (a flow after that many steps). `view` is the tab it was left in, which is where clicking it in the panel goes. `scope` marks a comment with no pin: `step` or `flow` (a note in the Flows panel), `screen` (a review status, below).
 
 A shared copy saves each viewer's changes as a list of operations (`add`, `reply`, `resolve`, `edit`, `delete`). **Download my comments** saves them as `{ "flowstage": "comments", "ops": [ … ] }`, and `flowstage comments import` applies them. Each operation applies once, so importing a file again does nothing.
+
+### Review status (sign-off)
+
+Each screen and flow has a review status: **Draft** (nothing recorded) → **In review** → **Approved** or **Changes requested** (and back to Draft). People set it from the status pill (Prototype: beside **Grid** on the screen's label; Flow: the flow's row in the Flows panel and the player bar; Canvas: each card's title). The States and Flows lists and the Canvas show a dot per screen or flow, and a summary ("2 approved · 1 changes requested · 8 draft") that narrows the list to one status when clicked.
+
+Every change is one comment in `comments.json` with a `signoff` field, added with the usual `add` operation. That is why it works wherever comments do (guests on `--host`, published links and `comments pull`, shared copies and `comments import`) with no new file or sync. Records are never edited: the newest one per screen or flow is its status, the older ones are its history.
+
+```jsonc
+{
+  "id": "s…",
+  "anchor": { "view": "prototype", "screen": "cart", "scope": "screen" },   // a flow: { "view": "flow", "flow": "order-latte", "scope": "flow" }
+  "text": "Make the size buttons 44px tall.",                              // the note: optional, required for "changes"
+  "author": "Ana", "created": "2026-12-03T10:00:00Z", "resolved": false, "replies": [],
+  "signoff": { "of": "screen", "status": "changes", "hash": "0e59e8311d8969", "title": "Your order" },  // status: review | approved | changes | draft
+  "task": { "to": "agent", "status": "open", "sent": "…" },              // when "Changes requested" was also sent to the agent
+  "context": { "kind": "signoff", "of": "screen", "id": "cart", "title": "Your order", "entry": { … } }
+}
+```
+
+`hash` is a hash of the screen's or flow's entry in `flowstage.json` (as stable JSON, key order ignored) when it was recorded. If that entry changes after an approval (a new path, a step, a caption, notes), the status shows as **Changed since approved** instead of Approved. Only the manifest entry is compared: a change to the app's own code does not show up this way, so re-review after code changes yourself. **Changes requested** needs a note, and can go to the agent as a task (the same as **Send to agent**: `flowstage tasks` lists it, with the entry it was about). Sign-off records stay out of the Comments panel, pins and `flowstage comments`; `flowstage status [dir] [--json]` lists every screen and flow with its status, who set it, when, and whether an approval went stale.

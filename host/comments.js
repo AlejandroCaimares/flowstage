@@ -3,6 +3,7 @@
 // comments it was exported with and keeps the viewer's own in the browser, to download and send back.
 import { h } from './util.js';
 import { applyOps, emptyStore, hashOf, isSent, mentionOf, newId, opsFile, placeOf, readStore, scopeKey, TASK_LABEL } from './comments-core.js';
+import { isSignoff } from './signoff-core.js';
 
 const SPARK = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l1.5 4.1 4.1 1.5-4.1 1.5L8 12.7 6.5 8.6 2.4 7.1l4.1-1.5zM12.8 10.6l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>';
 const EYE = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>';
@@ -89,7 +90,9 @@ export function createComments(ctx) {
   const setAuthor = (v) => { v = String(v || '').trim(); if (v) localStorage.setItem('flowstage:author', v); };
   const numberOf = (c) => store.comments.indexOf(c) + 1;
   const visible = (c) => filter === 'all' || (filter === 'resolved' ? c.resolved : !c.resolved);
-  const inChannel = (c, ch) => (ch === 'agent' ? !!c.task : !c.task);
+  // Sign-off records are comments too (signoff-core.js): never pins or people's comments; a "changes requested" sent to the agent is a task.
+  const inChannel = (c, ch) => (ch === 'agent' ? !!c.task : !c.task && !isSignoff(c));
+  const isNote = (c) => !isSignoff(c); // the comments that belong on screens, rows and badges
 
   let loadedOnce = false;
   async function load() {
@@ -104,7 +107,7 @@ export function createComments(ctx) {
   }
 
   function refresh() {
-    paintAll(); paintPanel(); ctx.renderTopbar(); ctx.view?.onComments?.(); ctx.design?.onComments(); ctx.tweaksPanel?.onComments?.();
+    paintAll(); paintPanel(); ctx.renderTopbar(); ctx.view?.onComments?.(); ctx.design?.onComments(); ctx.tweaksPanel?.onComments?.(); ctx.signoff?.refresh();
     if (pop && pop.kind === 'thread') {
       const c = store.comments.find((x) => x.id === pop.id);
       const pin = c && anchorEl(c);
@@ -196,7 +199,7 @@ export function createComments(ctx) {
     el.style.setProperty('--pin-k', scaleOf(L));
     el.querySelectorAll('.cm-pin:not(.draft)').forEach((p) => p.remove());
     for (const c of store.comments) {
-      if (!visible(c) || !opts.match(c)) continue;
+      if (!visible(c) || !isNote(c) || !opts.match(c)) continue;
       // Hidden pins: only the one whose thread is open (or being gone to) shows.
       if (pinsHidden && !(pop && pop.id === c.id) && pendingFocus !== c.id) continue;
       const pt = pointIn(L, c.anchor);
@@ -223,10 +226,13 @@ export function createComments(ctx) {
 
   /** What a comment's popover sits beside: its pin, or (a note on a flow step or a whole flow) its row in the Flows panel. */
   const scopeEl = (key) => key && document.querySelector(`[data-cm-scope="${CSS.escape(key)}"]`);
+  /** A sign-off task's thread sits beside the status pill of its screen or flow. */
+  const signoffEl = (c) => [...document.querySelectorAll(`.so-pill[data-so-key="${CSS.escape(c.signoff.of + ':' + (c.anchor.flow || c.anchor.screen))}"]`)].find((x) => x.offsetParent) || null;
   function anchorEl(c) {
     // A tweak request's row in the Tweaks panel (and anything else that shows a thread outside the screens).
     const row = document.querySelector(`[data-cm-thread="${CSS.escape(c.id)}"]`);
     if (row && row.offsetParent) return row;
+    if (isSignoff(c)) return signoffEl(c);
     const k = scopeKey(c.anchor);
     return k ? scopeEl(k) : document.querySelector(`.cm-pin[data-id="${CSS.escape(c.id)}"]`);
   }
@@ -248,6 +254,7 @@ export function createComments(ctx) {
     if (!pop) return;
     let target = pop.draft || pop.pin;
     // Rows in the Flows panel are drawn again when anything changes: find the new one.
+    if (target && !target.isConnected && pop.signoff) target = pop.pin = signoffEl(pop.signoff);
     if (target && !target.isConnected && pop.scope) target = pop.pin = scopeEl(pop.scope);
     if (target && !target.isConnected && pop.id) target = pop.pin = document.querySelector(`[data-cm-thread="${CSS.escape(pop.id)}"]`) || target;
     if (!target || !target.isConnected) return closePop();
@@ -392,7 +399,7 @@ export function createComments(ctx) {
   /** The comment button on a flow step or a flow in the Flows panel: what's there already, and a composer. */
   function note(at, anchor, context) {
     const key = scopeKey(anchor);
-    const mine = store.comments.filter((c) => c.anchor?.view === 'flow' && c.anchor.flow === anchor.flow && (anchor.scope === 'flow' ? c.anchor.scope === 'flow' : !c.anchor.scope || c.anchor.scope === 'step') && (anchor.scope === 'flow' || (c.anchor.step || 0) === anchor.step) && visible(c));
+    const mine = store.comments.filter((c) => isNote(c) && c.anchor?.view === 'flow' && c.anchor.flow === anchor.flow && (anchor.scope === 'flow' ? c.anchor.scope === 'flow' : !c.anchor.scope || c.anchor.scope === 'step') && (anchor.scope === 'flow' || (c.anchor.step || 0) === anchor.step) && visible(c));
     const above = mine.length ? h('div', { class: 'cm-scope-list' }, ...mine.map((c) => h('button', { class: 'cm-item' + (c.resolved ? ' resolved' : ''), onclick: () => (scopeKey(c.anchor) ? showThread(c, scopeEl(key) || at) : goTo(c)) },
       h('div', { class: 'cm-item-head' }, h('span', { class: 'cm-num' }, String(numberOf(c))), h('b', null, c.author || 'Someone'), h('span', { class: 'muted' }, scopeKey(c.anchor) ? ago(c.created) : 'on the screen'), h('div', { class: 'grow' }), c.task ? taskChip(c) : null),
       h('p', null, c.text)))) : null;
@@ -450,7 +457,7 @@ export function createComments(ctx) {
       h('div', { class: 'cm-pop-foot' }, h('div', { class: 'grow' }), send1));
     document.querySelectorAll('.cm-pin.on').forEach((p) => p.classList.remove('on'));
     pin?.classList.add('on');
-    openPop('thread', el, { id: c.id, pin, scope: scopeKey(c.anchor) });
+    openPop('thread', el, isSignoff(c) ? { id: c.id, pin, signoff: c } : { id: c.id, pin, scope: scopeKey(c.anchor) });
   }
 
   /** A task made from Design mode: the design changes it asks for. */
@@ -467,7 +474,7 @@ export function createComments(ctx) {
   }
   /** Under a thread's header: where it was left, and on what ("Prototype · Your order · on “place”"). */
   function whereLine(c) {
-    const x = c.context && !['step', 'flow', 'edits', 'design'].includes(c.context.kind) ? c.context : null;
+    const x = c.context && !['step', 'flow', 'edits', 'design', 'signoff'].includes(c.context.kind) ? c.context : null;
     const label = x && (x.target ? `“${x.target}”` : x.source?.components?.[0] ? `<${x.source.components[0]}>` : x.text ? `${x.tag} “${x.text.slice(0, 30)}”` : x.tag);
     return h('div', { class: 'cm-what muted', title: x ? [x.selector, x.source?.file].filter(Boolean).join('\n') : null },
       ...[placeOf(c.anchor, m()), label ? ' · on ' : null, label ? h('b', null, label) : null, x?.source?.file ? ' · ' + x.source.file.split('/').slice(-2).join('/') : null].filter(Boolean));
@@ -485,6 +492,7 @@ export function createComments(ctx) {
     if (!visible(c)) filter = 'all';
     const hash = hashFor(c);
     if (location.hash === hash) paintAll(); else ctx.go(hash);
+    if (isSignoff(c) && c.signoff.of === 'flow') ctx.view?.reveal?.(c.anchor); // its pill is in the Flows panel
     paintPanel();
     // Open the thread once its pin is on stage: frames load, a flow replays its steps first.
     const id = pendingFocus = c.id, until = Date.now() + 20000;
@@ -633,8 +641,8 @@ export function createComments(ctx) {
     apply: send,
     sentToast,
     /** Comments on a flow step or a whole flow that are not pins (for the Flows panel's buttons). */
-    countScope: (key) => store.comments.filter((c) => !c.resolved && scopeKey(c.anchor) === key).length,
-    tasksWhere: (fn) => store.comments.filter((c) => c.task && !c.resolved && fn(c.anchor || {})).length,
+    countScope: (key) => store.comments.filter((c) => isNote(c) && !c.resolved && scopeKey(c.anchor) === key).length,
+    tasksWhere: (fn) => store.comments.filter((c) => isNote(c) && c.task && !c.resolved && fn(c.anchor || {})).length,
     author,
     /** Where a named element of a screen or app is now, for an agent's cursor: { el, x, y } in the layer's px, or null. */
     pointOn(name, a) { const L = findLayer(name); if (!L) return null; const pt = pointIn(L, a); return pt ? { el: L.el, ...pt } : null; },
@@ -651,9 +659,11 @@ export function createComments(ctx) {
     setOpen,
     // Closed: open with the comment cursor. Open with the normal cursor: switch to the comment cursor. Open with the comment cursor: close.
     toggle: (ch = 'people') => { if (open && channel === ch && pinning) setOpen(false); else setOpen(true, ch, true); },
-    count: (ch) => store.comments.filter((c) => !c.resolved && (!ch || inChannel(c, ch))).length,
+    count: (ch) => store.comments.filter((c) => !c.resolved && (ch ? inChannel(c, ch) : isNote(c) || c.task)).length,
     /** Open comments whose anchor passes a test (for the States and Flows lists). */
-    countWhere: (fn) => store.comments.filter((c) => !c.resolved && fn(c.anchor || {})).length,
+    countWhere: (fn) => store.comments.filter((c) => isNote(c) && !c.resolved && fn(c.anchor || {})).length,
+    /** "Send to agent" on a comment by id (a "changes requested" note from the sign-off menu). */
+    sendToAgent: (id) => { const c = store.comments.find((x) => x.id === id); if (c) sendToAgent([c]); },
     badge(n) { return n ? h('span', { class: 'cm-badge', title: `${n} open comment${n === 1 ? '' : 's'}`, html: BUBBLE + `<b>${n}</b>` }) : null; },
     icon: BUBBLE, agentIcon: SPARK,
     busy,

@@ -375,8 +375,11 @@ export function mountFlow(root, ctx, route) {
         tg('Captions', 'captions', () => { fit(); paintCaption(); }),
         h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: playAll, onchange: (e) => { playAll = e.target.checked; paintPlayer(); } }), 'Play all')),
     );
+    // How far the review has got: each part narrows the list to it (the flow on stage always stays).
+    const sum = ctx.signoff?.summary('flow');
+    if (sum) side.append(h('div', { class: 'so-side' }, sum));
     const groups = new Map();
-    for (const f of flows) { const g = f.group || 'Flows'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(f); }
+    for (const f of flows) { if (ctx.signoff && f !== flow && !ctx.signoff.matches('flow', f.id)) continue; const g = f.group || 'Flows'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(f); }
     const list = h('div', { class: 'flow-list' });
     for (const [g, items] of groups) {
       list.append(h('h5', null, g));
@@ -389,7 +392,9 @@ export function mountFlow(root, ctx, route) {
           : '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor"><path d="M3 1.8v8.4a.6.6 0 0 0 .9.5l6.8-4.2a.6.6 0 0 0 0-1L3.9 1.3a.6.6 0 0 0-.9.5z"/></svg>';
         item.append(h('div', { class: 'flow-head' },
           h('button', { class: 'flow-title', onclick: () => (active ? (open.has(f.id) ? open.delete(f.id) : open.add(f.id), paintSide()) : select(f)) },
-            h('span', null, f.title || f.id), h('span', { class: 'muted' }, `${f.steps.length}`)),
+            h('span', null, f.title || f.id), active ? null : ctx.signoff?.dot('flow', f.id), h('span', { class: 'muted' }, `${f.steps.length}`)),
+          // The flow on stage: its review status, to change it.
+          active && ctx.signoff ? ctx.signoff.pill('flow', f.id, { compact: true }) : null,
           noteBtn({ view: 'flow', flow: f.id, scope: 'flow' }, flowContext(f),
             ctx.comments.countScope(`flow:${f.id}`), ctx.comments.tasksWhere((a) => a.scope === 'flow' && a.flow === f.id), `Comment on the whole flow “${f.title || f.id}”`),
           h('button', { class: 'flow-play' + (running ? ' on' : ''), title: running ? 'Pause' : active && done > 0 && done < f.steps.length ? 'Resume' : 'Play this flow', 'aria-label': (running ? 'Pause ' : 'Play ') + (f.title || f.id),
@@ -436,6 +441,7 @@ export function mountFlow(root, ctx, route) {
       onclick: () => jumpTo(k + 1, { animateLast: true }) })));
     player.replaceChildren(segs, h('div', { class: 'pl-row' },
       pick,
+      ctx.signoff && !ctx.present ? ctx.signoff.pill('flow', flow.id, { compact: true }) : null,
       h('div', { class: 'pl-transport' }, ...transportButtons()),
       h('div', { class: 'pl-step' },
         h('span', { class: 'pl-num' }, `Step ${Math.max(0, i + 1)} / ${n}`),

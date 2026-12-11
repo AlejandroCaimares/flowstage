@@ -18,6 +18,7 @@ import { MIME, readBody, lanAddresses } from './net.mjs';
 import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
 import { desktopCmd, offerDock } from './desktop.mjs';
 import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, isSent, TASK_LABEL } from '../host/comments-core.js';
+import { isSignoff, signoffReport, summaryText, SIGNOFF_LABEL } from '../host/signoff-core.js';
 import { checkGrids } from '../host/grid-core.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1171,10 +1172,12 @@ async function commentsCmd(args) {
   }
   const dir = path.resolve(args._[1] || '.');
   const store = await readComments(dir);
-  const list = store.comments.filter((x) => args.all || !x.resolved);
+  // Sign-off records (review status) are comments too; flowstage status lists them. A "changes requested" sent to the agent is in flowstage tasks.
+  const nSign = store.comments.filter(isSignoff).length;
+  const list = store.comments.filter((x) => !isSignoff(x) && (args.all || !x.resolved));
   if (args.json) { console.log(JSON.stringify({ ...store, comments: list }, null, 2)); return; }
   const m = await readManifest(dir).catch(() => ({}));
-  if (!list.length) { console.log(c.dim(store.comments.length ? 'No open comments (--all shows resolved ones).' : `No comments yet (${COMMENTS}).`)); return; }
+  if (!list.length) { console.log(c.dim(store.comments.length - nSign ? 'No open comments (--all shows resolved ones).' : `No comments yet (${COMMENTS}).`) + (nSign ? c.dim(` ${nSign} review status change${nSign === 1 ? '' : 's'}: flowstage status.`) : '')); return; }
   for (const x of list) {
     const a = x.anchor || {};
     const n = store.comments.indexOf(x) + 1;
@@ -1183,6 +1186,40 @@ async function commentsCmd(args) {
     for (const r of x.replies || []) console.log(`   ${c.dim('↳')} ${c.cyan(r.author || 'Someone')}: ${r.text.replace(/\n/g, '\n     ')}`);
     console.log(c.dim(`   id ${x.id}`));
   }
+  if (nSign) console.log(c.dim(`\n${nSign} review status change${nSign === 1 ? '' : 's'} not listed here: flowstage status`));
+}
+
+// ---------- review status: sign-off per screen and flow (host/signoff-core.js) ----------
+/** Every screen and flow with its review status, who set it and when, and whether an approval went stale. */
+async function statusCmd(args) {
+  const dir = projectDir(args, 1);
+  if (!fs.existsSync(path.join(dir, MANIFEST))) throw new Error(`No ${MANIFEST} in ${dir}.`);
+  const m = await readManifest(dir);
+  const store = await readComments(dir);
+  const r = signoffReport(store, m);
+  const number = (rec) => (rec ? store.comments.indexOf(rec) + 1 : null);
+  const out = (x) => ({ id: x.id, title: x.title, status: x.status, shown: x.shown, changedSinceApproved: x.stale, by: x.by, at: x.at, note: x.note || null,
+    task: x.record?.task ? { number: number(x.record), status: x.record.resolved ? 'accepted' : x.record.task.status, sent: !!x.record.task.sent } : null,
+    history: x.history.map((h) => ({ number: number(h), status: h.signoff.status, by: h.author || null, at: h.created, note: h.text || null, hash: h.signoff.hash })) });
+  if (args.json) { console.log(JSON.stringify({ project: m.name || null, counts: r.counts, screens: r.screens.map(out), flows: r.flows.map(out) }, null, 2)); return; }
+  const tone = { approved: c.green, stale: c.yellow, review: c.cyan, changes: c.red, draft: c.dim };
+  const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }); }; // local time, 2026-01-31 14:05
+  const block = (label, rows, counts) => {
+    console.log(`${c.bold(label)}  ${c.dim(summaryText(counts))}`);
+    if (!rows.length) console.log(c.dim('  none in flowstage.json'));
+    const w = Math.min(28, Math.max(...rows.map((x) => String(x.title).length), 4)), wi = Math.min(20, Math.max(...rows.map((x) => x.id.length), 2));
+    for (const x of rows) {
+      const st = (tone[x.shown] || ((s) => s))(SIGNOFF_LABEL[x.shown].padEnd(22));
+      const who = x.record ? c.dim(`${x.stale ? 'approved by ' : ''}${x.by || 'Someone'} · ${when(x.at)}`) : '';
+      const task = x.record?.task ? c.magenta(` ✦ task #${number(x.record)} ${x.record.resolved ? 'accepted' : TASK_LABEL[x.record.task.status]}`) : '';
+      console.log(`  ${st} ${String(x.title).slice(0, w).padEnd(w)}  ${c.dim(x.id.padEnd(wi))}  ${who}${task}`);
+      if (x.note && x.status !== 'draft') console.log(`  ${' '.repeat(22)} ${c.dim('“')}${x.note.replace(/\n/g, ' ').slice(0, 140)}${c.dim('”')}`);
+    }
+  };
+  console.log(c.dim(`${m.name || path.basename(dir)} · review status from ${COMMENTS}`));
+  block('Screens', r.screens, r.counts.screens);
+  block('Flows', r.flows, r.counts.flows);
+  if (r.screens.concat(r.flows).some((x) => x.stale)) console.log(c.dim('\n"Changed since approved": its entry in flowstage.json changed after the approval (the app\'s own code is not checked).'));
 }
 
 // ---------- agents: join the room like a person (who, go, point, comment, reply, resolve, watch) ----------
@@ -1366,6 +1403,13 @@ function describeContext(x) {
   if (!k) return [];
   const lines = [];
   if (k.kind === 'flow') return [['flow', `the whole flow “${k.flow}”: ${k.steps.join(' · ')}`]];
+  if (k.kind === 'signoff') {
+    // "Changes requested" in a review: the note is the brief; it may be about the app (the screen's code) or its manifest entry.
+    lines.push(['review', c.yellow(`Changes requested on the ${k.of} “${k.title || k.id}” (${k.of} id ${k.id}). The note above says what; then they review it again.`)]);
+    if (k.of === 'screen' && k.entry) lines.push(['screen', `path ${k.entry.path ?? '?'}${k.entry.device ? ' · ' + k.entry.device : ''}${k.entry.tweaks ? ' · tweaks ' + JSON.stringify(k.entry.tweaks) : ''}`]);
+    if (k.of === 'flow' && k.entry?.steps) lines.push(['steps', k.entry.steps.map((st, i) => `${i + 1}. ${st.title || '(untitled)'}`).join(' · ')]);
+    return lines;
+  }
   if (k.kind === 'design' || k.kind === 'edits') {
     // Made in Design mode: a preview the person tuned over the app. Write each change into the code the app is built with.
     lines.push(['design', c.yellow('Design changes, a preview not in the code yet. Write them into the source in its own language and styling') + c.dim(' (var(--x) = use that token; text = the copy)')]);
@@ -1544,7 +1588,8 @@ async function watchCmd(args) {
       const before = last.get(id);
       const num = n.indexOf(id) + 1;
       const where = placeOf(x.anchor, m);
-      if (!before && x.task) out({ event: 'task', id, number: num, author: x.author, text: x.text, to: x.task.to, anchor: x.anchor, context: x.context || null, place: where, hash: hashOf(x.anchor) }, `${c.magenta('task')}    #${num} ${c.bold(x.author || 'Someone')} on ${where}: ${x.text}${x.context?.target ? c.dim(' · on ' + x.context.target) : ''}`);
+      if (!before && isSignoff(x)) out({ event: 'signoff', id, number: num, author: x.author, status: x.signoff.status, of: x.signoff.of, target: x.anchor.flow || x.anchor.screen, note: x.text || null, task: !!x.task, place: where }, `${c.green('review')}  #${num} ${c.bold(x.author || 'Someone')}: ${where} → ${SIGNOFF_LABEL[x.signoff.status]}${x.text ? ': ' + x.text : ''}`);
+      else if (!before && x.task) out({ event: 'task', id, number: num, author: x.author, text: x.text, to: x.task.to, anchor: x.anchor, context: x.context || null, place: where, hash: hashOf(x.anchor) }, `${c.magenta('task')}    #${num} ${c.bold(x.author || 'Someone')} on ${where}: ${x.text}${x.context?.target ? c.dim(' · on ' + x.context.target) : ''}`);
       else if (!before) out({ event: 'comment', id, number: num, author: x.author, text: x.text, anchor: x.anchor, place: where }, `${c.yellow('comment')} #${num} ${c.bold(x.author || 'Someone')} on ${where}: ${x.text}`);
       else {
         for (const r of x.replies || []) if (!(before.replies || []).some((y) => y.id === r.id)) out({ event: 'reply', id, number: num, author: r.author, text: r.text, place: where }, `${c.yellow('reply')}   #${num} ${c.bold(r.author || 'Someone')}: ${r.text}`);
@@ -1631,6 +1676,9 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       List the comments on a project (open ones; --all includes resolved).
   flowstage comments import <file.json …> [--dir project]
       Merge comments sent back from a shared copy into comments.json.
+  flowstage status [dir] [--json]
+      The review status of every screen and flow (Draft, In review, Approved, Changes requested), who set it and when,
+      and "changed since approved" when its flowstage.json entry changed after the approval.
 
   For agents (talk to the running dev server; --as <name> (default: the agent harness's name), --dir <project>, --url/--port):
   flowstage who [--json]                                   who is here, where, what their cursor is on
@@ -1649,6 +1697,6 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
 if (cmd === 'version' || (!cmd && (args.version || args.v))) { console.log(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version); process.exit(0); }
-const run = { desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, 'install-skill': installSkill }[cmd];
+const run = { desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(1); });

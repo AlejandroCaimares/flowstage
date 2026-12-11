@@ -100,6 +100,7 @@ Leave the dev server running for them. Don't publish or upload anything unless t
 Read the reference before doing any of these:
 
 - **Comments and tasks** (`references/comments.md`): "fix the comments", **"go through my comments"** (tasks, including **Design mode** changes to code), **"listen for my comments"**, and joining a running session as an agent.
+- **Review status**: "what's approved?", "where's the review at?": `flowstage status [dir]` (`--json`) lists each screen and flow as Draft, In review, Approved, Changes requested or Changed since approved, with who and when. People set it in the host; don't set it for them.
 - **Sharing** (`references/sharing.md`): working together live (`dev --host`), publishing a link (`flowstage publish --to cloudflare|netlify|vercel|github|gitlab`), or a shared copy (`flowstage export`, the **Share** zip that opens with a double-click). Only when the user asks.
 
 ## Gotchas

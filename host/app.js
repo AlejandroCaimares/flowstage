@@ -8,6 +8,7 @@ import { mountCapture } from './capture.js';
 import { tweaksPanel, requestTweak } from './tweaks.js';
 import { mountGrid } from './grid.js';
 import { createComments } from './comments.js';
+import { createSignoff } from './signoff.js';
 import { connectRoom } from './room.js';
 import { createShare, SHARE_ICON } from './share.js';
 import { createMultiplayer } from './multiplayer.js';
@@ -212,7 +213,7 @@ function setPresent(on, { fullscreen = true } = {}) {
   if (on === ctx.present) return;
   if (on) {
     // Nothing that steals clicks or opens a panel nobody can see: the app stays fully interactive.
-    setHand(false); ctx.design?.setOpen(false); ctx.comments?.setPinning(false);
+    setHand(false); ctx.design?.setOpen(false); ctx.comments?.setPinning(false); ctx.signoff?.close();
     ctx.present = true;
     presentChrome(!fullscreen);
     if (fullscreen) requestFs();
@@ -267,6 +268,7 @@ function mountView(r) {
   if (ctx.present && !PRESENTABLE.includes(r.name)) leavePresent();
   ctx.view?.unmount?.();
   ctx.comments?.reset();
+  ctx.signoff?.reset();
   ctx.design?.reset();
   ctx.live.clear();
   const host = $('#view');
@@ -510,6 +512,8 @@ async function boot() {
     if (open) ctx.design?.setOpen(false);
     renderTopbar();
   };
+  // Review status per screen and flow, recorded as comments (signoff-core.js).
+  ctx.signoff = createSignoff(ctx);
   ctx.comments.load();
   // Design mode: select any layer of a live screen and change it; a preview until the agent writes it into the code.
   ctx.design = createDesign(ctx);
