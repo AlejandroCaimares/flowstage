@@ -1090,6 +1090,24 @@ export function createDesign(ctx) {
   paintPanel();
   return {
     load, layer, setOpen, toggle: () => setOpen(!open), isOpen: () => open, panel, layersPanel: layersEl,
+    /** For the Canvas Layers panel: a live screen's layer tree (null when it can't be read), and its kind icons. */
+    async screenTree(f, { open: openIds = [], closed = [] } = {}) {
+      if (!f?.bridge || stale(overlayOf(f))) return null;
+      return f.rpc('editTree', { open: openIds, closed }, 4000).catch(() => null);
+    },
+    icons: I,
+    /** Open Design on one layer of a live screen (from the Canvas Layers panel). */
+    async pickInScreen(f, node) {
+      const L = overlayOf(f);
+      if (!L || !f.bridge) return false;
+      setOpen(true);
+      if (!open) return false;
+      const snap = await f.rpc('editPickId', { node }, 3000).catch(() => null);
+      if (!snap) return false;
+      L.closed.clear();
+      select(L, snap);
+      return true;
+    },
     count: () => nProps(drafts()),
     icon: I.design, onComments, onServer, enabled,
     /** A view is mounting: its old overlays go. */

@@ -381,6 +381,7 @@ export function mountCanvas(root, ctx, route) {
     side.classList.toggle('gone', !layersOpen());
     if (layersOpen()) layers.paint();
     layersBtn?.setAttribute('aria-pressed', String(layersOpen()));
+    ctx.renderTopbar(); // the stage and Fit make room for the panel (--dock-l)
   }
   layers = createLayers(side, {
     model,
@@ -395,7 +396,30 @@ export function mountCanvas(root, ctx, route) {
     editable: () => ctx.board.editable() && !ctx.present,
     screenTitle,
     close: () => setLayersOpen(false),
+    icons: ctx.design.icons,
+    // A screen's own layers come from its live app (Design mode's tree). A screen far off view isn't running:
+    // zoom to it first, then read.
+    async screenTree(id, sets) {
+      if (pictures) return { message: 'This Canvas shows pictures ("render": "image"), so a screen’s layers come from Prototype or Flow.' };
+      const frame = frameOf(id);
+      if (!frame) return null;
+      if (!frame.bridge) {
+        focusItem(id);
+        for (let i = 0; i < 80 && !frame.bridge; i++) await new Promise((r) => setTimeout(r, 100));
+      }
+      if (!frame.bridge) return { message: 'This screen has no Flowstage bridge, so its layers can’t be read.' };
+      return ctx.design.screenTree(frame, sets);
+    },
+    pickInScreen(id, node) {
+      const frame = frameOf(id);
+      if (frame) ctx.design.pickInScreen(frame, node).then((ok) => { if (!ok) ctx.toast('Could not open that layer in Design.'); });
+    },
   });
+  /** The live frame of a screen item on the board. */
+  function frameOf(id) {
+    const entry = entries.find(([item]) => item.id === id && item.type === 'screen');
+    return entry ? (pool.get(entry[0].screen) || []).find((c) => c.el === entry[1])?.frame || null : null;
+  }
   side.classList.toggle('gone', !layersOpen());
 
   function apply() {
@@ -413,11 +437,14 @@ export function mountCanvas(root, ctx, route) {
     tx = cx - (cx - tx) * (nz / z); ty = cy - (cy - ty) * (nz / z); z = nz; apply();
   }
   function fit() {
-    const W = viewport.clientWidth, H = viewport.clientHeight;
+    // Frame the board in the space the side panels leave free (Layers or Design on the left, Tweaks/Comments on the right).
+    const css = getComputedStyle(document.documentElement);
+    const inL = parseFloat(css.getPropertyValue('--dock-l')) || 0, inR = parseFloat(css.getPropertyValue('--dock-w')) || 0;
+    const W = viewport.clientWidth - inL - inR, H = viewport.clientHeight;
     const { left, top, w, h } = sizeBoard();
     z = Math.min(1, (W - 80) / w, (H - 80) / h);
     if (savedLayout) z = Math.max(.05, z);
-    tx = (W - w * z) / 2 - left * z; ty = Math.max(40, (H - h * z) / 2) - top * z; apply();
+    tx = inL + (W - w * z) / 2 - left * z; ty = Math.max(40, (H - h * z) / 2) - top * z; apply();
   }
   /** Tidy up: the selection (2+ items) in even rows, or with nothing selected the whole page (sections stacked, members in rows). */
   function tidy() {
