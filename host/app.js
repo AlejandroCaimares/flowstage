@@ -86,6 +86,7 @@ function loadPrefs() {
     tweaksOpen: saved.tweaksOpen ?? false,
     askAgent: saved.askAgent ?? false, // new comments start as tasks for the agent
     hideComments: saved.hideComments ?? false, // Shift+C: no comment pins on the screens
+    presentFrame: saved.presentFrame ?? true, // Present mode: the device body around the app, or the app alone
   };
 }
 function defaultFor(t) {
@@ -137,6 +138,101 @@ export function toast(msg, kind = 'info', ms = 3200) {
 ctx.toast = toast;
 ctx.renderTopbar = () => renderTopbar();
 
+// ---------- present ----------
+// Present: real fullscreen when the browser allows it, and in any case a layout with none of Flowstage's chrome,
+// the device(s) scaled to fill the window. Views follow through onPresent(on) (fit, or rebuild for frame on/off).
+const PRESENTABLE = ['prototype', 'flow'];
+const PRESENT_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="9" rx="1.8"/><path d="M6.6 5.2v3.6L9.8 7z" fill="currentColor"/><path d="M5.5 14h5" stroke-linecap="round"/></svg>';
+ctx.present = false;
+let hud = null, hint = null, wakeT = 0;
+
+/** Show the player bar and the present controls; they fade after 2 s without the mouse (not while pointed at). */
+function wake() {
+  const root = document.documentElement;
+  root.classList.add('present-awake');
+  clearTimeout(wakeT);
+  const nap = () => {
+    if (document.querySelector('.fs-player:hover, .present-hud:hover, .fs-menu')) { wakeT = setTimeout(nap, 2000); return; }
+    root.classList.remove('present-awake');
+  };
+  wakeT = setTimeout(nap, 2000);
+}
+ctx.wake = () => ctx.present && wake();
+
+function requestFs() {
+  const el = document.documentElement;
+  if (document.fullscreenElement || !el.requestFullscreen) return;
+  // Refused (no user gesture, an iframe without allowfullscreen…): the in-page layout is still on; say how to try again.
+  el.requestFullscreen().catch(() => showHint());
+}
+
+function showHint() {
+  hint?.remove();
+  hint = h('div', { class: 'present-hint' }, 'Press ', h('kbd', null, 'F'), ' for full screen · ', h('kbd', null, 'Esc'), ' to exit');
+  document.body.append(hint);
+  const el = hint;
+  setTimeout(() => el.classList.add('out'), 3600);
+  setTimeout(() => { el.remove(); if (hint === el) hint = null; }, 4000);
+}
+
+function paintHud() {
+  if (!ctx.present) { hud?.remove(); hud = null; return; }
+  if (!hud) { hud = h('div', { class: 'present-hud' }); document.body.append(hud); }
+  hud.innerHTML = '';
+  const framed = ctx.prefs.presentFrame !== false;
+  hud.append(
+    h('div', { class: 'seg', role: 'group', 'aria-label': 'Device frame' },
+      h('button', { class: framed ? 'on' : '', 'aria-pressed': String(framed), onclick: () => setPresentFrame(true) }, 'Frame'),
+      h('button', { class: framed ? '' : 'on', 'aria-pressed': String(!framed), onclick: () => setPresentFrame(false) }, 'No frame')),
+    document.fullscreenElement ? null : h('button', { class: 'btn ghost', title: 'Full screen (F)', onclick: requestFs }, 'Full screen'),
+    h('button', { class: 'btn ghost', title: 'Exit present (Esc)', onclick: () => setPresent(false) }, 'Exit'));
+}
+
+function setPresentFrame(v) {
+  if ((ctx.prefs.presentFrame !== false) === v) return;
+  ctx.prefs.presentFrame = v; ctx.savePrefs();
+  document.documentElement.classList.toggle('present-bare', !v);
+  paintHud();
+  ctx.view?.onPresent?.(true);
+}
+
+/** The classes, the controls and the hint, without asking the view (it may not be mounted yet). */
+function presentChrome(withHint) {
+  const root = document.documentElement;
+  root.classList.toggle('present', ctx.present);
+  root.classList.toggle('present-bare', ctx.present && ctx.prefs.presentFrame === false);
+  paintHud();
+  if (ctx.present) { wake(); if (withHint) showHint(); }
+  else { clearTimeout(wakeT); root.classList.remove('present-awake'); hint?.remove(); hint = null; }
+}
+
+function setPresent(on, { fullscreen = true } = {}) {
+  on = !!on && PRESENTABLE.includes(current?.name);
+  if (on === ctx.present) return;
+  if (on) {
+    // Nothing that steals clicks or opens a panel nobody can see: the app stays fully interactive.
+    setHand(false); ctx.design?.setOpen(false); ctx.comments?.setPinning(false);
+    ctx.present = true;
+    presentChrome(!fullscreen);
+    if (fullscreen) requestFs();
+  } else leavePresent();
+  ctx.view?.onPresent?.(on);
+  renderTopbar();
+}
+
+function leavePresent() {
+  ctx.present = false;
+  presentChrome(false);
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+
+// Leaving browser fullscreen (Esc is the browser's, it never reaches the page) leaves present too.
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && ctx.present) setPresent(false);
+  else paintHud();
+});
+addEventListener('mousemove', () => ctx.present && wake(), { passive: true });
+
 // ---------- routing ----------
 function route() {
   const raw = location.hash.replace(/^#\/?/, '');
@@ -155,11 +251,18 @@ ctx.setHash = (hash) => { if (location.hash !== hash) history.replaceState(null,
 let current = null;
 function onRoute() {
   const r = route();
-  if (current && current.name === r.name && current.arg === r.arg && ctx.view?.onParams) { ctx.view.onParams(r.params); return; }
+  const same = current && current.name === r.name && current.arg === r.arg && ctx.view?.onParams;
+  // ?present=1 opens straight into the present layout. No user gesture here, so no real fullscreen: a hint offers F.
+  if (r.params.get('present') === '1' && !ctx.present && PRESENTABLE.includes(r.name)) {
+    if (same) setPresent(true, { fullscreen: false });
+    else { ctx.present = true; presentChrome(true); } // the view below mounts already presenting
+  }
+  if (same) { ctx.view.onParams(r.params); return; }
   mountView(r);
 }
 
 function mountView(r) {
+  if (ctx.present && !PRESENTABLE.includes(r.name)) leavePresent();
   ctx.view?.unmount?.();
   ctx.comments?.reset();
   ctx.design?.reset();
@@ -196,6 +299,7 @@ function renderTopbar() {
     // Share: export a copy for other people (only where there is a dev server to write it).
     ctx.share && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost sh-btn' + (ctx.share.isOpen() ? ' on' : ''), title: 'Share a copy', onclick: (e) => { ctx.share.toggle(e.currentTarget); renderTopbar(); },
       html: `${SHARE_ICON}<span>Share</span>` }) : null,
+    PRESENTABLE.includes(name) ? h('button', { class: 'btn ghost pr-btn', title: 'Present full screen (P)', onclick: () => setPresent(true), html: `${PRESENT_ICON}<span>Present</span>` }) : null,
     h('button', { class: 'btn icon ghost', title: 'Reload frames (R)', onclick: () => ctx.view?.reload?.(), html: '&#8635;' }),
   ].filter(Boolean);
   const people = ctx.mp && name !== 'capture' ? ctx.mp.pill() : null;
@@ -437,7 +541,17 @@ async function boot() {
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || e.metaKey || e.ctrlKey) return;
     // A comment popover is open: letters are for it, not shortcuts (C would close it, R reload the app).
     if (document.querySelector('.cm-pop')) return;
-    if (e.key === 'Escape' && ctx.hand) setTool('cursor');
+    if (ctx.present) {
+      wake();
+      if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') { e.preventDefault(); setPresent(false); }
+      else if (e.key === 'f' || e.key === 'F') requestFs();
+      else if (e.key === 'r' || e.key === 'R') ctx.view?.reload?.();
+      // Tabs, tools and panels stay put: the chrome they would open is hidden.
+      else if (!/^[1-3acdhstvACDHSTV/]$/.test(e.key)) ctx.view?.onKey?.(e);
+      return;
+    }
+    if ((e.key === 'p' || e.key === 'P') && PRESENTABLE.includes(route().name)) setPresent(true);
+    else if (e.key === 'Escape' && ctx.hand) setTool('cursor');
     else if (e.key === 'v' || e.key === 'V') setTool('cursor');
     else if (e.key === 'h' || e.key === 'H') toggleTool('hand');
     else if (e.key === 't' || e.key === 'T') toggleTool('tweaks');

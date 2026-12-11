@@ -154,11 +154,11 @@ Press `D`. **Layers** opens on the left (the selected screen's layer tree, like 
 
 ## Keys
 
-`1` `2` `3` switch tabs · `D` Design · `+` `-` `0` zoom (Prototype and Flow) · `C` Comments · `T` Tweaks · `/` cursor chat · `R` reload frames · Flow: `Space` play/pause, `←` `→` step, `Home` restart · Canvas: `F` fit, `+` `-` zoom, drag to pan, double-click a screen to open it in Prototype.
+`1` `2` `3` switch tabs · `D` Design · `+` `-` `0` zoom (Prototype and Flow) · `C` Comments · `T` Tweaks · `/` cursor chat · `R` reload frames · Flow: `Space` play/pause, `←` `→` step, `Home` restart, `S` hides the Flows panel (a player bar takes its place on stage) · `P` Present (Prototype and Flow): full screen, no chrome, `←` `→` walk the screens or steps, `F` full screen again, `Esc` leaves · Canvas: `F` fit, `+` `-` zoom, drag to pan, double-click a screen to open it in Prototype.
 
 ## Deep links
 
-`#/prototype?screen=cart` · `#/prototype?screen=cart&solo=auto` (only that app) · `?solo=all` · `#/canvas?focus=cart` · `#/canvas?z=0.5&x=0&y=0` · `#/flow/order-latte?step=8` · `#/flow/order-latte?play=1&speed=2` · `#/prototype?app=phone&path=%23%2Fcart` (one app at any path)
+`#/prototype?screen=cart` · `#/prototype?screen=cart&solo=auto` (only that app) · `?solo=all` · `#/canvas?focus=cart` · `#/canvas?z=0.5&x=0&y=0` · `#/flow/order-latte?step=8` · `#/flow/order-latte?play=1&speed=2` · `#/prototype?app=phone&path=%23%2Fcart` (one app at any path) · `#/flow/order-latte?present=1` · `#/prototype/menu?present=1` (open in Present; the browser only goes full screen after a key or click, so it offers `F`)
 
 Reference: [docs/manifest.md](docs/manifest.md). Agent skill: [skills/flowstage/SKILL.md](skills/flowstage/SKILL.md).
 

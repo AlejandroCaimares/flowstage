@@ -37,11 +37,13 @@ export function debounce(fn, ms) {
   return d;
 }
 
-/** The scale that fits frames side by side: no taller than H, and no wider than W once each label (wider than a small device) is counted. */
-export function fitScale(frames, W, H) {
-  let s = Math.min(1, H / Math.max(...frames.map((f) => f.outerH)));
+/** The scale that fits frames side by side: no taller than H, and no wider than W once each label (wider than a small device) is counted. max: present mode lets frames grow past 1:1 to fill the screen. */
+export function fitScale(frames, W, H, max = 1) {
+  let s = Math.min(max, H / Math.max(...frames.map((f) => f.outerH)));
   const lw = frames.map((f) => (f.labelEl ? [...f.labelEl.children].reduce((a, c) => a + c.getBoundingClientRect().width + 8, 0) * 0.5 : 0)); // a label may hang halfway into the gaps beside its device
   const width = (k) => frames.reduce((a, f, i) => a + Math.max(f.outerW * k, lw[i]), 0);
+  // Growing frames can overshoot the width by far more than 24 small steps can undo: start from the width bound.
+  if (max > 1 && width(s) > W) s = Math.min(s, W / frames.reduce((a, f) => a + f.outerW, 0));
   for (let i = 0; i < 24 && width(s) > W && s > 0.05; i++) s *= 0.96;
   return s;
 }

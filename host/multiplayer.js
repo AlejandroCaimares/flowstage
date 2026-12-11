@@ -132,7 +132,7 @@ export function createMultiplayer(ctx) {
     closeChat.prev?.remove(); closeChat.prev = mineEl;
   }
   window.addEventListener('keydown', (e) => {
-    if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || ctx.present) return;
     const a = document.activeElement;
     if (/INPUT|SELECT|TEXTAREA/.test(a?.tagName) || a?.isContentEditable || a?.tagName === 'IFRAME' || document.querySelector('.cm-pop')) return;
     e.preventDefault();

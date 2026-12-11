@@ -423,12 +423,13 @@
     });
   }
 
-  // The host's single-key shortcuts (C comments, T tweaks, D design, R reload, 1-3 views, / chat, Esc) work while the app has
-  // the keyboard too, unless the app is using the key (a text field has focus, or it handled the key itself).
+  // The host's single-key shortcuts (C comments, T tweaks, D design, R reload, 1-3 views, / chat, Esc, P present, F full screen,
+  // ← → steps and screens) work while the app has the keyboard too, unless the app is using the key (a text field has focus,
+  // or it handled the key itself).
   if (inFrame) {
     window.addEventListener('keydown', function (e) {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !e.isTrusted) return;
-      if (!/^([ctrdCTRD123/]|Escape)$/.test(e.key)) return;
+      if (!/^([ctrdpfCTRDPF123/]|Escape|ArrowLeft|ArrowRight)$/.test(e.key)) return;
       if (editable(document.activeElement)) return;
       post({ event: 'hostkey', key: e.key, shift: e.shiftKey });
     });

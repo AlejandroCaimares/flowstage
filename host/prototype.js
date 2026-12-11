@@ -27,7 +27,10 @@ export function mountPrototype(root, ctx, route) {
   let frames = [];
   let re = null;
   let switchEl = null;
+  // #/prototype/<screen> reads like ?screen=<screen> (short present links: #/prototype/menu?present=1).
+  if (route.arg && !route.params.has('screen') && screens.some((x) => x.id === route.arg)) route.params.set('screen', route.arg);
   let selected = route.params.get('screen');
+  let builtBare = false; // frames were built without the device body (present, frame off)
   const multi = () => surfaces.length > 1;
   const ids = (list) => surfaces.filter((x) => list.includes(x.id)).map((x) => x.id); // in surface order
   // Which apps are on stage: one, some or all of them, side by side.
@@ -134,15 +137,17 @@ export function mountPrototype(root, ctx, route) {
     }
   }
 
+  const bareNow = () => ctx.present && ctx.prefs.presentFrame === false;
   function build() {
     frames.forEach((f) => f.destroy());
+    builtBare = bareNow();
     stage.innerHTML = '';
     ctx.live.clear();
     const row = h('div', { class: 'stage-row' });
     const sc = selected && screens.find((x) => x.id === selected);
     frames = shown().map((s) => {
       const d = deviceOf(s);
-      const f = createFrame({ device: d, theme: ctx.prefs.theme, onEvent, readyTimeout: m.app.readyTimeout, chrome: d.chrome, keyboard: !!m.defaults?.keyboard });
+      const f = createFrame({ device: d, theme: ctx.prefs.theme, onEvent, readyTimeout: m.app.readyTimeout, chrome: d.chrome, bezel: !builtBare, keyboard: !!m.defaults?.keyboard });
       ctx.live.add(f);
       f.surface = s;
       f.surfaceId = s.id;
@@ -224,10 +229,12 @@ export function mountPrototype(root, ctx, route) {
 
   function fit() {
     if (!frames.length) return;
-    const pad = 64, gap = 56, labelH = 38 + (multi() ? 44 : 0);
+    // Present: no labels or app switch, a thin margin, and the device may grow past 1:1 to fill the screen.
+    const p = ctx.present;
+    const pad = p ? 24 : 64, gap = 56, labelH = p ? 0 : 38 + (multi() ? 44 : 0);
     const W = stage.clientWidth - pad * 2 - gap * (frames.length - 1);
     const H = stage.clientHeight - pad * 2 - labelH;
-    const s = fitScale(frames, W, H);
+    const s = fitScale(frames, W, H, p ? Infinity : 1);
     frames.forEach((f) => f.box.setScale(s));
   }
 
@@ -309,6 +316,14 @@ export function mountPrototype(root, ctx, route) {
     if (rebuild) build();
     else { const f = frames.find((x) => x.surface === s); if (f) loadFrame(f); }
     paintSide();
+  }
+
+  /** Present: ← / → walk the listed screens in manifest order. */
+  function stepScreen(dir) {
+    if (!screens.length) return;
+    const i = screens.findIndex((x) => x.id === selected);
+    const n = i < 0 ? (dir > 0 ? 0 : screens.length - 1) : Math.max(0, Math.min(screens.length - 1, i + dir));
+    if (n !== i) openScreen(screens[n]);
   }
 
   // ---------- recorder ----------
@@ -419,7 +434,19 @@ export function mountPrototype(root, ctx, route) {
         if (pth != null && pth !== pathOf(f)) { f.surface.current = pth; f.navigate(ctx.url(pth, f.device, f.surface.tweaks)); }
       }
     },
-    onKey(e) { if (e.key === 's' || e.key === 'S') setCollapsed(!collapsed); },
+    onKey(e) {
+      if (ctx.present) {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); stepScreen(e.key === 'ArrowRight' ? 1 : -1); }
+        return;
+      }
+      if (e.key === 's' || e.key === 'S') setCollapsed(!collapsed);
+    },
+    /** Present on or off, or its frame toggled: rebuild only when the device body comes or goes (the apps keep their place). */
+    onPresent() {
+      if (bareNow() === builtBare) return fit();
+      for (const f of frames) f.surface.current = pathOf(f);
+      build();
+    },
     sidebar: () => ({ name: 'States', open: !collapsed }),
     toggleSidebar: () => setCollapsed(!collapsed),
   };

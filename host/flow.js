@@ -2,9 +2,11 @@
 import { h, md, sleep, waitFor, fitScale } from './util.js';
 import { createFrame, scaled } from './frame.js';
 import { reorderable } from './reorder.js';
+import { menu } from './menu.js';
 
 const ACTIONS = ['goto', 'tap', 'type', 'drag', 'scroll', 'cmd', 'wait', 'tweak', 'reset', 'point'];
 const CANCEL = Symbol('cancel');
+const PANEL_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="2.2"/><path d="M10 2.5v11"/></svg>';
 
 /** A step's actions: "do" (one or a list), or action keys written on the step itself. */
 export function actionsOf(step) {
@@ -21,12 +23,15 @@ export function mountFlow(root, ctx, route) {
   const stageWrap = h('div', { class: 'stage flow-stage', 'data-mp-key': 'stage' });
   const stageRow = h('div', { class: 'stage-row' });
   const caption = h('div', { class: 'caption' });
-  stageWrap.append(stageRow, caption);
+  // The player bar: the transport, where you are and the flow picker, on stage while the Flows panel is closed (and in Present).
+  const player = h('div', { class: 'fs-player', role: 'region', 'aria-label': 'Flow player', hidden: true });
+  stageWrap.append(stageRow, caption, player);
   const side = h('aside', { class: 'side right' });
   root.append(stageWrap, side);
   let collapsed = !!ctx.prefs.flowsCollapsed;
   side.classList.toggle('gone', collapsed);
-  function setCollapsed(v) { collapsed = v; ctx.prefs.flowsCollapsed = v; ctx.savePrefs(); side.classList.toggle('gone', v); ctx.renderTopbar(); }
+  function setCollapsed(v) { collapsed = v; ctx.prefs.flowsCollapsed = v; ctx.savePrefs(); side.classList.toggle('gone', v); ctx.renderTopbar(); paintPlayer(); fit(); }
+  const showPlayer = () => collapsed || ctx.present;
 
   if (!flows.length) {
     stageRow.append(h('div', { class: 'cv-empty' }, h('b', null, 'No flows yet'),
@@ -57,14 +62,17 @@ export function mountFlow(root, ctx, route) {
   function envFor(fr) { return ctx.env(fr.device, { tweaks: tweaksFor(), instant: false }); }
   function urlFor(p, fr) { return ctx.url(p, fr.device, flowTweaks); }
 
+  let builtBare = false; // frames were built without the device body (present, frame off)
+  const bareNow = () => ctx.present && ctx.prefs.presentFrame === false;
   function build() {
     frames.forEach((f) => f.destroy());
+    builtBare = bareNow();
     stageRow.innerHTML = '';
     ctx.live.clear();
     surfaces = surfaceDefs(flow);
     frames = surfaces.map((s) => {
       const d = ctx.device(s.device);
-      const f = createFrame({ device: d, theme: ctx.prefs.theme, readyTimeout: m.app.readyTimeout, keyboard: !!m.defaults?.keyboard, onEvent: (fr, msg) => { if (msg.event === 'state' || msg.event === 'ready') paintLabels(); } });
+      const f = createFrame({ device: d, theme: ctx.prefs.theme, bezel: !builtBare, readyTimeout: m.app.readyTimeout, keyboard: !!m.defaults?.keyboard, onEvent: (fr, msg) => { if (msg.event === 'state' || msg.event === 'ready') paintLabels(); } });
       ctx.live.add(f);
       f.surfaceId = s.id;
       f.labelEl = h('div', { class: 'frame-label' });
@@ -95,10 +103,13 @@ export function mountFlow(root, ctx, route) {
 
   function fit() {
     if (!frames.length) return;
-    const pad = 56, gap = 56, labelH = 34, capH = ctx.prefs.captions ? 96 : 0;
+    // Room below the devices for the caption, and the player bar under it when it shows (styles.css: .has-player .caption).
+    // Present: no labels, a thin margin, and the devices may grow past 1:1 to fill the screen.
+    const p = ctx.present;
+    const pad = p ? 24 : 56, gap = 56, labelH = p ? 0 : 34, capH = (ctx.prefs.captions ? 96 : 0) + (showPlayer() ? 72 : 0);
     const W = stageWrap.clientWidth - pad * 2 - gap * (frames.length - 1);
     const H = stageWrap.clientHeight - pad * 2 - labelH - capH;
-    const s = fitScale(frames, W, H);
+    const s = fitScale(frames, W, H, p ? Infinity : 1);
     frames.forEach((f) => f.box.setScale(s));
     stageWrap.style.setProperty('--cap', capH + 'px');
   }
@@ -338,23 +349,31 @@ export function mountFlow(root, ctx, route) {
   const flowContext = (f) => ({ kind: 'flow', flow: f.title || f.id, steps: f.steps.map((st, i) => `${i + 1}. ${st.title || '(untitled)'}`) });
   const stepContext = (f, st, i) => ({ kind: 'step', flow: f.title || f.id, step: i + 1, title: st.title || null, who: st.who || null, on: st.on || null, say: st.say || null, actions: actionsOf(st) });
 
+  /** Restart, back, play/pause, next: one set of handlers for the Flows panel and the player bar. */
+  function transportButtons() {
+    return [
+      h('button', { class: 'btn icon', title: 'Restart (Home)', 'aria-label': 'Restart', onclick: () => jumpTo(0), html: '&#x23EE;' }),
+      h('button', { class: 'btn icon', title: 'Back one step (←)', 'aria-label': 'Back one step', onclick: () => jumpTo(done - 1), disabled: done === 0, html: '&#x2190;' }),
+      h('button', { class: 'btn play', title: 'Play / pause (Space)', onclick: () => (playing ? pause() : play()) }, playing ? 'Pause' : done >= flow.steps.length ? 'Replay' : 'Play'),
+      h('button', { class: 'btn icon', title: 'Next step (→)', 'aria-label': 'Next step', onclick: next, disabled: done >= flow.steps.length, html: '&#x2192;' })];
+  }
+  /** 0.5× 1× 2×: ctx.prefs.speed, shared by the panel and the bar (paintSide repaints both). */
+  function speedSeg() {
+    const sp = speed();
+    return h('div', { class: 'seg', role: 'group', 'aria-label': 'Speed' }, ...[0.5, 1, 2].map((v) => h('button', { class: v === sp ? 'on' : '', 'aria-pressed': String(v === sp), onclick: () => { ctx.prefs.speed = v; ctx.savePrefs(); paintSide(); } }, v + '×')));
+  }
+
   function paintSide() {
     side.innerHTML = '';
-    const sp = speed();
-    const transport = h('div', { class: 'transport' },
-      h('button', { class: 'btn icon', title: 'Restart (Home)', onclick: () => jumpTo(0), html: '&#x23EE;' }),
-      h('button', { class: 'btn icon', title: 'Back one step (←)', onclick: () => jumpTo(done - 1), disabled: done === 0, html: '&#x2190;' }),
-      h('button', { class: 'btn play', title: 'Play / pause (Space)', onclick: () => (playing ? pause() : play()) }, playing ? 'Pause' : done >= flow.steps.length ? 'Replay' : 'Play'),
-      h('button', { class: 'btn icon', title: 'Next step (→)', onclick: next, disabled: done >= flow.steps.length, html: '&#x2192;' }));
-    const speedSeg = h('div', { class: 'seg' }, ...[0.5, 1, 2].map((v) => h('button', { class: v === sp ? 'on' : '', onclick: () => { ctx.prefs.speed = v; ctx.savePrefs(); paintSide(); } }, v + '×')));
+    const transport = h('div', { class: 'transport' }, ...transportButtons());
     const tg = (label, key, after) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: ctx.prefs[key] !== false, onchange: (e) => { ctx.prefs[key] = e.target.checked; ctx.savePrefs(); after && after(); } }), label);
     side.append(
       h('div', { class: 'side-head' }, h('b', null, 'Flows'), h('div', { class: 'grow' }), h('span', { class: 'muted' }, `${flows.length}`)),
       transport,
-      h('div', { class: 'opts' }, speedSeg,
+      h('div', { class: 'opts' }, speedSeg(),
         tg('Finger', 'finger'),
         tg('Captions', 'captions', () => { fit(); paintCaption(); }),
-        h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: playAll, onchange: (e) => (playAll = e.target.checked) }), 'Play all')),
+        h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: playAll, onchange: (e) => { playAll = e.target.checked; paintPlayer(); } }), 'Play all')),
     );
     const groups = new Map();
     for (const f of flows) { const g = f.group || 'Flows'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(f); }
@@ -396,6 +415,34 @@ export function mountFlow(root, ctx, route) {
       }
     }
     side.append(list);
+    paintPlayer(); // the bar repaints with the panel: playing, steps, speed
+  }
+
+  function paintPlayer() {
+    const on = showPlayer();
+    stageWrap.classList.toggle('has-player', on);
+    player.hidden = !on;
+    if (!on) return;
+    const n = flow.steps.length;
+    const i = busy >= 0 ? busy : done - 1;
+    const st = flow.steps[i];
+    // The flow picker: the custom dropdown, grouped like the panel. Its label shows the group too.
+    const pick = menu({ items: flows.map((f) => ({ value: f.id, label: f.title || f.id, detail: `${f.steps.length} steps`, group: f.group || 'Flows' })),
+      value: flow.id, class: 'pl-flow', title: 'Choose a flow', onPick: (id) => { const f = flows.find((x) => x.id === id); if (f && f !== flow) select(f); } });
+    pick.querySelector('.fs-menu-cur').replaceChildren(...[flow.group ? h('span', { class: 'pl-group' }, flow.group) : null, h('b', null, flow.title || flow.id)].filter(Boolean));
+    const segs = h('div', { class: 'pl-segs' }, ...flow.steps.map((s2, k) => h('button', {
+      class: 'pl-seg' + (k < done ? ' done' : '') + (k === busy ? ' run' : '') + (k === i ? ' cur' : ''),
+      title: `${k + 1}. ${s2.title || '(untitled)'}`, 'aria-label': `Go to step ${k + 1}: ${s2.title || 'untitled'}`,
+      onclick: () => jumpTo(k + 1, { animateLast: true }) })));
+    player.replaceChildren(segs, h('div', { class: 'pl-row' },
+      pick,
+      h('div', { class: 'pl-transport' }, ...transportButtons()),
+      h('div', { class: 'pl-step' },
+        h('span', { class: 'pl-num' }, `Step ${Math.max(0, i + 1)} / ${n}`),
+        h('span', { class: 'pl-title' }, st ? st.title || '' : done ? '' : 'Ready')),
+      playAll ? h('span', { class: 'chip info pl-all' }, `Flow ${flows.indexOf(flow) + 1} of ${flows.length}`) : null,
+      speedSeg(),
+      h('button', { class: 'btn icon ghost pl-panel', title: 'Show the Flows panel (S)', 'aria-label': 'Show the Flows panel', onclick: () => setCollapsed(false), html: PANEL_ICON })));
   }
 
   const ro = new ResizeObserver(() => fit());
@@ -413,6 +460,13 @@ export function mountFlow(root, ctx, route) {
     onTweak() { jumpTo(done); },
     sidebar: () => ({ name: 'Flows', open: !collapsed, right: true }),
     toggleSidebar: () => setCollapsed(!collapsed),
+    /** Present on or off, or its frame toggled: rebuild (and replay to this step) only when the device body comes or goes. */
+    onPresent() {
+      paintPlayer();
+      if (bareNow() === builtBare) return fit();
+      build();
+      jumpTo(done);
+    },
     onKey(e) {
       if (e.key === 's' || e.key === 'S') return setCollapsed(!collapsed);
       if (e.key === ' ') { e.preventDefault(); playing ? pause() : play(); }

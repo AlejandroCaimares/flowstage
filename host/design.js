@@ -986,7 +986,7 @@ export function createDesign(ctx) {
   }
   document.addEventListener('wheel', (e) => {
     const st = stageEl();
-    if (!st || !st.contains(e.target)) return;
+    if (!st || !st.contains(e.target) || ctx.present) return; // present: the zoom is parked (CSS), the app scrolls
     if (e.ctrlKey || e.metaKey) { e.preventDefault(); e.stopPropagation(); zoomBy(Math.exp(-e.deltaY * 0.01), e.clientX, e.clientY); return; }
     if (e.target.closest('.ds-layer.on')) return; // over a screen: the app scrolls
     if (zm.z === 1 && !zm.tx && !zm.ty) return;
@@ -997,6 +997,7 @@ export function createDesign(ctx) {
   document.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 && e.button !== 1) return;
     if (!open && !ctx.hand && zm.z === 1 && !zm.tx && !zm.ty) return; // not designing: only pan once zoomed in (the hand pans always)
+    if (ctx.present) return;
     const st = stageEl();
     if (!st || !st.contains(e.target) || e.target.closest('.ds-layer.on, .frame-label, button, select, input, .ds-zoom')) return;
     pan = { x: e.clientX, y: e.clientY, tx: zm.tx, ty: zm.ty, moved: false };
@@ -1035,7 +1036,7 @@ export function createDesign(ctx) {
     if (!open) {
       // Zoom keys work without Design mode too (Prototype and Flow; Canvas has its own).
       const t = /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
-      if (t || e.metaKey || e.ctrlKey || e.altKey || !stageEl()) return;
+      if (t || e.metaKey || e.ctrlKey || e.altKey || !stageEl() || ctx.present) return; // present fills the window itself
       if (e.key === '=' || e.key === '+') { e.preventDefault(); e.stopImmediatePropagation(); zoomBy(1.25); }
       else if (e.key === '-') { e.preventDefault(); e.stopImmediatePropagation(); zoomBy(1 / 1.25); }
       else if (e.key === '0') { e.preventDefault(); e.stopImmediatePropagation(); zoomReset(); }

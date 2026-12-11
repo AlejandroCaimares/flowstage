@@ -966,3 +966,63 @@ html.hand #view, html.hand #view * { cursor: grab !important; }
 html.hand #view iframe { pointer-events: none; }
 html.hand #view button, html.hand #view select, html.hand #view input { cursor: pointer !important; }
 html.hand.ds-panning #view, html.hand.ds-panning #view *, html.hand .cv-viewport.panning, html.hand .cv-viewport.panning * { cursor: grabbing !important; }
+
+/* ---------- flow player bar: on stage while the Flows panel is closed, and in Present ---------- */
+/* It sits above the tool bar; the caption moves up over it (flow.js fit() reserves the same 72px). */
+.flow-stage { --bar-y: 64px; }
+.flow-stage.has-player .caption { bottom: calc(var(--bar-y) + 72px); }
+.fs-player { position: absolute; left: 50%; bottom: var(--bar-y); transform: translateX(-50%); z-index: 3; width: min(780px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 8px; background: var(--bg); color: var(--text); border-radius: 14px; box-shadow: var(--float-shadow); transition: opacity .2s, transform .2s; }
+.fs-player[hidden] { display: none; }
+html[data-app-theme="dark"] .fs-player { --bg: #26262c; --bg2: #323239; --line: #3a3a42; --line2: #4a4a54; --text: #f0f0f4; --sub: #a0a0ac; --accent-bg: #1c3766; }
+.pl-segs { display: flex; gap: 3px; padding: 0 4px; }
+.pl-seg { flex: 1; min-width: 4px; height: 14px; padding: 0; border: 0; background: transparent; cursor: pointer; position: relative; }
+.pl-seg::before { content: ""; position: absolute; left: 0; right: 0; top: 5px; height: 4px; border-radius: 2px; background: var(--line2); transition: background .15s, transform .15s; }
+.pl-seg:hover::before { transform: scaleY(1.6); }
+.pl-seg.done::before { background: var(--text); }
+.pl-seg.cur::before, .pl-seg.run::before { background: var(--accent); }
+.pl-seg.run::before { animation: pl-run .9s ease-in-out infinite alternate; }
+@keyframes pl-run { from { opacity: .4; } to { opacity: 1; } }
+.pl-seg:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
+.pl-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.pl-flow { height: 32px; max-width: 190px; flex: none; border-color: transparent; background: var(--bg2); }
+.pl-flow .fs-menu-cur { display: flex; flex-direction: column; line-height: 1.15; }
+.pl-flow .fs-menu-cur > * { overflow: hidden; text-overflow: ellipsis; }
+.pl-flow b { font-weight: 600; }
+.pl-group { font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--sub); }
+.pl-transport { display: flex; gap: 4px; flex: none; }
+.pl-transport .btn { height: 32px; }
+.pl-transport .btn.icon { width: 32px; }
+.pl-transport .btn.play { flex: none; min-width: 72px; }
+.pl-step { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; overflow: hidden; }
+.pl-num { flex: none; font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; }
+.pl-title { overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.pl-all { flex: none; }
+.fs-player .seg { flex: none; }
+.fs-player .seg button { padding: 3px 8px; }
+.pl-panel svg { display: block; opacity: .8; }
+@media (max-width: 760px) { .pl-step .pl-title, .fs-player .seg { display: none; } }
+body.capture .fs-player { display: none !important; }
+
+/* ---------- present: no Flowstage chrome, the device(s) fill the window (app.js setPresent) ---------- */
+.pr-btn svg { display: block; opacity: .85; }
+html.present, html.present body { background: #0d0d10; }
+html.present #topbar, html.present #toolbar, html.present #dock, html.present #dock-left, html.present #errors,
+html.present .frame-label, html.present .view-switch, html.present .ds-zoom, html.present .cm-layer, html.present .ds-layer, html.present .cm-pop,
+html.present .mp-cursors, html.present .mp-banner, html.present .mp-chat, html.present .mp-welcome, html.present .pl-panel { display: none !important; }
+html.present .stage { top: 0; left: 0; right: 0; bottom: 0; transition: none; }
+html.present .stage-row { transform: none !important; padding: 24px; } /* a Design zoom waits for the way back */
+html.present .flow-stage { --bar-y: 16px; }
+/* The player bar and the controls show on mouse move and fade after 2 s idle (html.present-awake). */
+html.present .fs-player { opacity: 0; transform: translate(-50%, 8px); pointer-events: none; }
+html.present.present-awake .fs-player { opacity: 1; transform: translateX(-50%); pointer-events: auto; }
+.present-hud { position: fixed; top: 16px; right: 16px; z-index: 50; display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 12px; background: rgba(24, 24, 30, .86); color: #f0f0f4; backdrop-filter: blur(8px); box-shadow: 0 10px 30px -10px rgba(0,0,0,.5); opacity: 0; pointer-events: none; transition: opacity .2s; }
+html.present-awake .present-hud { opacity: 1; pointer-events: auto; }
+.present-hud .btn { height: 30px; color: inherit; }
+.present-hud .btn.ghost:hover { background: rgba(255,255,255,.1); }
+.present-hud .seg { background: rgba(255,255,255,.08); }
+.present-hud .seg button { color: #b8b8c4; }
+.present-hud .seg button.on { background: rgba(255,255,255,.18); color: #fff; box-shadow: none; }
+.present-hint { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 50; padding: 8px 14px; border-radius: 10px; background: rgba(24, 24, 30, .86); color: #e8e8ee; pointer-events: none; transition: opacity .4s; }
+.present-hint.out { opacity: 0; }
+.present-hint kbd { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,.14); }
+@media (prefers-reduced-motion: reduce) { .fs-player, .present-hud, .present-hint { transition: none; } .pl-seg.run::before { animation: none; } }
