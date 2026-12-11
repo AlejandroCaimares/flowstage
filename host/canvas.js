@@ -1,9 +1,11 @@
+import { createPages } from './pages.js';
+import { canvasPageHash } from './pages-core.js';
 // Canvas: every screen as a frozen live frame on a pan/zoom board, notes under each, arrows from touch points.
 import { h, md, esc, debounce } from './util.js';
 import { createFrame } from './frame.js';
 import { mountAppBoard, CV_ICONS } from './canvas-app.js';
 import { gridHash } from './grid-core.js';
-import { adoptLayout, pruneBoard, unplacedScreens, updateBoardItems } from './board-core.js';
+import { adoptLayout, openPage, pruneBoard, unplacedScreens, updateBoardItems } from './board-core.js';
 import { tidyBoxes, tidyPage } from './tidy-core.js';
 import { canvasEditor } from './canvas-edit.js';
 import { sectionOrder, sectionTitle } from './section-core.js';
@@ -19,6 +21,24 @@ export function mountCanvas(root, ctx, route) {
   if (cfg.render === 'app' && cfg.path) return mountAppBoard(root, ctx, route);
   const screens = m.screens || [];
   const byId = new Map(screens.map((s) => [s.id, s]));
+  function pageFor(data, params) {
+    if (!data) return null;
+    if (params.has('page')) return openPage(data, params.get('page'))?.id;
+    const section = params.get('section'), screen = params.get('focus'), item = params.get('item');
+    const matches = (page) => page.items.some((i) => !i.hidden &&
+      ((section && i.id === section) || (item && i.id === item) || (screen && i.screen === screen)));
+    const last = openPage(data, ctx.prefs.canvasPage);
+    return ((section || screen || item) && last && !matches(last) ? data.pages.find(matches) : null)?.id ?? last?.id;
+  }
+  let pageId = pageFor(ctx.board.value(), route.params) ?? 'main';
+  let pageIndex = 0;
+  const pageOf = (value) => openPage(value, pageId);
+  const zoomKey = () => pageId === 'main' ? 'canvas' : 'canvas:' + pageId;
+
+  function rememberPage() {
+    ctx.prefs.canvasPage = pageId;
+    ctx.savePrefs();
+  }
 
   const viewport = h('div', { class: 'cv-viewport' });
   const board = h('div', { class: 'cv-board', 'data-mp-key': 'board' });
@@ -103,7 +123,7 @@ export function mountCanvas(root, ctx, route) {
     const id = sc.id;
     const d = ctx.device(sc.device);
     const f = createFrame({ device: d, theme: ctx.prefs.theme, bezel: false, interactive: false, readyTimeout: m.app.readyTimeout, onEvent: (fr, msg) => { if (msg.event === 'ready') { resolveArrows(); ctx.comments.paint(); } } });
-    f.envExtra = { frozen: cfg.frozen !== false };
+    f.envExtra = { frozen: cfg.frozen !== false, variant: sc.variant ?? null };
     const pic = pictures ? h('div', { class: 'cv-frame cv-pic loading', style: `width:${f.outerW}px;height:${f.outerH}px` }, h('span', { class: 'cv-pic-msg' }, ctx.static ? 'Loading…' : 'Taking a picture…')) : null;
     const frameBox = pic || h('div', { class: 'cv-frame', style: `width:${f.outerW}px;height:${f.outerH}px` }, f.el);
     // Comment pins sit on the screen itself (device px), live or picture.
@@ -114,8 +134,8 @@ export function mountCanvas(root, ctx, route) {
         // What is under a new pin (live frames only; a picture keeps just x,y).
         inspect: (x, y) => (!pictures && f.bridge ? f.rpc('inspect', { x, y }, 1500) : null),
         epoch: () => `${picEpoch}:${pictures ? (entry.rects ? 1 : 0) : f.bridge ? 1 : 0}`,
-        anchor: () => ({ view: 'canvas', screen: id }), match: (c) => c.anchor.view !== 'flow' && c.anchor.screen === id }));
-    if (!pictures) pins.append(ctx.design.layer(f, { anchor: () => ({ view: 'canvas', screen: id }), name: () => sc.title || sc.id })); // live frames only: a picture has nothing to select
+        anchor: () => ({ view: 'canvas', page: pageId, screen: id }), match: (c) => c.anchor.view !== 'flow' && c.anchor.screen === id }));
+    if (!pictures) pins.append(ctx.design.layer(f, { anchor: () => ({ view: 'canvas', page: pageId, screen: id }), name: () => sc.title || sc.id })); // live frames only: a picture has nothing to select
     frameBox.append(pins);
     const card = h('div', { class: 'cv-card', 'data-id': id, style: `width:${f.outerW}px` },
       h('div', { class: 'cv-title' }, h('span', { class: 'n' }, sc.number ?? String(n)), h('b', null, sc.title || sc.id),
@@ -148,7 +168,6 @@ export function mountCanvas(root, ctx, route) {
     const entry = { el: card, frame: f, screen: sc, mounted: false, pic };
     if (!pool.has(id)) pool.set(id, []);
     pool.get(id).push(entry);
-    if (!pictures) ctx.live.add(f);
     return entry;
   }
 
@@ -175,7 +194,7 @@ export function mountCanvas(root, ctx, route) {
 
   // ---------- pan / zoom ----------
   let z = 1, tx = 40, ty = 40;
-  const saved = ctx.prefs.zoom.canvas;
+  const saved = ctx.prefs.zoom[zoomKey()];
   const p = route.params;
   if (p.has('z')) { z = +p.get('z'); tx = +(p.get('x') || 0); ty = +(p.get('y') || 0); }
   else if (saved) ({ z, tx, ty } = saved);
@@ -254,12 +273,19 @@ export function mountCanvas(root, ctx, route) {
     return el;
   }
 
+  function unplacedOn(data, page) {
+    if (!savedLayout || data.pages[0].id !== page.id) return [];
+    const sizes = new Map(screens.map((sc) => [sc.id, pool.get(sc.id)[0].frame.outerW]));
+    return unplacedScreens(data, sizes, Math.max(40, cfg.gap ?? 120));
+  }
+
   function renderLayout() {
     const value = ctx.board.value();
     savedLayout = !!value;
     legacy.hidden = savedLayout;
     board.classList.toggle('cv-arranged', savedLayout);
     viewport.classList.toggle('cv-editable', ctx.board.editable());
+    const oldActive = activeCards;
     const allCards = [...pool.values()].flat();
     for (const entry of allCards) {
       entry.el.hidden = true;
@@ -273,11 +299,11 @@ export function mountCanvas(root, ctx, route) {
       cards.clear();
       for (const entry of activeCards) cards.set(entry.screen.id, entry);
     } else {
-      const data = pruneBoard(value, byId.keys());
-      const sizes = new Map(screens.map((sc) => [sc.id, pool.get(sc.id)[0].frame.outerW]));
-      const unplaced = unplacedScreens(data, sizes, Math.max(40, cfg.gap ?? 120));
-      connectors = data.pages[0].items.filter((item) => item.type === 'connector');
-      const items = [...data.pages[0].items.filter((item) => item.type !== 'connector'), ...unplaced];
+      const data = model();
+      const page = pageOf(data);
+      const unplaced = unplacedOn(data, page);
+      connectors = page.items.filter((item) => item.type === 'connector');
+      const items = [...page.items.filter((item) => item.type !== 'connector'), ...unplaced];
       const added = new Set();
       const counts = new Map();
       entries = [];
@@ -335,9 +361,19 @@ export function mountCanvas(root, ctx, route) {
         el.setAttribute('aria-label', layerName(item, screenTitle));
       }
     }
+    const currentCards = new Set(activeCards);
+    for (const c of oldActive) {
+      if (currentCards.has(c) || pictures) continue;
+      ctx.live.delete(c.frame);
+      if (c.frame.url) { c.frame.load('about:blank'); c.frame.url = null; }
+      c.mounted = false;
+    }
     sizeBoard();
     paintSectionMenu();
     redrawConnectors();
+    count.textContent = designCount.textContent = `${activeCards.length} ${activeCards.length === 1 ? 'screen' : 'screens'}`;
+    designCount.textContent += ' · click a layer to design it';
+    pages.paint();
   }
 
   /** An item's live box (it follows a drag or a resize preview), for connector ends. */
@@ -388,14 +424,22 @@ export function mountCanvas(root, ctx, route) {
     const r = rel(el);
     return { x: item.x, y: item.y, w: r.w || frame.outerW, h: r.h || frame.outerH };
   }
+  let loadedBoard, pageModel;
   function model() {
-    return ctx.board.value() ? pruneBoard(ctx.board.value(), byId.keys()) : autoBoard;
+    const value = ctx.board.value();
+    if (!value) return autoBoard;
+    if (value !== loadedBoard) {
+      loadedBoard = value;
+      pageModel = pruneBoard(value, byId.keys());
+    }
+    return pageModel;
   }
 
   let moveFrame = 0;
   const editor = canvasEditor(ctx, viewport, {
     entries: () => entries,
     model,
+    pageId: () => pageId,
     box: itemBox,
     dropBox([item, el]) {
       if (item.type !== 'screen' || item.hidden) return itemBox([item, el]);
@@ -429,8 +473,17 @@ export function mountCanvas(root, ctx, route) {
     layersBtn?.setAttribute('aria-pressed', String(layersOpen()));
     ctx.renderTopbar(); // the stage and Fit make room for the panel (--dock-l)
   }
+  const pages = createPages(ctx, {
+    model, active: () => pageId, open: openCanvasPage, selected: editor.selectedIds,
+    unplaced: unplacedOn,
+    items: (page, data = model()) => [...page.items, ...unplacedOn(data, page)],
+    link(id, focusSingle) {
+      const items = ctx.board.value()?.pages.find((p) => p.id === id)?.items.filter((i) => i.type === 'screen' && !i.hidden);
+      ctx.setHash(canvasPageHash(id, focusSingle && items?.length === 1 ? { focus: items[0].screen } : {}));
+    },
+  });
   layers = createLayers(side, {
-    model,
+    model, page: pageOf, pages: pages.panel,
     selected: () => editor.selectionRaw(),
     select(id) {
       editor.pickAny(id);
@@ -472,7 +525,7 @@ export function mountCanvas(root, ctx, route) {
     board.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
     board.style.setProperty('--cv-z', z); // section titles keep their size on screen
     zoomLabel.textContent = Math.round(z * 100) + '%';
-    ctx.prefs.zoom.canvas = { z, tx, ty }; ctx.savePrefs();
+    ctx.prefs.zoom[zoomKey()] = { z, tx, ty }; ctx.savePrefs();
     mountVisible();
     ctx.comments.rescale(); ctx.design.rescale();
     editor.paintOverlay();
@@ -496,7 +549,7 @@ export function mountCanvas(root, ctx, route) {
   function tidy() {
     if (!ctx.board.editable() || ctx.present) return;
     const before = model();
-    const items = before.pages[0].items;
+    const items = pageOf(before).items;
     const boxes = new Map(entries.map((entry) => [entry[0].id, itemBox(entry)]));
     const boxOf = (item) => boxes.get(item.id) || item;
     const ids = editor.selectedIds();
@@ -508,7 +561,7 @@ export function mountCanvas(root, ctx, route) {
       const at = tidyBoxes(picked.map((item) => ({ ...boxOf(item), id: item.id })));
       updates = picked.filter((item) => at.has(item.id)).map((item) => ({ ...item, ...at.get(item.id) }));
     } else { updates = tidyPage(items, boxOf); page = true; }
-    const next = updateBoardItems(before, updates);
+    const next = updateBoardItems(before, updates, pageId);
     if (next === before) { ctx.toast?.('Already tidy.'); return; }
     ctx.board.commit(before, next);
     if (page) requestAnimationFrame(fit);
@@ -541,7 +594,7 @@ export function mountCanvas(root, ctx, route) {
     tx = W / 2 - (b.x + b.w / 2) * z; ty = H / 2 - (b.y + b.h / 2) * z; apply();
   }
   function focusSection(id) {
-    const item = model()?.pages[0].items.find((item) => item.type === 'section' && item.id === id && !item.hidden);
+    const item = pageOf(model())?.items.find((item) => item.type === 'section' && item.id === id && !item.hidden);
     if (!item) return;
     const W = viewport.clientWidth, H = viewport.clientHeight;
     z = Math.max(.05, Math.min(1, (W - 120) / item.w, (H - 210) / item.h));
@@ -587,7 +640,9 @@ export function mountCanvas(root, ctx, route) {
       if (r.right > vr.left - 200 && r.left < vr.right + 200 && r.bottom > vr.top - 200 && r.top < vr.bottom + 200) {
         c.mounted = true;
         if (pictures) { loadPicture(c); continue; }
-        c.frame.load(ctx.url(c.screen.path, c.frame.device, c.screen.tweaks), ctx.env(c.frame.device, { ...c.frame.envExtra, tweaks: { ...ctx.prefs.tweaks, ...(c.screen.tweaks || {}) } }));
+        ctx.live.add(c.frame);
+        c.frame.setTheme(ctx.prefs.theme);
+        c.frame.load(ctx.url(c.screen.path, c.frame.device, c.screen.tweaks, c.screen.variant), ctx.env(c.frame.device, { ...c.frame.envExtra, tweaks: { ...ctx.prefs.tweaks, ...(c.screen.tweaks || {}) } }));
       }
     }
   }, 60);
@@ -712,7 +767,7 @@ export function mountCanvas(root, ctx, route) {
   let sectionMenuKey;
   function paintSectionMenu() {
     if (layersOpen()) layers?.paint();
-    const sections = (model()?.pages[0].items || []).filter((item) => item.type === 'section' && !item.hidden);
+    const sections = (pageOf(model())?.items || []).filter((item) => item.type === 'section' && !item.hidden);
     const canWrap = editor.canWrap();
     const key = JSON.stringify([sections.map(({ id, title }) => [id, title]), canWrap]);
     if (key === sectionMenuKey) return;
@@ -725,8 +780,7 @@ export function mountCanvas(root, ctx, route) {
       onPick: (id, item) => {
         if (item.action) editor.wrap();
         else {
-          const params = new URLSearchParams({ section: id });
-          ctx.setHash('#/canvas?' + params);
+          ctx.setHash(canvasPageHash(pageId, { section: id }));
           focusSection(id);
         }
       } });
@@ -734,6 +788,8 @@ export function mountCanvas(root, ctx, route) {
     sectionNav.replaceChildren(button);
   }
 
+  const count = h('span', { class: 'muted cv-hint', title: 'Double-click a screen to open it in Prototype' });
+  const designCount = h('span', { class: 'muted cv-hint-ds' });
   const zoomLabel = h('span', { class: 'zl' });
   const tgl = (label, key, icon) => h('button', { class: 'tb-btn' + (ctx.prefs[key] !== false ? ' on' : ''), 'data-tb': label, 'aria-label': label, onclick: (e) => {
     ctx.prefs[key] = ctx.prefs[key] === false; ctx.savePrefs();
@@ -754,22 +810,55 @@ export function mountCanvas(root, ctx, route) {
       h('button', { class: 'btn ghost', title: 'Fit everything (F or Shift+1)', onclick: fit }, 'Fit'),
       ctx.board.editable() ? h('button', { class: 'btn ghost', title: 'Tidy up the selection, or with nothing selected the whole page (Ctrl+Alt+T)', onclick: tidy }, 'Tidy up') : null,
       layersBtn,
-      sectionNav),
+      sectionNav, pages.switcher),
     h('div', { class: 'cv-tools cv-view' },
       arrowsToggle, notesToggle,
       pictures && !ctx.static && !ctx.guest ? h('button', { class: 'tb-btn', 'data-tb': 'Retake pictures', 'aria-label': 'Retake pictures', html: CV_ICONS.retake, onclick: () => fetch('__fs/shots/clear', { method: 'POST' }) }) : null,
       h('span', { class: 'sep' }),
       soSummary,
-      h('span', { class: 'muted cv-hint', title: 'Double-click a screen to open it in Prototype' }, `${screens.length} screens`),
-      h('span', { class: 'muted cv-hint-ds' }, `${screens.length} screens · click a layer to design it`)));
+      count, designCount));
 
+  function repaintPage() {
+    renderLayout();
+    paintSignoff();
+    editor.paint();
+    layers.paint();
+    drawArrows();
+    mountVisible();
+    ctx.comments.rescale();
+    ctx.design.rescale();
+    ctx.renderTopbar();
+  }
+
+  function switchPage(id) {
+    if (id === pageId) return false;
+    layers.cancel();
+    editor.diskChanged();
+    pageId = id;
+    rememberPage();
+    editor.clearSelection();
+    resolved.clear();
+    repaintPage();
+    const saved = ctx.prefs.zoom[zoomKey()];
+    if (saved) { ({ z, tx, ty } = saved); apply(); } else requestAnimationFrame(fit);
+    return true;
+  }
+
+  function openCanvasPage(id) {
+    if (id !== pageId && model()?.pages.some((p) => p.id === id)) ctx.go(canvasPageHash(id));
+  }
+
+  pageIndex = model()?.pages.findIndex((p) => p.id === pageId) ?? 0;
+  rememberPage();
   apply();
   renderLayout();
+  layers.paint();
   paintSignoff();
   if (!savedLayout) layoutAuto();
   requestAnimationFrame(() => {
     if (p.has('section')) focusSection(p.get('section'));
     else if (p.has('focus')) focus(p.get('focus'));
+    else if (p.has('item')) focusItem(p.get('item'));
     else if (!p.has('z') && !saved) fit();
     drawArrows();
     mountVisible();
@@ -789,6 +878,7 @@ export function mountCanvas(root, ctx, route) {
   return {
     unmount() {
       editor.unmount();
+      pages.close();
       if (sectionNav.firstChild?.getAttribute('aria-expanded') === 'true') closeMenu();
       ro.disconnect();
       cancelAnimationFrame(moveFrame);
@@ -799,17 +889,15 @@ export function mountCanvas(root, ctx, route) {
     reload: reloadAll,
     onTheme(theme) { for (const c of cards.values()) c.frame.setTheme(theme); reloadAll(); },
     onShots: reloadAll,
-    onComments: paintSignoff,
+    onComments() { paintSignoff(); pages.paint(); },
     onBoard(source) {
       if (source === 'disk') editor.diskChanged();
-      renderLayout();
-      paintSignoff();
-      editor.paint();
-      drawArrows();
-      mountVisible();
-      ctx.comments.rescale();
-      ctx.design.rescale();
-      ctx.renderTopbar();
+      const board = model();
+      const index = board?.pages.findIndex((p) => p.id === pageId);
+      if (index === -1) {
+        const next = board.pages[Math.min(Math.max(0, pageIndex), board.pages.length - 1)];
+        if (switchPage(next.id)) ctx.setHash(canvasPageHash(next.id));
+      } else { pageIndex = index ?? 0; repaintPage(); }
     },
     /** flowstage.json changed only in notes (app.js): repaint them in place. */
     onNotes() {
@@ -832,7 +920,7 @@ export function mountCanvas(root, ctx, route) {
       }
     },
     sectionTool: () => ctx.board.editable(),
-    paletteCanvas: { focus, focusItem, hasScreen: (id) => cards.has(id), fit, tidy, toggleNotes: () => notesToggle.click(), toggleArrows: () => arrowsToggle.click() },
+    paletteCanvas: { focus, focusItem, hasScreen: (id) => cards.has(id), fit, tidy, toggleNotes: () => notesToggle.click(), toggleArrows: () => arrowsToggle.click(), duplicateIteration: () => pages.duplicateIteration(), page: () => pageId },
     sectionToolOn: editor.drawing,
     annotationToolOn: editor.placement,
     setAnnotationTool: editor.setPlacement,
@@ -848,8 +936,12 @@ export function mountCanvas(root, ctx, route) {
       else if (e.key === '=' || e.key === '+') zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
     },
     onParams(q) {
+      const data = model();
+      switchPage(pageFor(data, q) ?? 'main');
+      pageIndex = data?.pages.findIndex((p) => p.id === pageId) ?? 0;
       if (q.has('section')) focusSection(q.get('section'));
       else if (q.has('focus')) focus(q.get('focus'));
+      else if (q.has('item')) focusItem(q.get('item'));
     },
     /** The screen picked on the board (a tweak request says which screen was showing). */
     selected: editor.selected,
@@ -860,4 +952,4 @@ export function mountCanvas(root, ctx, route) {
 }
 
 /** The file name of a screen's picture in a shared copy (flowstage export writes the same). */
-export const shotName = (id, theme) => `${String(id).replace(/[^\w-]/g, '_')}.${String(theme).replace(/[^\w-]/g, '_')}`;
+export const shotName = (id, theme) => `${String(id).replace(/[^\w@-]/g, '_')}.${String(theme).replace(/[^\w-]/g, '_')}`;

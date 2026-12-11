@@ -3,6 +3,7 @@
 // clicking a layer inside a screen opens Design on it. Board rows: click selects and zooms; two clicks rename;
 // eye and lock toggle hidden and locked; drag reorders z. Locked items can be selected only here. Board changes go
 // through the board store, so they are undoable and saved.
+import { replacePage } from './board-core.js';
 import { h } from './util.js';
 import { sectionOrder, sectionTitle } from './section-core.js';
 import { zOrder } from './snap-core.js';
@@ -42,19 +43,19 @@ export function createLayers(side, opts) {
 
   function update(id, changes) {
     const before = opts.model();
-    const page = before.pages[0];
+    const page = opts.page(before);
     const item = page.items.find((i) => i.id === id);
     if (!item) return;
     const next = { ...item, ...changes };
     for (const [k, v] of Object.entries(changes)) if (v === undefined || v === false || v === '') delete next[k];
-    opts.commit(before, { ...before, pages: [{ ...page, items: page.items.map((i) => (i.id === id ? next : i)) }, ...before.pages.slice(1)] });
+    opts.commit(before, replacePage(before, { ...page, items: page.items.map((i) => i.id === id ? next : i) }));
   }
   /** Reorder one group's z: `ids` front first. */
   function reorder(ids) {
     const before = opts.model();
-    const page = before.pages[0];
+    const page = opts.page(before);
     const z = zOrder(ids);
-    opts.commit(before, { ...before, pages: [{ ...page, items: page.items.map((i) => (z.has(i.id) ? { ...i, z: z.get(i.id) } : i)) }, ...before.pages.slice(1)] });
+    opts.commit(before, replacePage(before, { ...page, items: page.items.map((i) => z.has(i.id) ? { ...i, z: z.get(i.id) } : i) }));
   }
 
   async function loadTree(id) {
@@ -178,19 +179,23 @@ export function createLayers(side, opts) {
     else if (e.key === 'End') go(rows.length - 1);
     else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && kind === 'screen' && (e.key === 'ArrowRight') !== expanded.has(id)) toggleScreen(id);
     else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && kind === 'section') { if (e.key === 'ArrowLeft') collapsed.add(id); else collapsed.delete(id); paint(); }
-    else if (e.key === 'Enter' && at >= 0 && opts.editable()) rename(opts.model().pages[0].items.find((i) => i.id === id), rows[at].querySelector('.ds-name'));
+    else if (e.key === 'Enter' && at >= 0 && opts.editable()) rename(opts.page(opts.model()).items.find((i) => i.id === id), rows[at].querySelector('.ds-name'));
     else return;
     e.preventDefault();
     e.stopPropagation();
   });
 
+  const header = h('header', null, h('i', { class: 'ds-ico', html: I.layers }), h('b', null, 'Layers'), h('div', { class: 'grow' }),
+    h('button', { class: 'ds-ib', title: 'Close (L)', html: I.close, onclick: () => opts.close() }));
+  const empty = h('p', { class: 'ds-empty' }, 'Nothing on this page yet.');
+  side.append(h('div', { class: 'ds-layers' }, opts.pages, header, empty, tree));
+
   function paint() {
     if (renaming) return;
     const top = tree.scrollTop;
-    const items = opts.model()?.pages[0]?.items || [];
-    const header = h('header', null, h('i', { class: 'ds-ico', html: I.layers }), h('b', null, 'Layers'), h('div', { class: 'grow' }),
-      h('button', { class: 'ds-ib', title: 'Close (L)', html: I.close, onclick: () => opts.close() }));
-    if (!items.length) { side.replaceChildren(h('div', { class: 'ds-layers' }, header, h('p', { class: 'ds-empty' }, 'Nothing on the board yet.'))); return; }
+    const items = opts.page(opts.model())?.items || [];
+    empty.hidden = !!items.length;
+    tree.hidden = !items.length;
     const front = (a, b) => (b.z ?? 0) - (a.z ?? 0) || items.indexOf(b) - items.indexOf(a);
     const sections = items.filter((i) => i.type === 'section').sort(sectionOrder).reverse();
     const sectionIds = new Set(sections.map((s) => s.id));
@@ -213,7 +218,6 @@ export function createLayers(side, opts) {
     tree.replaceChildren(...rows);
     const sel = tree.querySelector('.ly-row.on');
     if (sel) tree.setAttribute('aria-activedescendant', sel.id); else tree.removeAttribute('aria-activedescendant');
-    side.replaceChildren(h('div', { class: 'ds-layers' }, header, tree));
     tree.scrollTop = top;
     sel?.scrollIntoView({ block: 'nearest' });
   }

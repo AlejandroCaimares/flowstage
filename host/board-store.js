@@ -5,10 +5,10 @@ import { BOARD_FILE, boardHistory, checkBoard } from './board-core.js';
 export function createBoardStore(ctx) {
   const history = boardHistory();
   let current = null, base = null, local = false, valid = false;
-  let dirty = false, saving = false, held = false, refreshWanted = false, timer, readToken = 0;
+  let dirty = false, saving = false, held = false, writingVariants = false, refreshWanted = false, timer, readToken = 0;
   const changed = (source) => ctx.view?.onBoard?.(source);
   const enabled = () => ctx.manifest.canvas?.render !== 'app';
-  const editable = () => enabled() && local && valid && !ctx.guest && !ctx.static;
+  const editable = () => enabled() && local && valid && !ctx.guest && !ctx.static && !writingVariants;
   const diskToast = 'The board changed on disk; reloaded.';
 
   function accept(data, { preserve = false } = {}) {
@@ -21,7 +21,7 @@ export function createBoardStore(ctx) {
 
   async function refresh(initial = false) {
     if (!enabled()) return;
-    if (held || dirty || saving) { refreshWanted = true; return; }
+    if (held || dirty || saving || writingVariants) { refreshWanted = true; return; }
     if (ctx.static && !ctx.manifest.__board) return;
     refreshWanted = false;
     const token = ++readToken;
@@ -33,7 +33,7 @@ export function createBoardStore(ctx) {
         ? { board: value, ...checkBoard(value, (ctx.manifest.screens || []).map((screen) => screen.id)), local: false }
         : value;
       if (token !== readToken) return;
-      if (held || dirty || saving) { refreshWanted = true; return; }
+      if (held || dirty || saving || writingVariants) { refreshWanted = true; return; }
       if (!initial && data.base === base && valid === !data.errs.length) return;
       accept(data, { preserve: !initial });
       history.clear();
@@ -83,9 +83,37 @@ export function createBoardStore(ctx) {
     changed();
   }
 
+  async function variants(previous, request) {
+    if (!editable() || held || saving) {
+      ctx.toast('Wait for the board to finish saving, then try again.');
+      return;
+    }
+    const snapshot = current;
+    await flush();
+    if (current !== snapshot || dirty || saving || !editable()) return;
+    writingVariants = true;
+    try {
+      const res = await fetch('__fs/variants', { method: 'POST', body: JSON.stringify({
+        ...request, base, ...(base === null && { board: previous }),
+      }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not save the iteration.');
+      if (request.action === 'cleanup') history.clear();
+      else history.record(previous);
+      current = data.board;
+      base = data.base;
+      return data.page;
+    } catch (err) {
+      if (err.message) ctx.toast(err.message, 'error');
+    } finally {
+      writingVariants = false;
+      if (refreshWanted) void refresh();
+    }
+  }
+
   if (!ctx.static) window.addEventListener('pagehide', flush);
   return {
-    refresh, editable, flush,
+    refresh, editable, flush, variants,
     value: () => current,
     hold() { held = true; },
     release() { held = false; if (refreshWanted) void refresh(); },

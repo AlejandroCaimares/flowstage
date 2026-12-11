@@ -59,7 +59,7 @@ Every `path` (screens, surfaces, `goto`) is resolved against the app:
 - `/settings` is a path from the app's root
 - `http://…` is used as it is
 
-Placeholders are filled before loading: `{theme}`, `{device}`, `{kind}` (phone/tablet/desktop), and any tweak key (`{items}`).
+Placeholders are filled before loading: `{theme}`, `{device}`, `{kind}` (phone/tablet/desktop), `{variant}` (the iteration number, or empty on a base screen unless a tweak supplies it), and any tweak key (`{items}`).
 A path that uses a placeholder is reloaded when that value changes; otherwise changes go through the bridge with no reload.
 
 ## devices
@@ -139,6 +139,18 @@ All of them take `key`, `label`, `group` (a section heading), `help` and `reload
 - `links` draw canvas arrows. `target` is where the arrow starts: a bridge target (see below) or `{ "x": 120, "y": 300 }` in device px (`at` also takes `{x,y}`).
   With no target the arrow leaves from the screen's edge. `style`: `dashed` (something else causes it) or `muted`.
 
+### Variant screens
+
+A variant is a screen entry with `variantOf` pointing to a base screen and a numeric `variant` of at least 2. Its ID is `<base id>@<variant>`. Each screen ID must be unique. Variants always point directly to a base screen.
+
+```json
+{ "id": "menu@2", "variantOf": "menu", "variant": 2, "title": "Menu · v2", "path": "#/menu" }
+```
+
+Start with the same path, device, and tweaks as the base. The bridge exposes `Flowstage.variant` before the app starts, with `null` for base screens. It also sets `data-fs-variant` on `<html>` when a variant is active. `Flowstage.onVariant(fn)` calls `fn(numberOrNull)` on changes and returns an unsubscribe function. Use `{variant}` in a path if the app reads the version from the URL.
+
+Variant IDs work in Prototype, Canvas, Grid, and screen reviews. In Flow, choose **Iteration** or open `#/flow/<flow-id>?iteration=2` to run every device in that flow with variant 2. Record it with `flowstage video <flow-id> [dir] --iteration 2`.
+
 ## canvas
 
 ```json
@@ -156,7 +168,7 @@ Each section starts as a row. Screens not listed go into a last "Other" row. On 
 
 On the local Canvas, use the cursor tool to click a card, Shift-click another card, or drag from empty space to select several items. Drag the selection or nudge it with the arrow keys (hold Shift for 10 px). Use the hand tool (H), Space-drag, middle-button drag, or the trackpad to pan. Escape clears the selection. Delete or Backspace removes selected sections, stickies, text and images. Screens are defined in the manifest. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z undo and redo up to 100 board edits in the current browser session. Design mode uses the same keys for its own undo history while it is open.
 
-Before the first layout edit, the Canvas uses the manifest rows and there is no board file. The first edit adopts the current card positions and converts each explicit manifest row, including **Other**, into a section. Screens added to the manifest later appear under **Unplaced** to the right of the arrangement. Moving an unplaced screen adds it to the file. Removed screens are skipped, flagged by `flowstage check`, and cleaned up on the next save. Notes, comment pins, review pills and manifest arrows travel with the cards.
+Before the first layout edit, the Canvas uses the manifest rows and there is no board file. The first edit adopts the current card positions and converts each explicit manifest row, including **Other**, into a section. Screens added to the manifest later appear under **Unplaced** to the right of the arrangement on the first page if they have no placement on any page. Moving an unplaced screen adds it to the file. Removed screens are skipped, flagged by `flowstage check`, and cleaned up on the next save. Notes, comment pins, review pills and manifest arrows travel with the cards.
 
 Commit `flowstage.board.json` next to `flowstage.json`. It is plain JSON and can be edited directly. Save your changes while Flowstage is running to refresh open canvases in place. The browser saves completed edits after 400 ms of inactivity. If a disk change conflicts with a pending edit, Flowstage reloads the disk version and shows a message. Guests and shared copies can view the arranged Canvas. Export and publish include the file and the project's `flowstage-assets/` directory. With `canvas.render: "app"`, the app controls the board and ignores this layout.
 
@@ -167,6 +179,7 @@ Commit `flowstage.board.json` next to `flowstage.json`. It is plain JSON and can
     {
       "id": "main",
       "name": "Board",
+      "kind": "board",
       "items": [
         {"id":"s-menu","type":"screen","x":0,"y":0,"screen":"menu","parent":"sec-1"},
         {"id":"sec-1","type":"section","x":-40,"y":-80,"w":1400,"h":980,"title":"Order a drink"},
@@ -181,7 +194,15 @@ Commit `flowstage.board.json` next to `flowstage.json`. It is plain JSON and can
 }
 ```
 
-Page IDs are unique, and item IDs are unique across all pages. The Canvas opens the first page. The editor preserves other pages. Item coordinates are integer board pixels at 100% zoom and can be negative. Screen items take their size from their device. Sections, stickies and images have positive integer dimensions. Sections can have a `title` and a Markdown `note`. All items support optional `z`, `locked`, `hidden` and `name`. Screens, stickies, text and images can set `parent` to a section ID on the same page. Sections sit beneath their contents, with larger sections behind smaller ones. Equal-area sections follow `z` and then file order. Flowstage keeps item order, appends new items and writes one item per line to make moves easy to review in Git.
+Page IDs are unique, and item IDs are unique across all pages. Older pages without `kind` are treated as board pages. Each screen placement has its own item ID, so the same screen can appear on multiple pages. Item coordinates are integer board pixels at 100% zoom and can be negative. Screen items take their size from their device. Sections, stickies and images have positive integer dimensions. Sections can have a `title` and a Markdown `note`. All items support optional `z`, `locked`, `hidden` and `name`. Screens, stickies, text and images can set `parent` to a section ID on the same page. Sections sit beneath their contents, with larger sections behind smaller ones. Equal-area sections follow `z` and then file order. Flowstage keeps item order, appends new items and writes one item per line to make moves easy to review in Git.
+
+#### Pages and iterations
+
+Pages are at the top of **Layers** (L). Use **+** to add a page, double-click to rename it, or drag to change the order. The page’s menu also offers rename, move, duplicate, and delete. Each edit takes one board undo. Use the compact switcher in the Canvas toolbar or search for **Go to page** in the command palette. `#/canvas?page=<id>` opens a specific page. The browser remembers the last page. Guests can switch pages.
+
+**Duplicate as iteration** in the page menu copies its layout with new variant screens. The command palette action copies only the selected screens when there is a selection. Sections and annotations come with them, along with connectors whose ends are still on the copied page. Flowstage assigns the next available variant number for each base screen. A page’s `iteration` records its source page ID in `of`, its own number in `n`, and its `status` as `exploring`, `final`, or `dropped`.
+
+**Mark final** drops the other open iterations from the same source. **Promote to base…** sends one task asking the agent to make the chosen versions the defaults. Open **View promotion task** and accept the agent’s result with **Looks good**. Then **Clean up variants** removes the retired screen entries, points their placements back to the base screens, and puts dropped pages under **Archive**. Their layouts stay on the board. The final page records `iteration.promoted: true`, and pages under Archive have `archived: true`.
 
 #### Sections
 

@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
-import { launchChrome, connect, sleep } from './cdp.mjs';
+import { launchChrome, firstPage, connect, sleep } from './cdp.mjs';
 import { backgroundTextColor, parseBackground } from '../host/present-background-core.js';
 import {
   videoOptions, findFlow, flowLines, findFfmpeg, ffmpegHint, concatList, frameDurations, chaptersMeta, encodeArgs,
@@ -121,6 +121,7 @@ async function recordFlow(page, { base, flow, project, opts, tmp, c }) {
 
   const q = new URLSearchParams({ present: '1', bg: opts.background.replace(/^#/, '') });
   if (opts.theme) q.set('theme', opts.theme);
+  if (opts.iteration) q.set('iteration', String(opts.iteration));
   await send('Page.navigate', { url: `${base}/#/flow/${encodeURIComponent(flow.id)}?${q}` });
 
   // The player is ready once it has loaded the app in every device and gone to the start.
@@ -242,6 +243,9 @@ export async function videoCmd(args, { c, readManifest }) {
   }
   if (!flows.length) { console.error(c.red(`No flows in ${project}.`)); process.exit(1); }
   for (const f of flows) if (!(f.steps || []).length) throw new Error(`The flow "${f.id}" has no steps.`);
+  if (opts.iteration && !(manifest.screens || []).some((sc) => sc.variant === opts.iteration)) {
+    throw new Error(`--iteration ${opts.iteration}: ${project} has no screen for that variant.`);
+  }
   if (opts.theme && manifest.themes && !manifest.themes.includes(opts.theme)) throw new Error(`--theme ${opts.theme}: ${project} has the themes ${manifest.themes.join(', ')}.`);
 
   const chrome = findChrome();
@@ -270,15 +274,28 @@ export async function videoCmd(args, { c, readManifest }) {
     }
     tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'flowstage-video-'));
     browser = await launchChrome(chrome, { size: opts.size, prefix: 'flowstage-video-chrome-', basePort: 9600 });
-    root = await connect((await (await fetch(`http://127.0.0.1:${browser.port}/json/version`)).json()).webSocketDebuggerUrl);
+    if (flows.length > 1) {
+      const version = await (await fetch(`http://127.0.0.1:${browser.port}/json/version`)).json();
+      root = await connect(version.webSocketDebuggerUrl);
+    }
     // Each flow plays in a fresh incognito-like context: what one flow saved in the app (localStorage) can't change the next.
     const newPage = async () => {
-      const ctxId = (await root.send('Target.createBrowserContext')).result.browserContextId;
-      const targetId = (await root.send('Target.createTarget', { url: 'about:blank', browserContextId: ctxId })).result.targetId;
-      const p = await connect(`ws://127.0.0.1:${browser.port}/devtools/page/${targetId}`);
+      // A single flow already has a fresh browser profile. Only --all needs separate contexts.
+      let ctxId, wsUrl;
+      if (root) {
+        const context = await root.send('Target.createBrowserContext');
+        if (context.error) throw new Error(context.error.message);
+        ctxId = context.result.browserContextId;
+        const target = await root.send('Target.createTarget', { url: 'about:blank', browserContextId: ctxId });
+        if (target.error) throw new Error(target.error.message);
+        wsUrl = `ws://127.0.0.1:${browser.port}/devtools/page/${target.result.targetId}`;
+      } else {
+        wsUrl = (await firstPage(browser.port)).webSocketDebuggerUrl;
+      }
+      const p = await connect(wsUrl);
       await p.send('Page.enable'); await p.send('Runtime.enable');
       await p.send('Emulation.setDeviceMetricsOverride', { width: opts.size.w, height: opts.size.h, deviceScaleFactor: 1, mobile: false });
-      p.dispose = async () => { p.close(); await root.send('Target.disposeBrowserContext', { browserContextId: ctxId }); };
+      p.dispose = async () => { p.close(); if (ctxId) await root.send('Target.disposeBrowserContext', { browserContextId: ctxId }); };
       return p;
     };
     for (const flow of flows) {

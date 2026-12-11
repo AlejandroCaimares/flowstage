@@ -81,6 +81,29 @@ For a demo, set `present.background` to a named preset or hex color, or use `?pr
 
 After the first Canvas layout edit, the arrangement lives in `flowstage.board.json` next to the manifest. You may edit the board file directly. Read the latest file first, preserve item order and other pages, and run `flowstage check`. See `docs/manifest.md#editable-canvas-layout` for the v1 format and how automatic rows are adopted. To group screens and annotations, add a section and set each member’s `parent` to its item ID. Sections cannot nest. Use sticky notes for short review cues, text for labels, and image items for references. Commit hashed files in `flowstage-assets/` alongside the board. App-rendered boards keep their layout in the app.
 
+### How to write a variant
+
+1. Read the task and `flowstage.json`. Find the variant entry (such as `menu@2`) and its `variantOf` base. The screen keeps its seeded path. Use the exact variant number from the entry, since different screens on one iteration page can have different numbers.
+2. Branch on `Flowstage.variant`. Keep the base branch identical to its existing rendering. Plain JS can set the content during render and subscribe if it needs to handle a live change.
+
+   ```js
+   function renderHeading() {
+     heading.textContent = window.Flowstage?.variant === 2 ? 'Choose a coffee' : 'What are we brewing?';
+   }
+   renderHeading();
+   window.Flowstage?.onVariant(renderHeading);
+   ```
+
+   In React, pass the bridge value to the component at startup, or subscribe in an effect if the variant can change without a new page load.
+
+   ```jsx
+   const [variant, setVariant] = useState(() => window.Flowstage?.variant ?? null);
+   useEffect(() => window.Flowstage?.onVariant(setVariant), []);
+   return <h1>{variant === 2 ? 'Choose a coffee' : 'What are we brewing?'}</h1>;
+   ```
+
+3. Keep the original `data-fs` targets used by any flows. Run `flowstage check`. Shoot the base before and after the edit with the same device, theme, and tweaks. Compare the PNGs. Shoot the variant with `flowstage shot '#/prototype?screen=menu%402&solo=auto'` and look at it. Play the flow with the corresponding **Iteration** selected. Report what changed and the screenshot paths in the task.
+
 ## 5. Run and verify (every time)
 
 ```bash

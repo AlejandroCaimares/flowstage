@@ -130,10 +130,10 @@ export function mountGrid(root, ctx, route) {
       img.src = src;
     } else {
       box = h('div', { class: 'cv-frame', style: `width:${f.outerW}px;height:${f.outerH}px` }, f.el);
-      f.envExtra = { frozen: m.canvas?.frozen !== false };
+      f.envExtra = { frozen: m.canvas?.frozen !== false, variant: sc.variant ?? null };
       // The cell's values win over the screen's own tweaks and the panel's (that is the point of the grid).
       const tw = { ...ctx.prefs.tweaks, ...cell.tweaks };
-      f.load(ctx.url(sc.path, d, { ...cell.tweaks, ...(cell.theme ? { theme: cell.theme } : {}) }), ctx.env(d, { ...f.envExtra, tweaks: tw, ...(cell.theme ? { theme: cell.theme } : {}) }));
+      f.load(ctx.url(sc.path, d, { ...cell.tweaks, ...(cell.theme ? { theme: cell.theme } : {}) }, sc.variant), ctx.env(d, { ...f.envExtra, tweaks: tw, ...(cell.theme ? { theme: cell.theme } : {}) }));
     }
     const el = h('div', { class: 'gr-cell', title: `${title}\nDouble-click to open it in Prototype` }, box);
     el.addEventListener('dblclick', () => openCell(cell, sc));

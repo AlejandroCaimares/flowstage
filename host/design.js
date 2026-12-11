@@ -11,7 +11,7 @@
 // with a lead you drag to scrub, two equal columns and a 24 px button slot at each row's end.
 //
 // Storage: .flowstage/edits.json (dev server only). Change = {
-//   id, selector, scope: 'all' | 'screen', route, path, label, target, within, source, anchor, rect, device, theme,
+//   id, selector, scope: 'all' | 'screen', variant, route, path, label, target, within, source, anchor, rect, device, theme,
 //   author, created, updated, task?: comment id once sent,
 //   props: { 'css-property' | 'text': { from, to } }   // to may be "var(--token)"
 // }
@@ -104,14 +104,17 @@ export function createDesign(ctx) {
   }
 
   // ---------- the preview in every app on stage ----------
-  const payload = () => edits.filter(shows).map((e) => ({ id: e.id, selector: e.selector, scope: e.scope, route: e.route, props: e.props }));
+  const variantOf = (f) => f?.env?.variant ?? null;
+  const payload = () => edits.filter(shows).map((e) => ({
+    id: e.id, selector: e.selector, scope: e.scope, variant: e.variant ?? null, route: e.route, props: e.props,
+  }));
   function push() {
     const p = payload();
     return Promise.all([...ctx.live].filter((f) => f.bridge && f.iframe?.isConnected).map((f) => sendTo(f, p)));
   }
   /** Give one app the changes; its badge says how many show there. */
   function sendTo(f, p = payload()) {
-    return f.rpc('editSet', { edits: p }, 3000).then((r) => {
+    return f.rpc('editSet', { edits: p.filter((e) => e.variant === variantOf(f)) }, 3000).then((r) => {
       const L = overlayOf(f);
       if (L && r) { L.applied = r.applied || 0; paintBadge(L); }
     }).catch(() => {});
@@ -131,7 +134,7 @@ export function createDesign(ctx) {
     if (m.event === 'editTree' && tree.L === L) treeSoon();
   });
   // An app can load its own copy of the bridge (a file in its public folder). An old copy can't do Layers.
-  const BRIDGE_DESIGN = 2;
+  const BRIDGE_DESIGN = 3;
   const stale = (L) => !!(L && L.f.bridge && !((L.f.info?.design || 0) >= BRIDGE_DESIGN));
   const warned = new Set();
   function checkBridge(L) {
@@ -257,7 +260,7 @@ export function createDesign(ctx) {
   async function selectEdit(e) {
     const tryAll = async () => {
       for (const L of live()) {
-        if (!L.f.bridge) continue;
+        if (!L.f.bridge || variantOf(L.f) !== (e.variant ?? null)) continue;
         const snap = await L.f.rpc('editSelect', { selector: e.selector }, 1500).catch(() => null);
         if (snap) { select(L, snap); return true; }
       }
@@ -280,7 +283,10 @@ export function createDesign(ctx) {
   function undo() { if (!past.length) return; future.push(JSON.stringify(edits)); edits = JSON.parse(past.pop()); lastKey = null; changed(true); }
   function redo() { if (!future.length) return; past.push(JSON.stringify(edits)); edits = JSON.parse(future.pop()); lastKey = null; changed(true); }
 
-  function draftFor(s) { return edits.find((e) => e.selector === s.selector && statusOf(e) === 'draft') || null; }
+  function draftFor(s) {
+    const variant = variantOf(sel?.L.f);
+    return edits.find((e) => e.selector === s.selector && (e.variant ?? null) === variant && statusOf(e) === 'draft') || null;
+  }
   function anchorFor(L, s) {
     const a = (L.opts.anchor && L.opts.anchor()) || { view: ctx.route?.name || 'prototype' };
     return { ...a, x: Math.round(s.rect ? s.rect.x + s.rect.w / 2 : 0), y: Math.round(s.rect ? s.rect.y + s.rect.h / 2 : 0), ...(s.target ? { target: s.target } : {}) };
@@ -298,7 +304,7 @@ export function createDesign(ctx) {
     remember(isLive ? Object.keys(values).join() : null);
     let e = draftFor(s);
     if (!e) {
-      e = { id: newId('e'), selector: s.selector, scope: 'all', route: s.route, path: s.path, label: { ...s.label, layer: s.name }, target: s.target, within: s.within, source: s.source,
+      e = { id: newId('e'), selector: s.selector, scope: 'all', variant: variantOf(sel.L.f), route: s.route, path: s.path, label: { ...s.label, layer: s.name }, target: s.target, within: s.within, source: s.source,
         anchor: anchorFor(sel.L, s), rect: s.rect, device: sel.L.f.device.id, theme: ctx.prefs.theme, author: ctx.comments?.author() || null, created: new Date().toISOString(), props: {} };
       edits.push(e);
     }
@@ -340,6 +346,7 @@ export function createDesign(ctx) {
     return {
       element: labelText(e.label), layer: e.label?.layer || null, selector: e.selector, target: e.target || null, within: e.within || [], source: e.source || null,
       place: e.anchor ? placeOf(e.anchor, ctx.manifest) : null, path: e.path, scope: e.scope, device: e.device, theme: e.theme,
+      ...(e.variant != null && { variant: e.variant, screen: e.anchor?.screen }),
       changes: Object.entries(e.props).map(([prop, v]) => ({ prop, from: v.from, to: v.to, token: varName(v.to) })),
     };
   }

@@ -99,6 +99,12 @@ Whoever gets it double-clicks **Open on Mac** or **Open on Windows**. That start
 - **Viewers can play and explore, but not edit.** They use Prototype, Canvas, Flow, themes and tweaks; Record, Save as defaults and Retake are hidden.
 - **Comments in a copy** are saved in the viewer's browser. **Download my comments** in the Comments panel saves a file; send it back and run `flowstage comments import <file> --dir my-idea`. Importing the same file twice changes nothing. `--no-comments` leaves your comments out of the copy.
 
+## Pages and iterations
+
+Open **Layers** (L) on the Canvas to add, rename, drag, duplicate, or delete pages. Use the toolbar’s page switcher to move between pages, or link to one with `#/canvas?page=<id>`. The browser remembers the last page.
+
+Use **Duplicate as iteration** on a page or through the command palette for selected screens. Review the resulting screens on the Canvas or in Prototype. Pick **Iteration** in Flow to run all devices with that variant. Use `flowstage video <flow-id> [dir] --iteration 2` to record it. When you choose a final version, **Promote to base…** sends a task to your agent. After reviewing the result, **Clean up variants** points the board back to the base screens and moves dropped pages to Archive. See the [manifest guide](docs/manifest.md#pages-and-iterations).
+
 ## Present
 
 In Prototype or Flow, press `P` or click **Present**. **Frame** and **No frame** control the device chrome. **Background** offers three solids, four gradients, a custom color, and **Brand** when your project supplies one. Flowstage remembers your choice in this browser. Owners can save the displayed background as the project default. A link with `?present=1&bg=light` or `?present=1&bg=ffde59` opens with that background.

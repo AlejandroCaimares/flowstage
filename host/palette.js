@@ -1,13 +1,23 @@
 import { h } from './util.js';
 import { closeMenu } from './menu.js';
 import { restoreFrameFocus } from './frame.js';
-import { adoptLayout } from './board-core.js';
+import { canvasPageHash } from './pages-core.js';
+import { adoptLayout, openPage } from './board-core.js';
 import { sectionTitle } from './section-core.js';
 import { paletteResults, rememberPick } from './palette-core.js';
 import { whereNow } from './tweaks.js';
 
 const SEARCH = '<svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><circle cx="7" cy="7" r="4.25"/><path d="m10 10 3.5 3.5"/></svg>';
-const canvasLink = (section) => '#/canvas?' + new URLSearchParams({ section });
+const pageOf = (ctx, board = ctx.board.value()) => openPage(board, ctx.view?.paletteCanvas?.page?.() ?? ctx.prefs.canvasPage);
+
+function pages(ctx) {
+  if (ctx.manifest.canvas?.render === 'app') return [];
+  return (ctx.board.value()?.pages || [{ id: 'main', name: 'Board' }]).map((page) => ({
+    id: 'page:' + page.id, group: 'Pages', label: 'Go to page ' + page.name,
+    detail: page.archived ? 'Archive' : '',
+    run: () => ctx.go(canvasPageHash(page.id)),
+  }));
+}
 
 function screens(ctx) {
   const focus = ctx.view?.paletteCanvas?.focus;
@@ -24,10 +34,11 @@ function sections(ctx) {
   const board = ctx.board.value() ?? adoptLayout((cfg?.sections || []).map(({ title }) => ({
     section: { title, x: 0, y: 0, w: 1, h: 1 }, cards: [],
   })));
-  return (board.pages[0]?.items || []).filter((item) => item.type === 'section' && !item.hidden).map((item) => ({
+  const page = pageOf(ctx, board);
+  return (page?.items || []).filter((item) => item.type === 'section' && !item.hidden).map((item) => ({
     id: 'section:' + item.id, group: 'Sections', label: sectionTitle(item),
     run: () => {
-      const hash = canvasLink(item.id);
+      const hash = canvasPageHash(page.id, { section: item.id });
       ctx.go(hash, location.hash === hash);
     },
   }));
@@ -45,16 +56,11 @@ const plain = (text) => String(text || '').split('\n').find((line) => line.trim(
 /** Stickies and board text, by what they say. Off the Canvas, picking one opens the Canvas first. */
 function notes(ctx) {
   if (ctx.manifest.canvas?.render === 'app') return [];
-  const items = (ctx.board.value()?.pages[0]?.items || []).filter((item) => (item.type === 'sticky' || item.type === 'text') && !item.hidden && plain(item.text));
+  const page = pageOf(ctx);
+  const items = (page?.items || []).filter((item) => (item.type === 'sticky' || item.type === 'text') && !item.hidden && plain(item.text));
   return items.map((item) => ({
     id: 'note:' + item.id, group: item.type === 'sticky' ? 'Stickies' : 'Text', label: plain(item.text).slice(0, 90),
-    run: () => {
-      if (ctx.view?.paletteCanvas?.focusItem(item.id)) return;
-      ctx.go('#/canvas');
-      const until = Date.now() + 3000;
-      const tryFocus = () => { if (!ctx.view?.paletteCanvas?.focusItem(item.id) && Date.now() < until) setTimeout(tryFocus, 100); };
-      setTimeout(tryFocus, 100);
-    },
+    run: () => ctx.go(canvasPageHash(page.id, { item: item.id }), true),
   }));
 }
 
@@ -66,6 +72,7 @@ function actions(ctx, { setTool, setPresent, canPresent, hasTweaks }) {
   if (canvas) {
     add('fit', 'Fit', 'F', canvas.fit);
     if (editable) {
+      if (canvas.duplicateIteration) add('iteration', 'Duplicate as iteration', '', canvas.duplicateIteration);
       add('tidy', 'Tidy up', 'Ctrl+Alt+T', canvas.tidy);
       add('section', 'New section', '', () => setTool('section'));
       add('sticky', 'New sticky', 'N', () => setTool('sticky'));
@@ -84,7 +91,7 @@ function actions(ctx, { setTool, setPresent, canPresent, hasTweaks }) {
 }
 
 // Providers return available items with a stable id, group, label, run, and optional detail/key.
-export const paletteProviders = [screens, sections, flows, notes, actions];
+export const paletteProviders = [screens, pages, sections, flows, notes, actions];
 
 function highlighted(text, ranges = []) {
   const parts = [];
@@ -101,7 +108,7 @@ export function createPalette(ctx, tools) {
   const input = h('input', {
     type: 'text', role: 'combobox', 'aria-label': 'Search commands',
     'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': 'palette-options',
-    placeholder: 'Search screens, sections, flows, and actions', autocomplete: 'off', spellcheck: 'false',
+    placeholder: 'Search screens, pages, flows, and actions', autocomplete: 'off', spellcheck: 'false',
   });
   const list = h('div', { id: 'palette-options', class: 'palette-options', role: 'listbox', 'aria-label': 'Results' });
   const empty = h('p', { class: 'palette-empty', role: 'status', hidden: true }, 'No results');

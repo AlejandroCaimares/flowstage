@@ -25,6 +25,8 @@ import { isSignoff, signoffReport, summaryText, SIGNOFF_LABEL } from '../host/si
 import { checkGrids } from '../host/grid-core.js';
 import { BOARD_FILE } from '../host/board-core.js';
 import { readBoard, saveBoard } from './board.mjs';
+import { saveVariants } from './variants.mjs';
+import { checkVariants } from '../host/variants-core.js';
 import { BOARD_ASSETS } from '../host/annotation-core.js';
 import { boardAssetFile, checkAssets, saveAsset, SVG_CSP } from './assets.mjs';
 import { checkPresent, parseBackground } from '../host/present-background-core.js';
@@ -73,6 +75,7 @@ function checkManifest(m) {
   const errs = [], warns = [];
   if (!m || typeof m !== 'object') return { errs: ['Manifest is not an object'], warns };
   if (!m.app || (!m.app.url && !m.app.serve)) errs.push('app.url (a running dev server) or app.serve (a folder to serve) is required');
+  errs.push(...checkVariants(m.screens || []));
   const screens = new Map((m.screens || []).map((s) => [s.id, s]));
   (m.screens || []).forEach((s, i) => {
     if (!s.id) errs.push(`screens[${i}] has no id`);
@@ -341,7 +344,7 @@ async function dev(args) {
       if (gate(req, res, u)) return;
       if (!local) {
         // Guests look and comment; only this machine writes the project.
-        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes'].includes(p)) {
+        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes', '/__fs/variants'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
         }
       }
@@ -507,6 +510,14 @@ async function dev(args) {
         return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : `Covers need ${BROWSER_NAMES} (or CHROME_PATH pointing at one).` });
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
+      if (req.method === 'POST' && p === '/__fs/variants') {
+        let body;
+        try { body = JSON.parse(await readBody(req)); } catch {}
+        const comments = body?.action === 'cleanup' ? (await readComments(dir)).comments : [];
+        const { status, ...result } = saveVariants(dir, MANIFEST, body, comments);
+        res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify(result));
+      }
       if (req.method === 'POST' && p === '/__fs/screen-notes') {
         // A screen's notes, edited under its card on the Canvas. Read and replace in one server turn, atomically.
         let body;
@@ -1124,7 +1135,7 @@ function tweakDefaults(m) {
   return Object.fromEntries((m.tweaks || []).filter((t) => t.key && t.type !== 'button').map((t) => [t.key,
     t.default ?? (t.type === 'toggle' ? false : t.options && t.options.length ? first(t) : t.type === 'number' || t.type === 'range' ? t.min ?? 0 : '')]));
 }
-const shotName = (id, theme) => `${String(id).replace(/[^\w-]/g, '_')}.${String(theme).replace(/[^\w-]/g, '_')}`;
+const shotName = (id, theme) => `${String(id).replace(/[^\w@-]/g, '_')}.${String(theme).replace(/[^\w-]/g, '_')}`;
 
 /** A static file server (flowstage serve, and the pictures an export takes). Unknown paths fall back to the nearest index.html. */
 function staticServer(root) {
@@ -1621,6 +1632,7 @@ function describeContext(x) {
     lines.push(['design', c.yellow('Design changes, a preview not in the code yet. Write them into the source in its own language and styling') + c.dim(' (var(--x) = use that token; text = the copy)')]);
     for (const e of k.edits || []) {
       lines.push(['layer', `${e.layer && e.layer !== e.element ? e.layer + c.dim('  ') : ''}${e.element}${e.target ? `  [data-fs="${e.target}"]` : ''}${e.within?.length ? c.dim('  in ' + e.within.join(' › ')) : ''}${e.place ? c.dim('  · ' + e.place) : ''}`]);
+      if (e.variant != null) lines.push(['variant', `Variant ${e.variant}${e.screen ? ' · ' + e.screen : ''}`]);
       lines.push(['selector', e.selector]);
       if (e.source) lines.push(['source', `${e.source.framework}${e.source.components?.length ? ' · ' + e.source.components.map((n) => `<${n}>`).join(' in ') : ''}${e.source.file ? ' · ' + e.source.file : ''}`]);
       for (const x of e.changes || []) lines.push(['  change', `${x.prop}: ${c.dim(String(x.from))} → ${c.bold(String(x.to))}${x.token ? c.dim(`  (token ${x.token})`) : ''}`]);
@@ -1868,7 +1880,7 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       The folder this Flowstage runs from (docs/manifest.md, examples/ are in it) · its version.
   flowstage shot [#/canvas | #/flow/<id>?step=3 | url] [--out file.png] [--size 1600x1000] [--wait 5000] [--clicks x,y;x,y] [--hover selector] [--eval js]
       Screenshot the running host in headless Chrome (real time) and list console errors.
-  flowstage video <flow-id> [dir] [--out file] [--size 1920x1080] [--format mp4|webm|gif] [--speed 1] [--theme light|dark] [--background preset|hex] [--no-card] [--port <n>] [--all]
+  flowstage video <flow-id> [dir] [--out file] [--size 1920x1080] [--format mp4|webm|gif] [--speed 1] [--theme light|dark] [--iteration 2] [--background preset|hex] [--no-card] [--port <n>] [--all]
       Record a flow as a video for people who won't open Flowstage: headless Chrome plays it in Present, ffmpeg encodes it
       (mp4 with a chapter per step; gif ≤ 960 wide). Starts its own server on localhost (or --port: use a running one).
       --all: one file per flow into --out (default flowstage-videos/). No ffmpeg: a folder of frames with a player page.

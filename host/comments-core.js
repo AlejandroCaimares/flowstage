@@ -130,8 +130,8 @@ export const taskFor = (c, name) => !!c.task && (!name || c.task.to === 'agent' 
 export function hashOf(anchor) {
   const a = anchor || {};
   if (a.view === 'flow' && a.scope === 'flow') return `#/flow/${encodeURIComponent(a.flow)}`;
-  if (a.view === 'flow') return `#/flow/${encodeURIComponent(a.flow)}?step=${a.step || 0}`;
-  if (a.view === 'canvas' && a.screen) return `#/canvas?focus=${encodeURIComponent(a.screen)}`;
+  if (a.view === 'flow') return `#/flow/${encodeURIComponent(a.flow)}?` + new URLSearchParams({ step: a.step || 0, ...(a.iteration && { iteration: a.iteration }) });
+  if (a.view === 'canvas' && a.screen) return `#/canvas?focus=${encodeURIComponent(a.screen)}${a.page ? '&page=' + encodeURIComponent(a.page) : ''}`;
   if (a.screen) return `#/prototype?screen=${encodeURIComponent(a.screen)}&solo=auto`;
   return `#/prototype?app=${encodeURIComponent(a.surface || '')}&path=${encodeURIComponent(a.path || '')}`;
 }
@@ -147,7 +147,7 @@ export function placeOf(anchor, manifest) {
   if (a.view === 'flow' && a.scope === 'flow') return `Flow · ${flow ? flow.title || flow.id : a.flow}`;
   if (a.view === 'flow') {
     const st = flow && flow.steps && flow.steps[(a.step || 0) - 1];
-    return `Flow · ${flow ? flow.title || flow.id : a.flow} · step ${a.step || 0}${a.scope === 'step' && st && st.title ? ' · ' + st.title : ''}`;
+    return `Flow · ${flow ? flow.title || flow.id : a.flow} · step ${a.step || 0}${a.iteration ? ` · Variant ${a.iteration}` : ''}${a.scope === 'step' && st && st.title ? ' · ' + st.title : ''}`;
   }
   const where = screen ? screen.title || screen.id : a.screen || a.path || a.surface || 'screen';
   return `${a.view === 'canvas' ? 'Canvas' : 'Prototype'} · ${where}`;

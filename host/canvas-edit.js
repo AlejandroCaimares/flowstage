@@ -81,7 +81,7 @@ export function canvasEditor(ctx, viewport, layout) {
   function updateSection(changes, id = singleSection()?.[0].id) {
     if (!active() || !id) return;
     const before = layout.model();
-    store.commit(before, setSection(before, id, changes));
+    store.commit(before, setSection(before, id, changes, layout.pageId()));
   }
   function fitSection() {
     const id = singleSection()?.[0].id;
@@ -90,7 +90,7 @@ export function canvasEditor(ctx, viewport, layout) {
     if (box) updateSection(box, id);
   }
   function createSection(before, box, members) {
-    const result = addSection(before, box, members);
+    const result = addSection(before, box, members, layout.pageId());
     store.commit(before, result.board);
     select(new Set([result.id]));
   }
@@ -171,7 +171,7 @@ export function canvasEditor(ctx, viewport, layout) {
         const { label: _old, ...rest } = item;
         if (label !== (item.label || '')) {
           const before = layout.model();
-          store.commit(before, updateBoardItems(before, [label ? { ...rest, label } : rest]));
+          store.commit(before, updateBoardItems(before, [label ? { ...rest, label } : rest], layout.pageId()));
         }
       }
       paintConnectorTools();
@@ -202,11 +202,11 @@ export function canvasEditor(ctx, viewport, layout) {
   function updateAnnotation(item, changes) {
     if (Object.keys(changes).every((key) => item[key] === changes[key])) return;
     const before = layout.model();
-    store.commit(before, updateBoardItems(before, [{ ...item, ...changes }]));
+    store.commit(before, updateBoardItems(before, [{ ...item, ...changes }], layout.pageId()));
   }
   function addItems(items, bounds) {
     const before = layout.model();
-    const result = addAnnotations(before, items, bounds);
+    const result = addAnnotations(before, items, bounds, layout.pageId());
     store.commit(before, result.board);
     select(new Set(result.ids));
   }
@@ -231,10 +231,10 @@ export function canvasEditor(ctx, viewport, layout) {
         if (value.trim()) updateAnnotation(item, { text: value });
         else if (item.type === 'shape') {
           const { text, ...rest } = item;
-          if (text !== undefined) { const before = layout.model(); store.commit(before, updateBoardItems(before, [rest])); }
+          if (text !== undefined) { const before = layout.model(); store.commit(before, updateBoardItems(before, [rest], layout.pageId())); }
         } else {
           const before = layout.model();
-          store.commit(before, removeItems(before, new Set([item.id])));
+          store.commit(before, removeItems(before, new Set([item.id]), layout.pageId()));
           select(new Set());
         }
       }
@@ -325,7 +325,7 @@ export function canvasEditor(ctx, viewport, layout) {
     if (match) select(new Set([match[0].id]));
   }
   function moved(selected, dx, dy, before) {
-    store.commit(before, moveSelection(before, entries().map((entry) => [entry[0], layout.dropBox(entry)]), selected, dx, dy));
+    store.commit(before, moveSelection(before, entries().map((entry) => [entry[0], layout.dropBox(entry)]), selected, dx, dy, layout.pageId()));
   }
   viewport.addEventListener('dblclick', (e) => {
     // A section title can sit under another item: find it under the pointer anyway.
@@ -468,7 +468,7 @@ export function canvasEditor(ctx, viewport, layout) {
         setPlacement(null);
         ctx.renderTopbar();
         const before = layout.model();
-        const result = addAnnotations(before, [{ type: 'connector', from: g.connect.end, to: end.end, ...CONNECTOR_DEFAULTS }], [{}]);
+        const result = addAnnotations(before, [{ type: 'connector', from: g.connect.end, to: end.end, ...CONNECTOR_DEFAULTS }], [{}], layout.pageId());
         store.commit(before, result.board);
         store.release();
         selectConnector(result.ids[0]);
@@ -484,7 +484,7 @@ export function canvasEditor(ctx, viewport, layout) {
       suppressClick = true;
       if (g.resize) {
         layout.previewBox(g.entry[1], g.item);
-        if (commit && g.item.type === 'section') store.commit(g.before, setSection(g.before, g.item.id, g.resize));
+        if (commit && g.item.type === 'section') store.commit(g.before, setSection(g.before, g.item.id, g.resize, layout.pageId()));
         else if (commit) updateAnnotation(g.item, g.resize);
       } else if (g.draw && commit && g.box?.w >= MIN_SECTION_SIZE && g.box.h >= MIN_SECTION_SIZE) {
         setDrawing(false);
@@ -530,6 +530,7 @@ export function canvasEditor(ctx, viewport, layout) {
     drawing: () => drawing,
     setDrawing, setPlacement, placement: () => placement,
     selected: () => selectedScreen, panAllowed: (e) => !active() || space || e.button === 1,
+    clearSelection() { selectConnector(null); select(new Set()); },
     diskChanged() { finish(false); rename?.(false); edit?.finish(false); labelEdit?.(false); },
     onKey(e) {
       if (!active() || e.altKey) return false;
@@ -551,7 +552,7 @@ export function canvasEditor(ctx, viewport, layout) {
         if (e.key === 'Escape') { selectConnector(null); e.preventDefault(); return true; }
         if (['Delete', 'Backspace'].includes(e.key)) {
           const before = layout.model();
-          store.commit(before, removeItems(before, new Set([connector])));
+          store.commit(before, removeItems(before, new Set([connector]), layout.pageId()));
           selectConnector(null);
           e.preventDefault();
           return true;
@@ -594,7 +595,7 @@ export function canvasEditor(ctx, viewport, layout) {
           ctx.toast('Screens come from flowstage.json. Hide it instead (layers panel).');
         }
         const before = layout.model();
-        store.commit(before, removeItems(before, selection));
+        store.commit(before, removeItems(before, selection, layout.pageId()));
       } else return false;
       e.preventDefault();
       return true;

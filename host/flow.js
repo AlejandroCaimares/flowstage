@@ -2,6 +2,7 @@
 import { h, md, sleep, waitFor, fitScale } from './util.js';
 import { createFrame, scaled } from './frame.js';
 import { reorderable } from './reorder.js';
+import { variantNumbers } from './variants-core.js';
 import { menu } from './menu.js';
 
 const ACTIONS = ['goto', 'tap', 'type', 'drag', 'scroll', 'cmd', 'wait', 'tweak', 'reset', 'point'];
@@ -52,6 +53,9 @@ export function mountFlow(root, ctx, route) {
   let playAll = false;
   let token = 0;
   let flowTweaks = {};
+  const variants = variantNumbers(m.screens || []);
+  const readIteration = (p) => variants.find((n) => String(n) === p.get('iteration')) ?? null;
+  let iteration = readIteration(route.params);
   const open = new Set([flow.id]);
 
   // window.__fsFlow: the player's state for scripts that drive the host headless (flowstage video).
@@ -73,8 +77,11 @@ export function mountFlow(root, ctx, route) {
     return f.surfaces && f.surfaces.length ? f.surfaces : [{ id: 'main', path: f.start ?? m.app.start }];
   }
   function tweaksFor() { return { ...ctx.prefs.tweaks, ...flowTweaks }; }
-  function envFor(fr) { return ctx.env(fr.device, { tweaks: tweaksFor(), instant: false }); }
-  function urlFor(p, fr) { return ctx.url(p, fr.device, flowTweaks); }
+  function envFor(fr) {
+    fr.envExtra = { tweaks: tweaksFor(), instant: false, variant: iteration };
+    return ctx.env(fr.device, fr.envExtra);
+  }
+  function urlFor(p, fr) { return ctx.url(p, fr.device, flowTweaks, iteration); }
 
   let builtBare = false; // frames were built without the device body (present, frame off)
   const bareNow = () => ctx.present && ctx.prefs.presentFrame === false;
@@ -99,10 +106,10 @@ export function mountFlow(root, ctx, route) {
         resolve: (t) => (f.bridge ? f.rpc('rect', { target: t, timeout: 1500 }).then((r) => r && { x: r.x + r.w / 2, y: r.y + r.h / 2 }) : null),
         inspect: (x, y) => (f.bridge ? f.rpc('inspect', { x, y }, 1500) : null),
         where: 'Pause the flow to comment on a step.',
-        anchor: () => (still() ? { view: 'flow', flow: flow.id, step: done, surface: s.id } : null),
-        match: (c) => still() && c.anchor.view === 'flow' && !c.anchor.scope && c.anchor.flow === flow.id && (c.anchor.step || 0) === done && (c.anchor.surface || surfaces[0].id) === s.id }));
+        anchor: () => (still() ? { view: 'flow', flow: flow.id, step: done, surface: s.id, ...(iteration && { iteration }) } : null),
+        match: (c) => still() && c.anchor.view === 'flow' && !c.anchor.scope && c.anchor.flow === flow.id && (c.anchor.iteration ?? null) === iteration && (c.anchor.step || 0) === done && (c.anchor.surface || surfaces[0].id) === s.id }));
       f.screen.append(ctx.design.layer(f, { wheel: true, enabled: still, why: 'Pause the flow to design this step.', name: () => `${s.label || s.id}${done ? ` · after step ${done}` : ""}`,
-        anchor: () => ({ view: 'flow', flow: flow.id, step: done, surface: s.id }) }));
+        anchor: () => ({ view: 'flow', flow: flow.id, step: done, surface: s.id, ...(iteration && { iteration }) }) }));
       f.wrap = h('div', { class: 'surface' }, f.labelEl, f.box);
       stageRow.append(f.wrap);
       return f;
@@ -159,7 +166,7 @@ export function mountFlow(root, ctx, route) {
     flowTweaks = { ...(flow.tweaks || {}) };
     await Promise.all(frames.map(async (f, i) => {
       f.finger.reset();
-      if (f.bridge && f.info && f.info.reset && flow.reset !== 'reload') {
+      if (f.bridge && f.env?.variant === iteration && f.info?.reset && flow.reset !== 'reload') {
         f.sendEnv(envFor(f));
         const ok = await f.rpc('reset').catch(() => false);
         if (ok) return;
@@ -341,6 +348,7 @@ export function mountFlow(root, ctx, route) {
   function syncHash() {
     const q = new URLSearchParams();
     if (done) q.set('step', String(done));
+    if (iteration) q.set('iteration', String(iteration));
     ctx.setHash(`#/flow/${encodeURIComponent(flow.id)}${q.toString() ? '?' + q : ''}`);
   }
 
@@ -384,6 +392,19 @@ export function mountFlow(root, ctx, route) {
     return h('div', { class: 'seg', role: 'group', 'aria-label': 'Speed' }, ...[0.5, 1, 2].map((v) => h('button', { class: v === sp ? 'on' : '', 'aria-pressed': String(v === sp), onclick: () => { ctx.prefs.speed = v; ctx.savePrefs(); paintSide(); } }, v + '×')));
   }
 
+  function iterationPicker() {
+    if (!variants.length) return null;
+    const pick = menu({ title: 'Iteration', class: 'flow-iteration', value: iteration,
+      items: [{ value: null, label: 'Base' }, ...variants.map((n) => ({ value: n, label: `Variant ${n}` }))],
+      onPick: (value) => {
+        if (value === iteration) return;
+        iteration = value;
+        jumpTo(done);
+      } });
+    pick.setAttribute('aria-label', 'Iteration');
+    return h('div', { class: 'flow-iteration-picker' }, h('span', null, 'Iteration'), pick);
+  }
+
   function paintSide() {
     side.innerHTML = '';
     const transport = h('div', { class: 'transport' }, ...transportButtons());
@@ -391,6 +412,7 @@ export function mountFlow(root, ctx, route) {
     side.append(
       h('div', { class: 'side-head' }, h('b', null, 'Flows'), h('div', { class: 'grow' }), h('span', { class: 'muted' }, `${flows.length}`)),
       transport,
+      iterationPicker(),
       h('div', { class: 'opts' }, speedSeg(),
         tg('Finger', 'finger'),
         tg('Captions', 'captions', () => { fit(); paintCaption(); }),
@@ -462,6 +484,7 @@ export function mountFlow(root, ctx, route) {
       onclick: () => jumpTo(k + 1, { animateLast: true }) })));
     player.replaceChildren(segs, h('div', { class: 'pl-row' },
       pick,
+      ctx.present ? null : iterationPicker(),
       ctx.signoff && !ctx.present ? ctx.signoff.pill('flow', flow.id, { compact: true }) : null,
       h('div', { class: 'pl-transport' }, ...transportButtons()),
       h('div', { class: 'pl-step' },
@@ -505,7 +528,13 @@ export function mountFlow(root, ctx, route) {
       else if (e.key === 'Home') jumpTo(0);
     },
     // One step ahead (someone you follow pressed next, or is playing): play that step, with the finger. Further: jump.
-    onParams(q) { const s = Number(q.get('step') || 0); if (s === done + 1 && busy < 0 && !busyUI) next(); else if (s !== done && !busyUI) jumpTo(s); else ctx.comments.paint(); },
+    onParams(q) {
+      const s = Number(q.get('step') || 0), version = readIteration(q);
+      if (version !== iteration) { iteration = version; jumpTo(s); }
+      else if (s === done + 1 && busy < 0 && !busyUI) next();
+      else if (s !== done && !busyUI) jumpTo(s);
+      else ctx.comments.paint();
+    },
     onCommentMode(on) { if (on && playing) pause(); },
     onComments() { paintSide(); },
     /** A comment on a step or the whole flow is being opened: show the Flows panel with that flow open. */

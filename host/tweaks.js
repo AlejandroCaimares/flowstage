@@ -17,7 +17,7 @@ export function whereNow(ctx) {
   const p = r.params || new URLSearchParams();
   const m = ctx.manifest;
   const screens = m.screens || [];
-  let screen = p.get('screen') || p.get('focus') || (r.name === 'canvas' ? ctx.view?.selected?.() : null) || null;
+  let screen = (r.name === 'canvas' ? ctx.view?.selected?.() : p.get('screen')) || null;
   let path = null, surface = null;
   if (r.name === 'prototype') {
     const st = ctx.view?.mpState?.();

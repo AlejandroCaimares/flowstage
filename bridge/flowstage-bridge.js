@@ -24,12 +24,13 @@
   var commands = {};
   var targets = {};
   var tweakHandlers = [];
+  var variantHandlers = [];
   var envHandlers = [];
   var resetHandlers = [];
 
   // ---------- env: device, theme, tweaks ----------
   // The host puts the first env in the iframe's name, so it is there before the first paint.
-  var env = { device: null, theme: null, tweaks: {}, instant: false };
+  var env = { device: null, theme: null, variant: null, tweaks: {}, instant: false };
   try {
     if (typeof window.name === 'string' && window.name.indexOf('fs:') === 0) {
       env = Object.assign(env, JSON.parse(window.name.slice(3)));
@@ -51,6 +52,8 @@
     if (d.id) root.setAttribute('data-fs-device', d.id);
     if (d.kind) root.setAttribute('data-fs-kind', d.kind);
     if (env.theme) root.setAttribute('data-fs-theme', env.theme);
+    if (Number.isInteger(env.variant)) root.setAttribute('data-fs-variant', env.variant);
+    else if (root.hasAttribute('data-fs-variant')) root.removeAttribute('data-fs-variant');
     root.style.setProperty('--fs-safe-top', (d.safeTop || 0) + 'px');
     root.style.setProperty('--fs-safe-bottom', (d.safeBottom || 0) + 'px');
     root.toggleAttribute('data-fs', inFrame);
@@ -277,12 +280,16 @@
 
   var ops = {
     hello: function () {
-      return { version: VERSION, design: 2, commands: Object.keys(commands), targets: Object.keys(targets), reset: resetHandlers.length > 0, title: document.title };
+      return { version: VERSION, design: 3, commands: Object.keys(commands), targets: Object.keys(targets), reset: resetHandlers.length > 0, title: document.title };
     },
     env: function (m) {
       var before = JSON.stringify(env.tweaks || {});
+      var previousVariant = window.Flowstage.variant;
       env = Object.assign(env, m.env || {});
       applyEnv();
+      if (window.Flowstage.variant !== previousVariant) {
+        variantHandlers.forEach(function (h) { try { h(window.Flowstage.variant); } catch (e) { console.error(e); } });
+      }
       envHandlers.forEach(function (h) { try { h(env); } catch (e) { console.error(e); } });
       if (JSON.stringify(env.tweaks || {}) !== before) {
         Object.keys(env.tweaks || {}).forEach(function (k) { notifyTweak(k, env.tweaks[k]); });
@@ -996,15 +1003,18 @@
     /** True when running inside Flowstage. */
     active: inFrame,
     get env() { return env; },
+    get variant() { return Number.isInteger(env.variant) ? env.variant : null; },
     get tweaks() { return env.tweaks || {}; },
     get instant() { return !!env.instant; },
     /** A step can say {"cmd": name}. fn(args, {instant}) may be async. */
     command: function (name, fn) { commands[name] = fn; announce(); return function () { if (commands[name] === fn) delete commands[name]; }; },
     /** Name a thing on screen: an element, a () => element|{x,y,w,h}, for canvas UIs. */
     target: function (name, elOrFn) { targets[name] = elOrFn; return this; },
+    /** Called when the variant changes: fn(numberOrNull). */
+    onVariant: function (fn) { variantHandlers.push(fn); return off(variantHandlers, fn); },
     /** Called when a tweak changes: fn(key, value, allTweaks). */
     onTweak: function (fn) { tweakHandlers.push(fn); return off(tweakHandlers, fn); },
-    /** Called when device, theme or tweaks change: fn(env). */
+    /** Called when device, theme, variant or tweaks change: fn(env). */
     onEnv: function (fn) { envHandlers.push(fn); return off(envHandlers, fn); },
     /** How to put the app back at its start without a reload (makes flow jumps instant). */
     onReset: function (fn) { resetHandlers.push(fn); announce(); return off(resetHandlers, fn); },

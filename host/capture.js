@@ -27,7 +27,7 @@ export function mountCapture(root, ctx, route) {
   (async () => {
     try {
       f.painted = false;
-      await f.load(ctx.url(sc.path, d, { ...(sc.tweaks || {}), ...(over || {}) }), { ...ctx.env(d, { frozen: true, tweaks }), theme });
+      await f.load(ctx.url(sc.path, d, { ...(sc.tweaks || {}), ...(over || {}) }, sc.variant), { ...ctx.env(d, { frozen: true, tweaks, variant: sc.variant ?? null }), theme });
       // Canvas renderers say when they have drawn (Flowstage.painted()); "app.waitForPaint": true waits for it.
       if (m.app.waitForPaint) await waitFor(() => f.painted, 45000);
       await sleep(m.canvas?.settle ?? 800); // late fonts, images, map tiles

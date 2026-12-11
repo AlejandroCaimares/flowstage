@@ -44,11 +44,11 @@ function fill(s, vars) {
   return String(s).replace(/\{([\w.-]+)\}/g, (all, k) => (vars[k] !== undefined ? encodeURIComponent(String(vars[k])) : all));
 }
 
-/** The app URL for a path: "#/x", "?a=1", "/route", "page.html" or a full URL. Placeholders: {theme} {device} {kind} {<tweak key>}. */
-ctx.url = (p, device, tweaks) => {
+/** The app URL for a path: "#/x", "?a=1", "/route", "page.html" or a full URL. Placeholders: {theme} {device} {kind} {variant} {<tweak key>}. */
+ctx.url = (p, device, tweaks, variant = null) => {
   const m = ctx.manifest;
   const d = device || ctx.device();
-  const vars = { theme: ctx.prefs.theme, device: d.id, kind: d.kind, ...ctx.prefs.tweaks, ...(tweaks || {}) };
+  const vars = { theme: ctx.prefs.theme, device: d.id, kind: d.kind, variant: '', ...ctx.prefs.tweaks, ...(tweaks || {}), ...(variant != null && { variant }) };
   const path = fill(p == null ? (m.app.start ?? '') : p, vars);
   if (/^https?:\/\//.test(path)) return path;
   // Relative to the host page, so a shared copy works in any folder of any static host.
@@ -71,7 +71,7 @@ ctx.env = (device, extra) => {
   return {
     // A real device (#/device) has no drawn status bar, but its own notch and home indicator: those are its safe areas.
     device: { id: d.id, kind: d.kind, os: d.os, w: d.w, h: d.h, safeTop: d.chrome === false && !d.real ? 0 : d.safeTop || 0, safeBottom: d.chrome === false && !d.real ? 0 : d.safeBottom || 0 },
-    theme: ctx.prefs.theme, tweaks: { ...ctx.prefs.tweaks }, ...extra,
+    theme: ctx.prefs.theme, tweaks: { ...ctx.prefs.tweaks }, variant: null, ...extra,
   };
 };
 
@@ -102,6 +102,8 @@ function loadPrefs() {
     presentBackground: ctx.prefs.presentBackground ?? saved.presentBackground,
     presentFrame: saved.presentFrame ?? true, // Present mode: the device body around the app, or the app alone
     paletteRecent: saved.paletteRecent,
+    canvasLayers: ctx.prefs.canvasLayers ?? saved.canvasLayers,
+    canvasPage: ctx.prefs.canvasPage ?? saved.canvasPage,
   };
 }
 function defaultFor(t) {
@@ -578,6 +580,13 @@ function renderErrors() {
 }
 
 // ---------- boot ----------
+ctx.reloadProject = async () => {
+  if (!(await loadManifest())) return;
+  await ctx.board.refresh();
+  tweaks.rebuild();
+  mountView(route());
+};
+
 async function loadManifest() {
   const m = await (await fetch(ctx.static ? '__fs/manifest.json' : '__fs/manifest', { cache: 'no-store' })).json();
   if (m.__error) { ctx.manifest = { name: 'Flowstage', app: {}, __error: m.__error }; renderErrors(); return false; }

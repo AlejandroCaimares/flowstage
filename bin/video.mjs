@@ -1,3 +1,4 @@
+import { validVariant } from '../host/variants-core.js';
 // flowstage video: the pure parts (options, flow lookup, ffmpeg discovery, the concat list, chapters, the
 // no-ffmpeg player). No browser or child process in here, so scripts/video.test.mjs can test it all directly.
 import fs from 'node:fs';
@@ -40,6 +41,8 @@ export function videoOptions(args, { isProject = () => false, cwd = process.cwd(
   format = format || 'mp4';
   const speed = args.speed === undefined ? 1 : Number(args.speed);
   if (!(speed >= 0.25 && speed <= 8)) throw new Error(`--speed must be between 0.25 and 8 (got "${args.speed}").`);
+  const iteration = args.iteration === undefined ? null : Number(args.iteration);
+  if (iteration !== null && !validVariant(iteration)) throw new Error('--iteration must be an integer ≥ 2.');
   const theme = typeof args.theme === 'string' ? args.theme : null;
   const background = parseBackground(args.background, { bareHex: true });
   if (args.background !== undefined && !background) {
@@ -52,7 +55,7 @@ export function videoOptions(args, { isProject = () => false, cwd = process.cwd(
   if (all) out = path.resolve(cwd, outArg || 'flowstage-videos');
   else if (outArg) out = path.resolve(cwd, FORMATS.includes(extOf(outArg)) ? outArg : `${outArg}.${format}`);
   else out = flowId ? path.resolve(cwd, `${safeName(flowId)}.${format}`) : null;
-  return { flowId: flowId || null, dir, out, format, size: parseSize(args.size || '1920x1080'), speed, theme, background, card: !args['no-card'] && args.card !== false, port, all };
+  return { flowId: flowId || null, dir, out, format, size: parseSize(args.size || '1920x1080'), speed, theme, iteration, background, card: !args['no-card'] && args.card !== false, port, all };
 }
 
 /** A file name for a flow id. */

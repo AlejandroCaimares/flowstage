@@ -17,7 +17,7 @@ export function mountPrototype(root, ctx, route) {
   const surfaces = defs.map((s) => ({ ...s, current: null, tweaks: null }));
   // Every experience is selectable: a screen on a device no surface covers (a kiosk iPad, a web dashboard) gets a surface of its own.
   for (const sc of screens) {
-    if (!sc.device || sc.surface || surfaces.some((x) => x.device === sc.device)) continue;
+    if (sc.variantOf || !sc.device || sc.surface || surfaces.some((x) => x.device === sc.device)) continue;
     if (sc.device === m.defaults?.device && surfaces.some((x) => !x.device)) continue;
     const d = ctx.device(sc.device);
     surfaces.push({ id: sc.device, label: d.label, device: sc.device, path: sc.path, derived: true, current: null, tweaks: null });
@@ -44,10 +44,14 @@ export function mountPrototype(root, ctx, route) {
   // On a real device (#/device) one app fills the screen: the first of those shown.
   const shown = () => { const l = surfaces.filter((x) => shownIds.includes(x.id)); return ctx.deviceMode ? l.slice(0, 1) : l; };
 
+  function envFor(f) {
+    const { tweaks, variant } = f.surface;
+    f.envExtra = { variant: variant ?? null, ...(tweaks && { tweaks: { ...ctx.prefs.tweaks, ...tweaks } }) };
+    return ctx.env(f.device, f.envExtra);
+  }
   function loadFrame(f) {
     const s = f.surface;
-    const tw = s.tweaks ? { tweaks: { ...ctx.prefs.tweaks, ...s.tweaks } } : undefined;
-    return f.load(ctx.url(s.current, f.device, s.tweaks), ctx.env(f.device, tw));
+    return f.load(ctx.url(s.current, f.device, s.tweaks, s.variant), envFor(f));
   }
   let recording = null; // { steps: [], start: [{id, path, device}] }
   let collapsed = !!ctx.prefs.statesCollapsed;
@@ -108,7 +112,7 @@ export function mountPrototype(root, ctx, route) {
   /** The listed screen a frame shows, if its URL is one (the selected screen wins a tie: variants can share a URL). */
   function screenOf(f) {
     const now = norm(hrefOf(f));
-    const hit = (sc) => sc && norm(ctx.url(sc.path, f.device, sc.tweaks)) === now;
+    const hit = (sc) => sc && (sc.variant ?? null) === (f.surface.variant ?? null) && norm(ctx.url(sc.path, f.device, sc.tweaks, sc.variant)) === now;
     const sel = screens.find((x) => x.id === selected);
     if (hit(sel) && appOf(sel) === f.surface) return sel;
     return screens.find((sc) => appOf(sc) === f.surface && hit(sc)) || null;
@@ -330,8 +334,16 @@ export function mountPrototype(root, ctx, route) {
 
   /** Load a screen into its app. focus: show only that app. Otherwise its app joins the stage if it isn't there. */
   function openScreen(sc, { focus = false, tweaks = null } = {}) {
-    selected = sc.id;
     const s = appOf(sc);
+    // Only the selected screen runs a variant. A surface left in the comparison returns to base.
+    for (const other of surfaces) {
+      if (other === s || !other.variant) continue;
+      other.variant = null;
+      const f = frames.find((frame) => frame.surface === other);
+      if (f) loadFrame(f);
+    }
+    selected = sc.id;
+    s.variant = sc.variant ?? null;
     s.current = sc.path;
     // tweaks: values that win over the screen's own (a cell opened from the state grid).
     s.tweaks = tweaks ? { ...(sc.tweaks || {}), ...tweaks } : sc.tweaks || null;
@@ -423,11 +435,17 @@ export function mountPrototype(root, ctx, route) {
     if (sc) { openScreen(sc, { focus: want === 'auto', tweaks: tw }); if (!frames.length) build(); }
     else if (at && p.has('path')) {
       // ?app=<surface>&path=<path>: that app, in any state (comments left on a state that is not a listed screen).
-      selected = null; at.current = p.get('path'); at.tweaks = null;
+      selected = null; at.current = p.get('path'); at.tweaks = null; at.variant = null;
       shownIds = [at.id]; ctx.prefs.protoShown = shownIds; ctx.savePrefs();
       build(); paintSide();
     }
-    else { syncHash(); build(); paintSide(); }
+    else {
+      selected = null;
+      for (const s of surfaces) {
+        if (s.variant) { s.variant = null; s.current = null; s.tweaks = null; }
+      }
+      syncHash(); build(); paintSide();
+    }
   }
 
   const ro = new ResizeObserver(fit);
@@ -441,13 +459,13 @@ export function mountPrototype(root, ctx, route) {
       frames.forEach((f) => {
         f.setTheme(theme);
         if (ctx.usesKey(f.surface.current, 'theme') || !f.bridge) loadFrame(f);
-        else f.sendEnv(ctx.env(f.device));
+        else f.sendEnv(envFor(f));
       });
     },
     async onTweak(key, value, t) {
       await Promise.all(frames.map((f) => {
         if ((t && t.reload) || ctx.usesKey(f.surface.current, key) || !f.bridge) return loadFrame(f);
-        f.env = ctx.env(f.device);
+        f.env = envFor(f);
         return f.rpc('tweak', { key, value }).catch(() => {});
       }));
     },
@@ -461,7 +479,7 @@ export function mountPrototype(root, ctx, route) {
       if (want.length && want.join() !== shownIds.join() && !ctx.deviceMode) { shownIds = want; ctx.prefs.protoShown = want; ctx.savePrefs(); build(); paintSide(); }
       for (const f of frames) {
         const pth = s.paths?.[f.surfaceId];
-        if (pth != null && pth !== pathOf(f)) { f.surface.current = pth; f.navigate(ctx.url(pth, f.device, f.surface.tweaks)); }
+        if (pth != null && pth !== pathOf(f)) { f.surface.current = pth; f.navigate(ctx.url(pth, f.device, f.surface.tweaks, f.surface.variant)); }
       }
     },
     onKey(e) {
