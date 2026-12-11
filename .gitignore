@@ -9,3 +9,4 @@ flowstage-export/
 *-export.zip
 examples/*/comments.json
 .wrangler/
+!examples/*/flowstage-assets/**

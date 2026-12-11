@@ -13,6 +13,8 @@ The manifest is the deliverable reviewers read, so write it like a storyboard, n
 
 ## Canvas
 
+`canvas.sections` defines the initial rows. After the first layout edit, `flowstage.board.json` controls positions. Edit that file directly to arrange an adopted board. Preserve page and item IDs, and use the [v1 format](../../../docs/manifest.md#editable-canvas-layout). New manifest screens show up in **Unplaced** until moved, so adding a screen does not require a board-file edit.
+
 - One section per story or actor, read left to right; the happy path on top, then the other actors, then edge cases.
 - Section `note`: the device or actor ("Customer app, iPhone 16").
 - Keep each row under about 8 screens; split long stories into "part 1 / part 2" rows.

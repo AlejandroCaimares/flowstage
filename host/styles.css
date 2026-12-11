@@ -11,13 +11,30 @@
   --ok: #1fb37a;
   --danger: #e5484d;
   --arrow: #2563eb;
+  --board-section: var(--bg2);
+  --board-border: var(--line2);
+  --board-text: var(--text);
+  --board-sub: var(--sub);
+  --board-sticky: var(--accent-bg);
+  --board-yellow: #fff1aa;
+  --board-yellow-text: #3e320d;
   --radius: 8px;
   --side: 340px;
   font: 13px/1.45 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
   color: var(--text);
   -webkit-font-smoothing: antialiased;
 }
-html[data-app-theme="dark"] { --stage: #1c1c21; --arrow: #8d8dff; }
+html[data-app-theme="dark"] {
+  --stage: #1c1c21;
+  --arrow: #8d8dff;
+  --board-section: #26262c;
+  --board-border: #3a3a42;
+  --board-text: #f0f0f4;
+  --board-sub: #a0a0ac;
+  --board-sticky: #1c3766;
+  --board-yellow: #614e24;
+  --board-yellow-text: #ffedbc;
+}
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); }
 button, input, select { font: inherit; color: inherit; }
@@ -1224,3 +1241,24 @@ html.device-mode .cap-in p { font-size: 12px; display: -webkit-box; -webkit-line
 html.device-mode .cap-in { animation: dv-cap 7s ease forwards; }
 @keyframes dv-cap { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { html.device-mode .cap-in { animation: none; } }
+
+/* Board cards always share a parent. The legacy flex rows only supply their positions. */
+.cv-layout { display: contents; }
+.cv-layout[hidden], .cv-card[hidden], .cv-board-object[hidden], .cv-unplaced[hidden] { display: none; }
+.cv-board > .cv-card, .cv-board-object, .cv-unplaced { position: absolute; }
+.cv-slot { flex: none; }
+.cv-arranged { min-width: 80px; min-height: 80px; }
+.cv-editable { touch-action: none; }
+.cv-editable .cv-board { user-select: none; }
+.cv-editable .cv-card:not(.cv-locked), .cv-editable .cv-board-object:not(.cv-locked) { cursor: grab; }
+.cv-moving, .cv-moving .cv-board * { cursor: grabbing !important; }
+html.hand .cv-editable .cv-board *, html.designing .cv-editable .cv-frame { cursor: inherit; }
+.cv-board-object[data-type="section"] { border: 1px solid var(--board-border); border-radius: var(--radius); background: var(--board-section); }
+.cv-section-label { position: absolute; bottom: 100%; left: 0; padding: 0 0 6px; color: var(--board-text); font-size: 18px; font-weight: 650; width: max-content; max-width: 100%; }
+.cv-section-label .sub { display: block; font-size: 14px; font-weight: 400; color: var(--board-sub); }
+.cv-board-object[data-type="sticky"] { padding: 18px; border-radius: var(--radius); overflow: auto; overflow-wrap: anywhere; background: var(--board-sticky); color: var(--board-text); box-shadow: var(--float-shadow); }
+.cv-board-object.cv-yellow { background: var(--board-yellow); color: var(--board-yellow-text); }
+.cv-editable .cv-card.sel .cv-frame { outline-color: var(--arrow); }
+.cv-board-object.sel { outline: 3px solid var(--arrow); outline-offset: 3px; }
+.cv-unplaced { color: var(--board-sub); font-size: 18px; font-weight: 650; pointer-events: none; }
+.cv-marquee { position: absolute; border: 1px solid var(--arrow); background: color-mix(in srgb, var(--arrow) 15%, transparent); pointer-events: none; z-index: 2; }

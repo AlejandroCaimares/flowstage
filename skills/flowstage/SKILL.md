@@ -77,6 +77,8 @@ Seeded screens keep their state in memory, apart from the shared store (see the 
 Follow `references/authoring.md`: screens (one per state, with notes and links), canvas sections (one row per story or actor), flows (steps that read like a script) and tweaks. "Polish the recorded flow" is in there too.
 The user also writes to the manifest from the UI (**Record**, tweaks' **Save as defaults**): read it again before editing it.
 
+After the first Canvas layout edit, the arrangement lives in `flowstage.board.json` next to the manifest. You may edit the board file directly. Read the latest file first, preserve item order and other pages, and run `flowstage check`. See `docs/manifest.md#editable-canvas-layout` for the v1 format and how automatic rows are adopted. App-rendered boards keep their layout in the app.
+
 ## 5. Run and verify (every time)
 
 ```bash

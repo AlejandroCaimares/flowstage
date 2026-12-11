@@ -3,6 +3,7 @@ import { h, debounce } from './util.js';
 import { deviceTable } from './devices.js';
 import { mountPrototype } from './prototype.js';
 import { mountCanvas } from './canvas.js';
+import { createBoardStore } from './board-store.js';
 import { mountFlow } from './flow.js';
 import { mountCapture } from './capture.js';
 import { tweaksPanel, requestTweak } from './tweaks.js';
@@ -507,6 +508,8 @@ async function welcomeOnce() {
 async function boot() {
   if (await welcomeOnce()) return;
   if (!(await loadManifest())) return;
+  ctx.board = createBoardStore(ctx);
+  await ctx.board.refresh(true);
   tweaks = tweaksPanel(ctx, () => toggleTweaks());
   ctx.tweaksPanel = tweaks;
   $('#tweaks').append(tweaks.el);
@@ -567,12 +570,16 @@ async function boot() {
 
   if (!ctx.static) listen();
   window.addEventListener('keydown', (e) => {
-    if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || e.metaKey || e.ctrlKey) return;
+    if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;
     if (current?.name === 'device') return; // a tablet's keyboard types into the app, never a shortcut
     // A comment popover is open: letters are for it, not shortcuts (C would close it, R reload the app).
     if (document.querySelector('.cm-pop')) return;
     // Recording: Esc or Shift+R stops it (Esc must not leave present mid-take). The result sheet: no shortcuts under it.
     if (ctx.recorder?.sheetOpen()) return;
+    if (e.metaKey || e.ctrlKey) {
+      if (!ctx.present && !e.altKey && e.key.toLowerCase() === 'z') ctx.view?.onUndo?.(e);
+      return;
+    }
     if (ctx.recorder?.active()) {
       if (e.key === 'Escape' || ((e.key === 'r' || e.key === 'R') && e.shiftKey)) { e.preventDefault(); ctx.recorder.stop(); return; }
     } else if ((e.key === 'r' || e.key === 'R') && e.shiftKey && PRESENTABLE.includes(current?.name) && ctx.recorder) { e.preventDefault(); ctx.recorder.start(); return; }
@@ -617,11 +624,14 @@ function listen() {
   const es = new EventSource('__fs/events');
   es.addEventListener('manifest', async () => {
     if (!(await loadManifest())) return;
+    await ctx.board.refresh();
     tweaks.rebuild();
     // Mid-comment: the view (and the popover with it) waits until the comment is sent or closed.
     if (ctx.comments.busy()) toast('flowstage.json changed. It reloads when you finish this comment.');
     ctx.comments.afterPop(() => { mountView(route()); toast('flowstage.json reloaded'); });
   });
+  es.addEventListener('board', () => ctx.board.refresh());
+  es.addEventListener('open', () => ctx.board.refresh());
   es.addEventListener('app', () => ctx.view?.reload?.({ soft: true }));
   es.addEventListener('shots', () => ctx.view?.onShots?.());
   es.addEventListener('comments', () => ctx.comments.reload());

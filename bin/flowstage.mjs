@@ -23,6 +23,8 @@ import { desktopCmd, offerDock } from './desktop.mjs';
 import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, isSent, TASK_LABEL } from '../host/comments-core.js';
 import { isSignoff, signoffReport, summaryText, SIGNOFF_LABEL } from '../host/signoff-core.js';
 import { checkGrids } from '../host/grid-core.js';
+import { BOARD_FILE } from '../host/board-core.js';
+import { readBoard, saveBoard } from './board.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOST_DIR = path.join(ROOT, 'host');
@@ -30,6 +32,8 @@ const BRIDGE = path.join(ROOT, 'bridge', 'flowstage-bridge.js');
 const LAUNCHER_DIR = path.join(ROOT, 'launcher');
 const MANIFEST = 'flowstage.json';
 const COMMENTS = 'comments.json';
+const BOARD_ASSETS = 'flowstage-assets';
+const screenIds = (manifest) => (manifest.screens || []).map((screen) => screen.id);
 const EXPORT_MARK = '.flowstage-export';
 
 
@@ -217,13 +221,18 @@ async function dev(args) {
   };
 
   // Manifest edits reload the host; static app edits reload the frames.
-  let t1, t2;
+  let t1, t2, boardWatch;
   let commentsWrote = 0, t3;
   fs.watch(dir, (ev, name) => {
     // comments.json edited by hand or by an agent (resolving what it fixed): the host reloads its comments.
     if (name === COMMENTS) {
       if (Date.now() - commentsWrote < 500) return;
       clearTimeout(t3); t3 = setTimeout(() => broadcast('comments'), 150);
+      return;
+    }
+    if (name === BOARD_FILE) {
+      clearTimeout(boardWatch);
+      boardWatch = setTimeout(() => broadcast('board'), 100);
       return;
     }
     if (name !== MANIFEST) return;
@@ -239,7 +248,11 @@ async function dev(args) {
   const watchDir = staticDir || (manifest.app && manifest.app.watch ? path.resolve(dir, manifest.app.watch) : null);
   if (watchDir) {
     try {
-      fs.watch(watchDir, { recursive: true }, () => {
+      fs.watch(watchDir, { recursive: true }, (ev, name) => {
+        if (name && path.dirname(path.resolve(watchDir, name)) === dir) {
+          const leaf = path.basename(name);
+          if (leaf === BOARD_FILE || (leaf.startsWith('.' + BOARD_FILE + '.') && leaf.endsWith('.tmp'))) return;
+        }
         clearTimeout(t2); t2 = setTimeout(async () => { if (shooter) await shooter.clear(); broadcast('app'); coverSoon(20000); }, 150);
       });
     } catch {}
@@ -312,7 +325,7 @@ async function dev(args) {
       if (gate(req, res, u)) return;
       if (!local) {
         // Guests look and comment; only this machine writes the project.
-        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover'].includes(p)) {
+        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
         }
       }
@@ -386,6 +399,23 @@ async function dev(args) {
         }
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(m));
+      }
+      if (p === '/__fs/board' && ['GET', 'POST'].includes(req.method)) {
+        let result;
+        if (req.method === 'GET') result = { status: 200, ...readBoard(dir, screenIds(manifest)) };
+        else if (manifest.canvas?.render === 'app') result = { status: 400, errs: ['This Canvas is owned by the app.'] };
+        else {
+          let body;
+          try { body = JSON.parse(await readBody(req)); }
+          catch { body = null; }
+          if (body && (body.base === null || typeof body.base === 'string')) {
+            const { base, ...board } = body;
+            result = saveBoard(dir, screenIds(await readManifest(dir)), board, base);
+          } else result = { status: 400, errs: ['Expected a board file and its base hash.'] };
+        }
+        const { status, board, base, errs } = result;
+        res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ board, base, errs, local }));
       }
       if (p === '/__fs/bridge.js') return sendFile(res, BRIDGE);
       if (p === '/__fs/comments') {
@@ -922,6 +952,9 @@ async function check(args) {
   const dir = path.resolve(args._[1] || '.');
   const m = await readManifest(dir);
   const { errs, warns } = checkManifest(m);
+  const board = readBoard(dir, screenIds(m));
+  errs.push(...board.errs);
+  warns.push(...board.warns);
   warns.forEach((w) => console.log(c.yellow('warn  ') + w));
   errs.forEach((e) => console.log(c.red('error ') + e));
   const n = (k) => (m[k] || []).length;
@@ -1101,6 +1134,8 @@ async function exportProject(dir, opts = {}) {
   const m = await readManifest(dir);
   const { errs } = checkManifest(m);
   if (errs.length) throw new Error(`Fix ${MANIFEST} first:\n  ${errs.join('\n  ')}`);
+  const board = readBoard(dir, screenIds(m));
+  if (board.errs.length) throw new Error(board.errs.join('\n'));
 
   // The app's files: app.serve, or the static build of an app that runs from a dev server.
   const a = m.app || {};
@@ -1151,6 +1186,14 @@ async function exportProject(dir, opts = {}) {
   em.__static = true;
   em.__exported = new Date().toISOString();
   em.__check = checkManifest(em);
+  if (board.board) {
+    em.__board = true;
+    await fsp.writeFile(path.join(out, BOARD_FILE), board.text);
+  }
+  const boardAssets = path.join(dir, BOARD_ASSETS);
+  if ((await fsp.lstat(boardAssets).catch((err) => { if (err.code !== 'ENOENT') throw err; }))?.isDirectory()) {
+    await copyTree(boardAssets, path.join(out, BOARD_ASSETS));
+  }
   await fsp.writeFile(path.join(out, '__fs', 'manifest.json'), JSON.stringify(em));
 
   // Comments: the ones so far, for viewers to read and answer (--no-comments leaves them out).

@@ -1,8 +1,10 @@
 // Canvas: every screen as a frozen live frame on a pan/zoom board, notes under each, arrows from touch points.
-import { h, md, debounce } from './util.js';
+import { h, md, esc, debounce } from './util.js';
 import { createFrame } from './frame.js';
 import { mountAppBoard, CV_ICONS } from './canvas-app.js';
 import { gridHash } from './grid-core.js';
+import { adoptLayout, pruneBoard, unplacedScreens } from './board-core.js';
+import { canvasEditor } from './canvas-edit.js';
 
 export function mountCanvas(root, ctx, route) {
   const m = ctx.manifest;
@@ -31,61 +33,83 @@ export function mountCanvas(root, ctx, route) {
   const rest = screens.filter((s) => !listed.has(s.id));
   if (rest.length && cfg.sections && cfg.sections.length) sections = [...sections, { title: 'Other', screens: rest.map((s) => s.id) }];
 
-  const cards = new Map(); // id -> { el, frame, screen, mounted, holeEl }
+  const cards = new Map(); // primary card for each screen, used by manifest links and screen focus
+  const pool = new Map(); // screen id -> its cards, retained across board changes
+  const legacy = h('div', { class: 'cv-layout' });
+  board.append(legacy);
+  const rows = [];
   let n = 0;
+
+  function createCard(sc) {
+    const id = sc.id;
+    const d = ctx.device(sc.device);
+    const f = createFrame({ device: d, theme: ctx.prefs.theme, bezel: false, interactive: false, readyTimeout: m.app.readyTimeout, onEvent: (fr, msg) => { if (msg.event === 'ready') { resolveArrows(); ctx.comments.paint(); } } });
+    f.envExtra = { frozen: cfg.frozen !== false };
+    const pic = pictures ? h('div', { class: 'cv-frame cv-pic loading', style: `width:${f.outerW}px;height:${f.outerH}px` }, h('span', { class: 'cv-pic-msg' }, ctx.static ? 'Loading…' : 'Taking a picture…')) : null;
+    const frameBox = pic || h('div', { class: 'cv-frame', style: `width:${f.outerW}px;height:${f.outerH}px` }, f.el);
+    // Comment pins sit on the screen itself (device px), live or picture.
+    const pins = h('div', { class: 'cv-pins', style: `left:${f.screenOffset.x}px;top:${f.screenOffset.y}px;width:${d.w}px;height:${d.h}px` },
+      ctx.comments.layer({ w: d.w, h: d.h, device: d.id, key: 'card:' + id, shows: () => id,
+        // Named elements: asked of the live frame, or read from the picture's saved rects.
+        resolve: (t) => (pictures ? entry.rects?.[t] || null : f.bridge ? f.rpc('rect', { target: t, timeout: 1500 }).then((r) => r && { x: r.x + r.w / 2, y: r.y + r.h / 2 }) : null),
+        // What is under a new pin (live frames only; a picture keeps just x,y).
+        inspect: (x, y) => (!pictures && f.bridge ? f.rpc('inspect', { x, y }, 1500) : null),
+        epoch: () => `${picEpoch}:${pictures ? (entry.rects ? 1 : 0) : f.bridge ? 1 : 0}`,
+        anchor: () => ({ view: 'canvas', screen: id }), match: (c) => c.anchor.view !== 'flow' && c.anchor.screen === id }));
+    if (!pictures) pins.append(ctx.design.layer(f, { anchor: () => ({ view: 'canvas', screen: id }), name: () => sc.title || sc.id })); // live frames only: a picture has nothing to select
+    frameBox.append(pins);
+    const card = h('div', { class: 'cv-card', 'data-id': id, style: `width:${f.outerW}px` },
+      h('div', { class: 'cv-title' }, h('span', { class: 'n' }, sc.number ?? String(n)), h('b', null, sc.title || sc.id),
+        sc.tag ? h('span', { class: 'chip ' + (sc.tagTone || '') }, sc.tag) : null,
+        h('span', { class: 'so-slot' }), // its review status (paintSignoff)
+        // This screen across tweak values, side by side.
+        h('button', { class: 'cv-cover cv-grid', title: 'See this screen across tweak values (state grid)', onclick: (e) => { e.stopPropagation(); ctx.go(gridHash({ screen: id })); } }, 'Grid'),
+        // The picture on this project's card in the projects home.
+        !ctx.static && !ctx.guest ? (m.cover === id ? h('span', { class: 'cv-cover on', title: "This screen is the project's picture in the projects home" }, 'Cover')
+          : h('button', { class: 'cv-cover', title: 'Use this screen as the project\'s picture in the projects home', onclick: async (e) => {
+            e.stopPropagation();
+            const r = await fetch('__fs/cover', { method: 'POST', body: JSON.stringify({ screen: id }) }).then((x) => x.json()).catch(() => ({}));
+            ctx.toast(r.ok ? `“${sc.title || id}” is the cover now` : r.error || 'Could not set the cover', r.ok ? 'info' : 'error');
+          } }, 'Set as cover')) : null),
+      frameBox,
+      sc.notes ? h('div', { class: 'cv-notes', html: md(sc.notes) }) : null);
+    // Designing, a click selects layers (on the screen) and never leaves the Canvas.
+    card.addEventListener('dblclick', (e) => {
+      if (!e.target.closest('button, a') && !ctx.hand && !ctx.comments.isPinning() && !ctx.design?.isOpen()) {
+        ctx.go('#/prototype?screen=' + encodeURIComponent(id) + '&solo=auto');
+      }
+    });
+    card.addEventListener('click', () => {
+      if (ctx.design?.isOpen() || ctx.comments.isPinning() || !ctx.board.editable()) editor.pickScreen(id);
+      if (ctx.design?.isOpen() && pictures) ctx.toast('This Canvas shows pictures ("render": "image"), so there are no layers to select. Design on the Prototype or Flow tab.', 'info', 6000);
+    });
+    board.append(card);
+    const entry = { el: card, frame: f, screen: sc, mounted: false, pic };
+    if (!pool.has(id)) pool.set(id, []);
+    pool.get(id).push(entry);
+    if (!pictures) ctx.live.add(f);
+    return entry;
+  }
+
   for (const sec of sections) {
     const secEl = h('section', { class: 'cv-section' });
     if (sec.title) secEl.append(h('h2', null, sec.title, sec.note ? h('span', { class: 'sub', html: md(sec.note) }) : null));
     const row = h('div', { class: 'cv-row', style: `gap:${cfg.gap ?? 120}px` });
+    const placements = [];
     for (const id of sec.screens || []) {
       const sc = byId.get(id);
       if (!sc) continue;
       n++;
-      const d = ctx.device(sc.device);
-      const f = createFrame({ device: d, theme: ctx.prefs.theme, bezel: false, interactive: false, readyTimeout: m.app.readyTimeout, onEvent: (fr, msg) => { if (msg.event === 'ready') { resolveArrows(); ctx.comments.paint(); } } });
-      f.envExtra = { frozen: cfg.frozen !== false };
-      const pic = pictures ? h('div', { class: 'cv-frame cv-pic loading', style: `width:${f.outerW}px;height:${f.outerH}px` }, h('span', { class: 'cv-pic-msg' }, ctx.static ? 'Loading…' : 'Taking a picture…')) : null;
-      const frameBox = pic || h('div', { class: 'cv-frame', style: `width:${f.outerW}px;height:${f.outerH}px` }, f.el);
-      // Comment pins sit on the screen itself (device px), live or picture.
-      const pins = h('div', { class: 'cv-pins', style: `left:${f.screenOffset.x}px;top:${f.screenOffset.y}px;width:${d.w}px;height:${d.h}px` },
-        ctx.comments.layer({ w: d.w, h: d.h, device: d.id, key: 'card:' + id, shows: () => id,
-          // Named elements: asked of the live frame, or read from the picture's saved rects.
-          resolve: (t) => (pictures ? cards.get(id)?.rects?.[t] || null : f.bridge ? f.rpc('rect', { target: t, timeout: 1500 }).then((r) => r && { x: r.x + r.w / 2, y: r.y + r.h / 2 }) : null),
-          // What is under a new pin (live frames only; a picture keeps just x,y).
-          inspect: (x, y) => (!pictures && f.bridge ? f.rpc('inspect', { x, y }, 1500) : null),
-          epoch: () => `${picEpoch}:${pictures ? (cards.get(id)?.rects ? 1 : 0) : f.bridge ? 1 : 0}`,
-          anchor: () => ({ view: 'canvas', screen: id }), match: (c) => c.anchor.view !== 'flow' && c.anchor.screen === id }));
-      if (!pictures) pins.append(ctx.design.layer(f, { anchor: () => ({ view: 'canvas', screen: id }), name: () => sc.title || sc.id })); // live frames only: a picture has nothing to select
-      frameBox.append(pins);
-      const card = h('div', { class: 'cv-card', 'data-id': id, style: `width:${f.outerW}px` },
-        h('div', { class: 'cv-title' }, h('span', { class: 'n' }, sc.number ?? String(n)), h('b', null, sc.title || sc.id),
-          sc.tag ? h('span', { class: 'chip ' + (sc.tagTone || '') }, sc.tag) : null,
-          h('span', { class: 'so-slot' }), // its review status (paintSignoff)
-          // This screen across tweak values, side by side.
-          h('button', { class: 'cv-cover cv-grid', title: 'See this screen across tweak values (state grid)', onclick: (e) => { e.stopPropagation(); ctx.go(gridHash({ screen: id })); } }, 'Grid'),
-          // The picture on this project's card in the projects home.
-          !ctx.static && !ctx.guest ? (m.cover === id ? h('span', { class: 'cv-cover on', title: "This screen is the project's picture in the projects home" }, 'Cover')
-            : h('button', { class: 'cv-cover', title: 'Use this screen as the project\'s picture in the projects home', onclick: async (e) => {
-              e.stopPropagation();
-              const r = await fetch('__fs/cover', { method: 'POST', body: JSON.stringify({ screen: id }) }).then((x) => x.json()).catch(() => ({}));
-              ctx.toast(r.ok ? `“${sc.title || id}” is the cover now` : r.error || 'Could not set the cover', r.ok ? 'info' : 'error');
-            } }, 'Set as cover')) : null),
-        frameBox,
-        sc.notes ? h('div', { class: 'cv-notes', html: md(sc.notes) }) : null);
-      // Designing, a click selects layers (on the screen) and never leaves the Canvas.
-      card.addEventListener('dblclick', () => ctx.hand || ctx.comments.isPinning() || ctx.design?.isOpen() || ctx.go('#/prototype?screen=' + encodeURIComponent(id) + '&solo=auto'));
-      card.addEventListener('click', () => {
-        select(id);
-        if (ctx.design?.isOpen() && pictures) ctx.toast('This Canvas shows pictures ("render": "image"), so there are no layers to select. Design on the Prototype or Flow tab.', 'info', 6000);
-      });
-      row.append(card);
-      cards.set(id, { el: card, frame: f, screen: sc, mounted: false, pic });
-      if (!pictures) ctx.live.add(f);
+      const entry = createCard(sc);
+      const slot = h('div', { class: 'cv-slot', style: `width:${entry.frame.outerW}px`, 'aria-hidden': 'true' });
+      row.append(slot);
+      placements.push({ slot, entry });
     }
     secEl.append(row);
-    board.append(secEl);
+    legacy.append(secEl);
+    rows.push({ sec, row, placements });
   }
-  if (!cards.size) board.append(h('div', { class: 'cv-empty' }, h('b', null, 'No screens yet'), h('p', null, 'Add "screens" to flowstage.json. Each one is a URL that opens the app in one state; the canvas lays them out in rows ("canvas.sections").')));
+  if (!n) legacy.append(h('div', { class: 'cv-empty' }, h('b', null, 'No screens yet'), h('p', null, 'Add "screens" to flowstage.json. Each one is a URL that opens the app in one state; the canvas lays them out in rows ("canvas.sections").')));
   board.classList.toggle('no-notes', !showNotes());
 
   // ---------- pan / zoom ----------
@@ -94,6 +118,169 @@ export function mountCanvas(root, ctx, route) {
   const p = route.params;
   if (p.has('z')) { z = +p.get('z'); tx = +(p.get('x') || 0); ty = +(p.get('y') || 0); }
   else if (saved) ({ z, tx, ty } = saved);
+
+  let activeCards = [];
+  let entries = [];
+  let autoBoard;
+  let savedLayout = false;
+  const decorations = new Map();
+  const unplacedLabel = h('div', { class: 'cv-unplaced', hidden: true }, 'Unplaced');
+  board.append(unplacedLabel);
+
+  function position(el, x, y) {
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+  }
+
+  // The slots reproduce the original flex layout. The live cards are siblings
+  // of the layout from the start and use those measurements until first edit.
+  function layoutAuto() {
+    const placements = rows.flatMap((row) => row.placements);
+    const heights = placements.map(({ entry }) => rel(entry.el).h);
+    const cssPixel = (v) => Math.round(v * 64) / 64;
+    placements.forEach(({ slot }, i) => { slot.style.height = cssPixel(heights[i]) + 'px'; });
+    const measured = rows.map(({ sec, row, placements }) => {
+      const r = rel(row);
+      const cards = placements.map(({ slot, entry }) => {
+        const bounds = rel(slot);
+        position(entry.el, cssPixel(bounds.x), cssPixel(bounds.y));
+        return { screen: entry.screen.id, x: bounds.x, y: bounds.y };
+      });
+      const width = placements.length ? rel(placements.at(-1).slot).x + placements.at(-1).entry.frame.outerW - r.x : 0;
+      return {
+        section: cfg.sections?.length ? { x: r.x - 20, y: r.y - 20, w: width + 40, h: r.h + 40, title: sec.title, note: sec.note } : null,
+        cards,
+      };
+    });
+    autoBoard = adoptLayout(measured);
+    const items = autoBoard.pages[0].items.filter((item) => item.type === 'screen');
+    entries = placements.map(({ entry }, i) => [items[i], entry.el]);
+    activeCards = placements.map(({ entry }) => entry);
+  }
+
+  function decoration(item) {
+    let el = decorations.get(item.id);
+    if (el && el.dataset.type !== item.type) { el.remove(); el = null; }
+    if (!el) {
+      el = h('div', { class: 'cv-board-object', 'data-type': item.type });
+      board.append(el);
+      decorations.set(item.id, el);
+    }
+    el.style.width = item.w + 'px';
+    el.style.height = item.h + 'px';
+    if (item.type === 'section') {
+      const label = item.title || item.note ? h('div', { class: 'cv-section-label' }, item.title ? h('span', { html: esc(item.title) }) : null,
+        item.note ? h('span', { class: 'sub', html: md(item.note) }) : null) : null;
+      el.replaceChildren(...(label ? [label] : []));
+    } else {
+      el.replaceChildren(h('div', { html: md(item.text || '') }));
+      el.classList.toggle('cv-yellow', item.color === 'yellow');
+    }
+    return el;
+  }
+
+  function renderLayout() {
+    const value = ctx.board.value();
+    savedLayout = !!value;
+    legacy.hidden = savedLayout;
+    board.classList.toggle('cv-arranged', savedLayout);
+    viewport.classList.toggle('cv-editable', ctx.board.editable());
+    const allCards = [...pool.values()].flat();
+    for (const entry of allCards) {
+      entry.el.hidden = true;
+      entry.el.style.zIndex = '';
+      delete entry.el.dataset.boardId;
+    }
+    unplacedLabel.hidden = true;
+    if (!value) {
+      for (const row of rows) for (const { entry } of row.placements) entry.el.hidden = false;
+      layoutAuto();
+      cards.clear();
+      for (const entry of activeCards) cards.set(entry.screen.id, entry);
+    } else {
+      const data = pruneBoard(value, byId.keys());
+      const sizes = new Map(screens.map((sc) => [sc.id, pool.get(sc.id)[0].frame.outerW]));
+      const unplaced = unplacedScreens(data, sizes, Math.max(40, cfg.gap ?? 120));
+      const items = [...data.pages[0].items, ...unplaced];
+      const added = new Set();
+      const counts = new Map();
+      entries = [];
+      activeCards = [];
+      cards.clear();
+      const ranks = new Map([...items].sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).map((item, i) => [item.id, i]));
+      for (const item of items) {
+        let el;
+        if (item.type === 'screen') {
+          const nth = counts.get(item.screen) || 0;
+          const entry = pool.get(item.screen)[nth] || createCard(byId.get(item.screen));
+          counts.set(item.screen, nth + 1);
+          el = entry.el;
+          if (!item.hidden) {
+            activeCards.push(entry);
+            if (!cards.has(item.screen)) cards.set(item.screen, entry);
+          }
+        } else {
+          el = decoration(item);
+          added.add(item.id);
+        }
+        el.hidden = !!item.hidden;
+        const rank = ranks.get(item.id);
+        el.style.zIndex = item.type === 'section' ? rank : items.length + rank;
+        position(el, item.x, item.y);
+        entries.push([item, el]);
+      }
+      if (unplaced.length) {
+        const first = unplaced[0];
+        unplacedLabel.hidden = false;
+        position(unplacedLabel, first.x, first.y - 36);
+      }
+      for (const [id, el] of decorations) {
+        if (!added.has(id)) { el.remove(); decorations.delete(id); }
+      }
+      // Links are drawn above all board objects, as in the automatic layout.
+      svg.style.zIndex = 2 * items.length + 1;
+    }
+    if (!value) {
+      for (const el of decorations.values()) el.remove();
+      decorations.clear();
+      svg.style.zIndex = '';
+    }
+    for (const [item, el] of entries) {
+      el.dataset.boardId = item.id;
+      el.classList.toggle('cv-locked', !!item.locked);
+    }
+    sizeBoard();
+  }
+
+  function sizeBoard() {
+    if (!savedLayout) {
+      board.style.width = board.style.height = '';
+      return { left: 0, top: 0, w: board.scrollWidth, h: board.scrollHeight };
+    }
+    let left = 0, top = 0, right = 80, bottom = 80;
+    for (const [item, el] of entries) {
+      if (item.hidden) continue;
+      const label = el.querySelector('.cv-section-label');
+      left = Math.min(left, item.x - 20);
+      top = Math.min(top, item.y - (label?.offsetHeight || 36) - 4);
+      right = Math.max(right, item.x + el.offsetWidth + 40);
+      bottom = Math.max(bottom, item.y + el.offsetHeight + 40);
+    }
+    board.style.width = right + 'px';
+    board.style.height = bottom + 'px';
+    return { left, top, w: right - left, h: bottom - top };
+  }
+
+  let moveFrame = 0;
+  const editor = canvasEditor(ctx, viewport, {
+    entries: () => entries,
+    model: () => ctx.board.value() ? pruneBoard(ctx.board.value(), byId.keys()) : autoBoard,
+    zoom: () => z,
+    moving() {
+      if (moveFrame) return;
+      moveFrame = requestAnimationFrame(() => { moveFrame = 0; drawArrows(); mountVisible(); });
+    },
+  });
 
   function apply() {
     board.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
@@ -108,9 +295,10 @@ export function mountCanvas(root, ctx, route) {
   }
   function fit() {
     const W = viewport.clientWidth, H = viewport.clientHeight;
-    const bw = board.scrollWidth, bh = board.scrollHeight;
-    z = Math.min(1, (W - 80) / bw, (H - 80) / bh);
-    tx = (W - bw * z) / 2; ty = Math.max(40, (H - bh * z) / 2); apply();
+    const { left, top, w, h } = sizeBoard();
+    z = Math.min(1, (W - 80) / w, (H - 80) / h);
+    if (savedLayout) z = Math.max(.05, z);
+    tx = (W - w * z) / 2 - left * z; ty = Math.max(40, (H - h * z) / 2) - top * z; apply();
   }
   function focus(id) {
     const c = cards.get(id); if (!c) return;
@@ -118,7 +306,7 @@ export function mountCanvas(root, ctx, route) {
     const r = rel(c.el);
     z = Math.min(1, (H - 120) / r.h, (W - 120) / r.w);
     tx = W / 2 - (r.x + r.w / 2) * z; ty = H / 2 - (r.y + r.h / 2) * z; apply();
-    select(id);
+    editor.pickScreen(id);
   }
   viewport.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -128,7 +316,7 @@ export function mountCanvas(root, ctx, route) {
   }, { passive: false });
   let drag = null;
   viewport.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 && e.button !== 1) return;
+    if (!editor.panAllowed(e) || (e.button !== 0 && e.button !== 1)) return;
     drag = { x: e.clientX, y: e.clientY, tx, ty, moved: false, id: e.pointerId };
   });
   viewport.addEventListener('pointermove', (e) => {
@@ -138,13 +326,19 @@ export function mountCanvas(root, ctx, route) {
     if (!drag.moved) return;
     tx = drag.tx + dx; ty = drag.ty + dy; apply();
   });
-  viewport.addEventListener('pointerup', () => { viewport.classList.remove('panning'); setTimeout(() => (drag = null), 0); });
+  function stopPan() {
+    viewport.classList.remove('panning');
+    const prior = drag;
+    setTimeout(() => { if (drag === prior) drag = null; }, 0);
+  }
+  viewport.addEventListener('pointerup', stopPan);
+  viewport.addEventListener('pointercancel', stopPan);
   viewport.addEventListener('click', (e) => { if (drag && drag.moved) e.stopPropagation(); }, true);
 
   // ---------- lazy frames ----------
   const mountVisible = debounce(() => {
     const vr = viewport.getBoundingClientRect();
-    for (const c of cards.values()) {
+    for (const c of activeCards) {
       if (c.mounted) continue;
       const r = c.el.getBoundingClientRect();
       if (r.right > vr.left - 200 && r.left < vr.right + 200 && r.bottom > vr.top - 200 && r.top < vr.bottom + 200) {
@@ -210,7 +404,8 @@ export function mountCanvas(root, ctx, route) {
     svg.innerHTML = '';
     if (!showArrows()) return;
     const NS = 'http://www.w3.org/2000/svg';
-    const bw = board.scrollWidth, bh = board.scrollHeight;
+    const bw = savedLayout ? board.offsetWidth : board.scrollWidth;
+    const bh = savedLayout ? board.offsetHeight : board.scrollHeight;
     svg.setAttribute('width', bw); svg.setAttribute('height', bh);
     svg.innerHTML = `<defs><marker id="cv-head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--arrow)"/></marker></defs>`;
     for (const [id, c] of cards) {
@@ -247,7 +442,7 @@ export function mountCanvas(root, ctx, route) {
           const gapX = dir === 'h' ? (ex > sx ? (fr.x + fr.w + ex) / 2 : (fr.x + ex) / 2) : (sx + ex) / 2;
           const mx = gapX, my = dir === 'h' ? ey - 22 : (sy + ey) / 2;
           const g = document.createElementNS(NS, 'g');
-          g.innerHTML = `<foreignObject x="${mx - 110}" y="${my - 16}" width="220" height="40"><div xmlns="http://www.w3.org/1999/xhtml" class="cv-label"><span>${l.label.replace(/</g, '&lt;')}</span></div></foreignObject>`;
+          g.innerHTML = `<foreignObject x="${mx - 110}" y="${my - 16}" width="220" height="40"><div xmlns="http://www.w3.org/1999/xhtml" class="cv-label"><span>${esc(l.label)}</span></div></foreignObject>`;
           svg.append(g);
         }
       });
@@ -255,18 +450,12 @@ export function mountCanvas(root, ctx, route) {
   }
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-  // ---------- select ----------
-  let sel = null;
-  function select(id) {
-    if (sel) cards.get(sel)?.el.classList.remove('sel');
-    sel = id; cards.get(id)?.el.classList.add('sel');
-  }
-
   // ---------- review status: a pill on each card, the summary in the tool bar narrows the board to one status ----------
   const soSummary = h('span', { class: 'so-slot so-tools' });
   function paintSignoff() {
     if (!ctx.signoff) return;
-    for (const [id, c] of cards) {
+    for (const c of activeCards) {
+      const id = c.screen.id;
       c.el.querySelector('.cv-title > .so-slot')?.replaceChildren(ctx.signoff.pill('screen', id));
       c.el.classList.toggle('so-dim', !ctx.signoff.matches('screen', id));
     }
@@ -296,11 +485,13 @@ export function mountCanvas(root, ctx, route) {
       pictures && !ctx.static && !ctx.guest ? h('button', { class: 'tb-btn', 'data-tb': 'Retake pictures', 'aria-label': 'Retake pictures', html: CV_ICONS.retake, onclick: () => fetch('__fs/shots/clear', { method: 'POST' }) }) : null,
       h('span', { class: 'sep' }),
       soSummary,
-      h('span', { class: 'muted cv-hint', title: 'Double-click a screen to open it in Prototype' }, `${cards.size} screens`),
-      h('span', { class: 'muted cv-hint-ds' }, `${cards.size} screens · click a layer to design it`)));
+      h('span', { class: 'muted cv-hint', title: 'Double-click a screen to open it in Prototype' }, `${screens.length} screens`),
+      h('span', { class: 'muted cv-hint-ds' }, `${screens.length} screens · click a layer to design it`)));
 
-  paintSignoff();
   apply();
+  renderLayout();
+  paintSignoff();
+  if (!savedLayout) layoutAuto();
   requestAnimationFrame(() => {
     if (p.has('focus')) focus(p.get('focus'));
     else if (!p.has('z') && !saved) fit();
@@ -308,26 +499,51 @@ export function mountCanvas(root, ctx, route) {
     mountVisible();
   });
   // Notes and fonts settle after first paint; arrows follow layout.
-  const ro = new ResizeObserver(debounce(drawArrows, 100));
+  const ro = new ResizeObserver(() => {
+    if (savedLayout) sizeBoard();
+    else layoutAuto();
+    drawArrows();
+    mountVisible();
+  });
   ro.observe(board);
+  for (const list of pool.values()) for (const c of list) ro.observe(c.el);
 
-  const reloadAll = () => { resolved.clear(); picEpoch++; for (const c of cards.values()) { c.mounted = false; } mountVisible(); };
+  const reloadAll = () => { resolved.clear(); picEpoch++; for (const c of activeCards) { c.mounted = false; } mountVisible(); };
 
   return {
-    unmount() { ro.disconnect(); for (const c of cards.values()) c.frame.destroy(); },
+    unmount() {
+      editor.unmount();
+      ro.disconnect();
+      cancelAnimationFrame(moveFrame);
+      mountVisible.cancel();
+      resolveArrows.cancel();
+      for (const list of pool.values()) for (const c of list) c.frame.destroy();
+    },
     reload: reloadAll,
     onTheme(theme) { for (const c of cards.values()) c.frame.setTheme(theme); reloadAll(); },
     onShots: reloadAll,
     onComments: paintSignoff,
+    onBoard(source) {
+      if (source === 'disk') editor.diskChanged();
+      renderLayout();
+      paintSignoff();
+      editor.paint();
+      drawArrows();
+      mountVisible();
+      ctx.comments.rescale();
+      ctx.design.rescale();
+    },
+    onUndo: editor.onUndo,
     onTweak() { reloadAll(); },
     onKey(e) {
+      if (editor.onKey(e)) return;
       if (e.key === 'f' || e.key === 'F') fit();
       else if (e.key === '-') zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
       else if (e.key === '=' || e.key === '+') zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
     },
     onParams(q) { if (q.get('focus')) focus(q.get('focus')); },
     /** The screen picked on the board (a tweak request says which screen was showing). */
-    selected: () => sel,
+    selected: editor.selected,
     // Multiplayer: the camera as the board point in the middle of the window, and the zoom.
     mpState: () => ({ cx: Math.round((viewport.clientWidth / 2 - tx) / z), cy: Math.round((viewport.clientHeight / 2 - ty) / z), z: Math.round(z * 1000) / 1000 }),
     mpApply(s) { if (!s || s.z == null) return; z = s.z; tx = viewport.clientWidth / 2 - s.cx * z; ty = viewport.clientHeight / 2 - s.cy * z; apply(); },

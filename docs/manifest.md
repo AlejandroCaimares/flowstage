@@ -145,11 +145,38 @@ All of them take `key`, `label`, `group` (a section heading), `help` and `reload
             "gap": 120, "frozen": true }
 ```
 
-Each section is a row. Screens not listed go into a last "Other" row. `frozen` (default true) turns off CSS transitions and animations in canvas frames.
+Each section starts as a row. Screens not listed go into a last "Other" row. On the first layout edit, Flowstage saves the current arrangement to `flowstage.board.json` next to the manifest. See [Editable Canvas layout](#editable-canvas-layout). `frozen` (default true) turns off CSS transitions and animations in canvas frames.
 
 `"render": "image"` shows a picture of each screen instead of a live app. The server photographs each one once in a headless Chromium browser (Chrome, Edge, Brave, Vivaldi or Chromium, found automatically on macOS, Windows and Linux; `CHROME_PATH` to point at another), caches the PNG in `.flowstage/shots/` next to the manifest, and the board pans smoothly however heavy the app is. Use it for canvas renderers (Compose/wasm, Flutter web) and big SPAs: Chrome keeps only about 16 WebGL contexts, so a board of live wasm apps goes blank screen by screen. Double-click still opens the live app. **Retake** in the canvas toolbar takes them all again; so does a change under `serve` or `app.watch`. `settle` (ms, default 800) waits after load before the picture (late fonts, map tiles); `concurrency` (default 3) is how many are taken at once. Add `.flowstage/` to `.gitignore`.
 
 `"render": "app"` with `"path": "#…"` hands the whole Canvas tab to the app: one live frame at the size of the stage, loading `path` (resolved like a screen's path). Use it when the app already draws its own board of every screen in one instance (a Compose/Flutter canvas): live, smooth, one app running. The app owns pan, zoom and layout; Flowstage keeps the header, Tweaks, theme and an **Arrows · Notes** toolbar, which reach the app as the tweaks `canvasArrows` / `canvasNotes` (true/false). The **F** key sends the command `boardFit`. To open a screen in Prototype on double-click, the app calls `Flowstage.emit('open', { screen: '<screen id>' })` (add `version: n` to try the id `v<n>-<screen>` first). `sections`, `notes` and `links` in the manifest are not drawn in this mode, but Prototype and Flow still use them.
+
+### Editable Canvas layout
+
+On the local Canvas, use the cursor tool to click a card, Shift-click another card, or drag from empty space to select several items. Drag the selection or nudge it with the arrow keys (hold Shift for 10 px). Use the hand tool (H), Space-drag, middle-button drag, or the trackpad to pan. Escape clears the selection. Delete or Backspace removes selected sections and stickies. Screens are defined in the manifest. Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z undo and redo up to 100 board edits in the current browser session. Design mode uses the same keys for its own undo history while it is open.
+
+Before the first layout edit, the Canvas uses the manifest rows and there is no board file. The first edit adopts the current card positions and converts each explicit manifest row, including **Other**, into a section. Screens added to the manifest later appear under **Unplaced** to the right of the arrangement. Moving an unplaced screen adds it to the file. Removed screens are skipped, flagged by `flowstage check`, and cleaned up on the next save. Notes, comment pins, review pills and manifest arrows travel with the cards.
+
+Commit `flowstage.board.json` next to `flowstage.json`. It is plain JSON and can be edited directly. Save your changes while Flowstage is running to refresh open canvases in place. The browser saves completed edits after 400 ms of inactivity. If a disk change conflicts with a pending edit, Flowstage reloads the disk version and shows a message. Guests and shared copies can view the arranged Canvas. Export and publish include the file and the project's `flowstage-assets/` directory. With `canvas.render: "app"`, the app controls the board and ignores this layout.
+
+```json
+{
+  "version": 1,
+  "pages": [
+    {
+      "id": "main",
+      "name": "Board",
+      "items": [
+        {"id":"s-menu","type":"screen","x":0,"y":0,"screen":"menu","parent":"sec-1"},
+        {"id":"sec-1","type":"section","x":-40,"y":-80,"w":1400,"h":980,"title":"Order a drink"},
+        {"id":"st-1","type":"sticky","x":1500,"y":0,"w":240,"h":240,"text":"Check copy","color":"yellow"}
+      ]
+    }
+  ]
+}
+```
+
+Page IDs are unique, and item IDs are unique across all pages. The Canvas opens the first page. The editor preserves other pages. Item coordinates are integer board pixels at 100% zoom and can be negative. Screen items take their size from their device. Sections and stickies have positive integer dimensions. Sections can have a `title` and a Markdown `note`. Stickies added by hand can contain Markdown `text` and use `color: "yellow"`. All items support optional `z` (draw order within their layer), `parent` (a section ID on the same page), `locked`, `hidden` and `name`. In this version, moving a section moves the frame. Section membership is saved separately. Flowstage keeps item order, appends new items and writes one item per line to make moves easy to review in Git.
 
 ## grids
 
