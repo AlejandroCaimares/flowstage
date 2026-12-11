@@ -299,6 +299,14 @@ async function dev(args) {
       const u = new URL(req.url, 'http://x');
       const p = u.pathname;
       const local = isLocal(req);
+      // A web page on another site can make the browser POST to localhost (it can't read the answer, but the write
+      // still lands: switching the network on, saving tweaks, flows, grids). Browsers always send Origin on a
+      // cross-site POST; Flowstage's own pages send their own origin, and the CLI sends none.
+      if (req.method === 'POST' && req.headers.origin) { // "null" (a sandboxed frame) is refused too
+        let same = false;
+        try { const o = new URL(req.headers.origin).host; same = o === req.headers.host || o === String(req.headers['x-forwarded-host'] || '').split(',')[0].trim(); } catch {} // a tunnel may forward its public host
+        if (!same) { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Cross-site request refused.'); }
+      }
       if (gate(req, res, u)) return;
       if (!local) {
         // Guests look and comment; only this machine writes the project.
