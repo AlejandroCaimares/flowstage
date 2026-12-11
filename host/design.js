@@ -19,6 +19,7 @@ import { h, debounce } from './util.js';
 import { onAnyReady, onAnyEvent } from './frame.js';
 import { newId, placeOf, hashOf } from './comments-core.js';
 import { I } from './design-icons.js';
+import { LAYER_PROPS } from './tweak-requests.js';
 
 const varName = (v) => { const m = /^\s*var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)\s*$/.exec(String(v || '')); return m ? m[1] : null; };
 const short = (name) => String(name).replace(/^--/, '');
@@ -737,6 +738,7 @@ export function createDesign(ctx) {
       h('div', { class: 'ds-lh-text' }, h('b', null, s.name || tagName(s.label)),
         h('span', null, [s.label.tag, src?.components?.[0] ? `<${src.components[0]}>` : null, src?.file ? src.file.split('/').slice(-2).join('/') : null].filter(Boolean).join(' · '))),
 ));
+    out.push(tweakIt(s, isText));
 
     // Auto layout / Layout
     const layoutRows = [];
@@ -858,6 +860,29 @@ export function createDesign(ctx) {
     const mine = edits.filter((e) => e.selector === s.selector);
     if (mine.length) out.push(section('Changes to this layer', [changesList(mine, true)]));
     return out;
+  }
+
+  // ---------- make this a tweak ----------
+  /** One click asks the agent to put this layer's text, color or visibility in the Tweaks panel (a task, like Send). */
+  function tweakIt(s, isText) {
+    if (!ctx.requestTweak) return null;
+    // A filled layer (a button) is its fill and its text; a text layer is its text color.
+    const bg = s.styles?.['background-color'], fg = s.styles?.color;
+    const color = clear(bg) ? `text ${fg}` : `fill ${bg} · text ${fg}`;
+    const ask = async (prop) => {
+      await ctx.requestTweak({
+        request: 'layer', prop, type: LAYER_PROPS[prop].type, device: sel.L.f.device.id, anchor: anchorFor(sel.L, s),
+        layer: { target: s.target, tag: s.label?.tag, text: s.text, selector: s.selector, within: s.within, source: s.source, rect: s.rect, path: s.path, color },
+      });
+    };
+    const chip = (prop, label, title) => h('button', { class: 'ds-tw-chip', title, onclick: () => ask(prop) }, label);
+    return h('div', { class: 'ds-tweakit', title: 'Ask your agent to add a tweak for this layer' },
+      h('span', { class: 'ds-tw-lead', html: I.token }), h('span', { class: 'ds-tw-q' }, 'Make this a tweak'),
+      h('div', { class: 'ds-tw-chips' },
+        isText ? chip('text', 'Text', 'A text tweak for what this says (long text, other copy, another language)') : null,
+        chip('color', 'Color', 'A color tweak for this layer’s color'),
+        chip('visibility', 'Show / hide', 'A toggle that shows or hides this layer'),
+        chip('auto', 'Agent picks', 'Let the agent decide what about this layer is worth a tweak')));
   }
 
   function textField() {

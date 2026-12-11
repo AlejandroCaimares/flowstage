@@ -41,6 +41,10 @@ Work it like any task (`task start` → code → `shot` → `task done`), and:
 4. The change was made on one layer. If it's a shared component, change that component's style or add a variant, as fits the code; ask (`task ask`) when it's unclear whether every instance should change.
 5. While the task is open the person still sees the preview. Once you mark it **done**, the preview for those changes turns off and they see your code, so `flowstage shot` (which never shows previews) is what they'll see: check it matches the changes before `task done`.
 
+## Tweak requests
+
+**+ Add tweak**, **Suggest** (Tweaks panel) and **Make this a tweak** (Design mode) send tasks with `context.kind: "tweak"`. Work them like any task; the steps for adding, wiring and checking a tweak are in `authoring.md` (Tweak requests). A `suggest` task is answered with a list in `task done`, not with code.
+
 ## Listening ("listen for my comments")
 
 When the user says **"listen for my comments"** (or "watch for my comments", "I'll send you comments"), or after going through them if they want to keep going:

@@ -310,6 +310,33 @@ html[data-app-theme="dark"] .cv-notes b { color: #fff; }
 .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
 .switch.on { background: var(--accent); }
 .switch.on::after { transform: translateX(14px); }
+/* Asking the agent for tweaks: requests waiting (greyed), the add form, Suggest. */
+.tw header .tw-suggest { height: 28px; padding: 0 8px; color: var(--accent); }
+.tw header .tw-suggest svg { display: block; }
+.tw-pending-sec h4 { display: flex; align-items: center; gap: 6px; }
+.tw-pending { display: flex; align-items: center; gap: 8px; width: 100%; margin-bottom: 6px; padding: 7px 9px; border: 1px dashed var(--line2); border-radius: 8px; background: var(--bg2); color: var(--sub); font: inherit; text-align: left; cursor: pointer; opacity: .85; }
+.tw-pending:hover { opacity: 1; border-color: var(--accent); }
+.tw-pending-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-pending-text b { font-weight: 600; color: var(--text); opacity: .7; }
+.tw-pending-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line2); font-style: normal; font-size: 9px; line-height: 8px; text-align: center; color: #fff; }
+.tw-pending.st-sent .tw-pending-dot, .tw-pending.st-working .tw-pending-dot { background: var(--accent); animation: blink 1.4s infinite; }
+.tw-pending.st-question .tw-pending-dot { background: #e5a000; }
+.tw-pending.st-done { border-style: solid; }
+.tw-pending.st-done .tw-pending-dot { width: 12px; height: 12px; line-height: 12px; background: var(--ok); }
+.tw-empty { margin: 14px 0 6px; font-size: 12.5px; }
+.tw-add { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.tw-add-btn { padding: 0 6px; color: var(--accent); }
+.tw-add.open { display: flex; flex-direction: column; gap: 8px; }
+.tw-add-q { font-weight: 600; }
+.tw-ask { height: auto; min-height: 52px; padding: 6px 8px; resize: vertical; font: inherit; }
+.tw-add .tw-row { margin: 0; }
+.tw-add-hint { margin: 0; font-size: 11.5px; }
+.tw-add-foot { display: flex; gap: 6px; align-items: center; }
+.tw-add-foot .btn.primary svg { display: block; }
+/* Prototype: "Grid" beside the screen's label. */
+.fl-grid { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border: 1px solid var(--line); border-radius: 99px; background: var(--bg); color: var(--sub); font: inherit; font-size: 11.5px; cursor: pointer; }
+.fl-grid:hover { color: var(--text); border-color: var(--line2); }
+.fl-grid svg { display: block; }
 
 /* ---------- toast ---------- */
 #toasts { position: fixed; bottom: 70px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 20; align-items: center; pointer-events: none; }
@@ -951,6 +978,35 @@ html[data-app-theme="dark"] .switcher { --bg: #26262c; --bg2: #323239; --line: #
 .cv-card:hover .cv-cover, .cv-cover.on { opacity: 1; }
 .cv-cover:hover { background: var(--bg2); color: var(--text); }
 .cv-cover.on { cursor: default; color: var(--accent); background: var(--accent-bg); font-weight: 600; }
+.cv-grid + .cv-cover { margin-left: 0; }
+
+/* ---------- state grid: one screen across tweak values ---------- */
+.gr-bar { position: absolute; top: 64px; left: calc(var(--dock-l) + var(--gap)); max-width: calc(100% - var(--dock-l) - var(--dock-w) - 2 * var(--gap)); z-index: 3; gap: 6px; padding: 4px 6px 4px 14px; height: auto; min-height: 40px; flex-wrap: wrap; }
+.gr-bar label { color: var(--sub); font-size: 12px; margin-left: 6px; }
+.gr-title { margin-right: 4px; }
+.gr-bar .fs-menu-btn { height: 30px; max-width: 200px; }
+.gr-values { width: 120px; }
+.gr-board { position: absolute; top: 0; left: 0; transform-origin: 0 0; padding: 40px; display: grid; gap: 48px 56px; align-items: start; width: max-content; }
+.gr-col, .gr-row, .gr-corner { display: flex; flex-direction: column; gap: 6px; font-size: 36px; color: var(--text); }
+.gr-row { align-self: center; text-align: right; padding-right: 8px; }
+.gr-col b, .gr-row b { font-weight: 700; letter-spacing: -.01em; }
+.gr-axis, .gr-corner { font-size: 20px; color: var(--sub); text-transform: uppercase; letter-spacing: .05em; }
+.gr-corner { justify-content: flex-end; text-align: right; padding-right: 8px; }
+html[data-app-theme="dark"] .gr-col, html[data-app-theme="dark"] .gr-row { color: #f0f0f4; }
+.gr-cell { cursor: zoom-in; border-radius: 8px; }
+.gr-cell:hover .cv-frame { outline: 4px solid var(--accent); outline-offset: 6px; }
+.gr-msg { grid-column: 1 / -1; max-width: 560px; padding: 28px 32px; border-radius: 16px; background: var(--bg); box-shadow: var(--float-shadow); font-size: 16px; }
+.gr-msg b { font-size: 20px; }
+.gr-msg p { margin: 8px 0 0; }
+
+/* Design mode: "Make this a tweak" under the layer's name. */
+.ds-tweakit { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 12px 8px 16px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.ds-tw-lead { display: flex; color: var(--accent); }
+.ds-tw-lead svg { display: block; width: 14px; height: 14px; }
+.ds-tw-q { color: var(--sub); margin-right: 2px; }
+.ds-tw-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.ds-tw-chip { height: 22px; padding: 0 8px; border: 1px solid var(--line); border-radius: 99px; background: var(--bg); color: var(--text); font: inherit; font-size: 11.5px; cursor: pointer; }
+.ds-tw-chip:hover { border-color: var(--accent); color: var(--accent); }
 
 .sh-pass { width: 100%; margin: 6px 0 2px; }
 .sh-down { margin-top: 6px; gap: 6px; }

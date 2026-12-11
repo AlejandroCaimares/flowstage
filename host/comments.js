@@ -104,7 +104,7 @@ export function createComments(ctx) {
   }
 
   function refresh() {
-    paintAll(); paintPanel(); ctx.renderTopbar(); ctx.view?.onComments?.(); ctx.design?.onComments();
+    paintAll(); paintPanel(); ctx.renderTopbar(); ctx.view?.onComments?.(); ctx.design?.onComments(); ctx.tweaksPanel?.onComments?.();
     if (pop && pop.kind === 'thread') {
       const c = store.comments.find((x) => x.id === pop.id);
       const pin = c && anchorEl(c);
@@ -224,6 +224,9 @@ export function createComments(ctx) {
   /** What a comment's popover sits beside: its pin, or (a note on a flow step or a whole flow) its row in the Flows panel. */
   const scopeEl = (key) => key && document.querySelector(`[data-cm-scope="${CSS.escape(key)}"]`);
   function anchorEl(c) {
+    // A tweak request's row in the Tweaks panel (and anything else that shows a thread outside the screens).
+    const row = document.querySelector(`[data-cm-thread="${CSS.escape(c.id)}"]`);
+    if (row && row.offsetParent) return row;
     const k = scopeKey(c.anchor);
     return k ? scopeEl(k) : document.querySelector(`.cm-pin[data-id="${CSS.escape(c.id)}"]`);
   }
@@ -246,6 +249,7 @@ export function createComments(ctx) {
     let target = pop.draft || pop.pin;
     // Rows in the Flows panel are drawn again when anything changes: find the new one.
     if (target && !target.isConnected && pop.scope) target = pop.pin = scopeEl(pop.scope);
+    if (target && !target.isConnected && pop.id) target = pop.pin = document.querySelector(`[data-cm-thread="${CSS.escape(pop.id)}"]`) || target;
     if (!target || !target.isConnected) return closePop();
     const r = target.getBoundingClientRect();
     const W = pop.el.offsetWidth || 300, H = pop.el.offsetHeight || 160;
@@ -473,6 +477,11 @@ export function createComments(ctx) {
   const hashFor = (c) => hashOf(c.anchor);
   function goTo(c) {
     closePop();
+    // A tweak request with no pin: its thread opens beside its row in the Tweaks panel.
+    if (c.context?.kind === 'tweak' && c.anchor?.x == null && ctx.revealTweak) {
+      const at = ctx.revealTweak(c);
+      if (at) { setTimeout(() => { const cur = store.comments.find((x) => x.id === c.id); if (cur) showThread(cur, ctx.tweaksPanel?.rowFor(cur) || at); }, 340); return; } // after the panel slides in
+    }
     if (!visible(c)) filter = 'all';
     const hash = hashFor(c);
     if (location.hash === hash) paintAll(); else ctx.go(hash);
@@ -616,6 +625,10 @@ export function createComments(ctx) {
     load, layer, paint: paintAll, rescale, panel, agentPanel, goTo, closePop, note,
     /** For Design mode: a comment by id, whether comments have loaded, send ops, and say where a task went. */
     find: (id) => store.comments.find((c) => c.id === id) || null,
+    /** Every comment (the Tweaks panel reads its pending requests from here). */
+    all: () => store.comments,
+    /** Open a comment's thread beside an element that is not a pin (a row in the Tweaks panel). */
+    openThread(id, at) { const c = store.comments.find((x) => x.id === id); if (c && at) showThread(c, at); },
     loaded: () => loadedOnce,
     apply: send,
     sentToast,

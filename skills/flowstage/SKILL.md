@@ -89,6 +89,7 @@ flowstage shot '#/flow/<id>?play=1&speed=2' --wait <ms for the whole flow> --out
 
 `shot` prints console errors and exceptions; fix every one. Look at each screenshot: the canvas shows every screen in the right state with the arrows starting on the right elements, each flow ends in the expected state, and dark mode works if themes are on.
 `--eval "<js>"` runs script in the host page and `--clicks "x,y;x,y"` sends real clicks (for checking Tweaks or Record).
+`flowstage shot '#/grid?screen=<id>&x=<tweak>&y=theme'` shows one screen at every value of a tweak in one picture (the state grid).
 Green dot above a frame = bridge connected; gray = URL-only.
 
 Then give the user the links (`http://localhost:4400/#/prototype`, `#/canvas`, `#/flow/<id>?play=1`) and the command to start it again.

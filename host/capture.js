@@ -1,5 +1,5 @@
 // Capture: one screen alone, for the server to photograph (canvas "render": "image").
-// #/capture?screen=<id>&theme=light&tweaks=<json>. Sets window.__fsCapture = { ready, rect, rects } when done.
+// #/capture?screen=<id>&theme=light&tweaks=<json>[&over=<json>]. Sets window.__fsCapture = { ready, rect, rects } when done.
 import { h, sleep, waitFor } from './util.js';
 import { createFrame } from './frame.js';
 
@@ -14,7 +14,10 @@ export function mountCapture(root, ctx, route) {
   const theme = p.get('theme') || ctx.prefs.theme;
   let tweaks = ctx.prefs.tweaks;
   try { if (p.get('tweaks')) tweaks = JSON.parse(p.get('tweaks')); } catch {}
-  tweaks = { ...tweaks, ...(sc.tweaks || {}) };
+  // over: values that win over the screen's own (a state grid's cell).
+  let over = null;
+  try { if (p.get('over')) over = JSON.parse(p.get('over')); } catch {}
+  tweaks = { ...tweaks, ...(sc.tweaks || {}), ...(over || {}) };
   document.documentElement.dataset.appTheme = theme;
   const d = ctx.device(sc.device);
   const f = createFrame({ device: d, theme, bezel: false, interactive: false, readyTimeout: m.app.readyTimeout });
@@ -24,7 +27,7 @@ export function mountCapture(root, ctx, route) {
   (async () => {
     try {
       f.painted = false;
-      await f.load(ctx.url(sc.path, d, sc.tweaks), { ...ctx.env(d, { frozen: true, tweaks }), theme });
+      await f.load(ctx.url(sc.path, d, { ...(sc.tweaks || {}), ...(over || {}) }), { ...ctx.env(d, { frozen: true, tweaks }), theme });
       // Canvas renderers say when they have drawn (Flowstage.painted()); "app.waitForPaint": true waits for it.
       if (m.app.waitForPaint) await waitFor(() => f.painted, 45000);
       await sleep(m.canvas?.settle ?? 800); // late fonts, images, map tiles

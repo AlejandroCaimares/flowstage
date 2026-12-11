@@ -5,7 +5,8 @@ import { mountPrototype } from './prototype.js';
 import { mountCanvas } from './canvas.js';
 import { mountFlow } from './flow.js';
 import { mountCapture } from './capture.js';
-import { tweaksPanel } from './tweaks.js';
+import { tweaksPanel, requestTweak } from './tweaks.js';
+import { mountGrid } from './grid.js';
 import { createComments } from './comments.js';
 import { connectRoom } from './room.js';
 import { createShare, SHARE_ICON } from './share.js';
@@ -13,7 +14,7 @@ import { createMultiplayer } from './multiplayer.js';
 import { createDesign } from './design.js';
 import { createSwitcher, CHEVRON } from './switcher.js';
 
-const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture };
+const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture, grid: mountGrid };
 const $ = (s) => document.querySelector(s);
 
 const ctx = {
@@ -342,7 +343,7 @@ function toolsOn() {
 }
 function setTool(id) {
   if (id === 'design' && !ctx.design?.enabled()) return;
-  if (id === 'tweaks' && !(ctx.manifest.tweaks || []).length) return;
+  if (id === 'tweaks' && !hasTweaks()) return;
   if (id === 'cursor') { setHand(false); ctx.design?.setOpen(false); ctx.comments?.setPinning(false); } // panels stay open
   else if (id === 'hand') { ctx.design?.setOpen(false); ctx.comments?.setPinning(false); setHand(true); }
   else if (id === 'design') { setHand(false); ctx.design.setOpen(true); }
@@ -379,7 +380,7 @@ function renderToolbar() {
     ctx.design?.enabled() ? tool('design', 'Design', 'D', ctx.design.icon, nDesign, `${nDesign} design ${nDesign === 1 ? 'change' : 'changes'} not in your code yet`) : null,
     ctx.comments ? tool('comments', 'Comments', 'C', ctx.comments.icon, nComments, `${nComments} open ${nComments === 1 ? 'comment' : 'comments'}`) : null,
     ctx.comments && !ctx.static ? tool('agent', 'Ask agent', 'A', ctx.comments.agentIcon, nAgent, `${nAgent} open ${nAgent === 1 ? 'task' : 'tasks'} for the agent`) : null,
-    (ctx.manifest.tweaks || []).length ? tool('tweaks', 'Tweaks', 'T', TB_ICONS.tweaks) : null,
+    hasTweaks() ? tool('tweaks', 'Tweaks', 'T', TB_ICONS.tweaks) : null,
     ctx.comments ? h('button', { class: 'tb-btn tb-eye' + (ctx.comments.hidden() ? ' pins-off' : ''), 'aria-label': 'Pins (Shift+C)', 'data-tb': ctx.comments.hidden() ? 'Show pins' : 'Hide pins', 'data-tbk': '⇧C', 'aria-pressed': String(ctx.comments.hidden()),
       onclick: () => ctx.comments.toggleHidden(), html: ctx.comments.hidden() ? ctx.comments.eyeOff : ctx.comments.eye || ctx.comments.icon }) : null,
   ].filter(Boolean);
@@ -442,8 +443,10 @@ function setFavicon(v) {
 }
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 let tweaksOpen = false;
+/** The Tweaks panel has something to show: tweaks, or (on your own dev server) the way to ask the agent for one. */
+const hasTweaks = () => (ctx.manifest.tweaks || []).length > 0 || (!ctx.static && !ctx.guest);
 function setTweaksOpen(open) {
-  tweaksOpen = open && (ctx.manifest.tweaks || []).length > 0;
+  tweaksOpen = open && hasTweaks();
   if (tweaksOpen) { ctx.comments?.setOpen(false); ctx.design?.setOpen(false); } // one panel on the right at a time
   $('#tweaks').classList.toggle('open', tweaksOpen);
   ctx.prefs.tweaksOpen = tweaksOpen; ctx.savePrefs();
@@ -490,8 +493,13 @@ async function boot() {
   if (await welcomeOnce()) return;
   if (!(await loadManifest())) return;
   tweaks = tweaksPanel(ctx, () => toggleTweaks());
+  ctx.tweaksPanel = tweaks;
   $('#tweaks').append(tweaks.el);
+  // Tweak requests go to the agent like "Send to agent" (Tweaks panel, Design mode's "Make this a tweak").
+  ctx.requestTweak = (o) => requestTweak(ctx, o);
+  ctx.revealTweak = (c) => { if (!hasTweaks()) return null; setTweaksOpen(true); renderToolbar(); return tweaks.rowFor(c); };
   ctx.comments = createComments(ctx);
+  tweaks.rebuild(); // now it can ask the agent
   $('#comments').append(ctx.comments.panel);
   $('#agent').append(ctx.comments.agentPanel);
   ctx.onCommentsOpen = (open) => {

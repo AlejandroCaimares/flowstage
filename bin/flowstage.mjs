@@ -18,6 +18,7 @@ import { MIME, readBody, lanAddresses } from './net.mjs';
 import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
 import { desktopCmd, offerDock } from './desktop.mjs';
 import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, isSent, TASK_LABEL } from '../host/comments-core.js';
+import { checkGrids } from '../host/grid-core.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOST_DIR = path.join(ROOT, 'host');
@@ -75,6 +76,7 @@ function checkManifest(m) {
     for (const id of sec.screens || []) if (!screens.has(id)) errs.push(`canvas section "${sec.title}" lists unknown screen "${id}"`);
   }
   if (m.cover && !screens.has(m.cover)) errs.push(`cover is unknown screen "${m.cover}"`);
+  errs.push(...checkGrids(m));
   const ACTIONS = ['goto', 'tap', 'type', 'drag', 'scroll', 'cmd', 'wait', 'tweak', 'reset', 'point'];
   (m.flows || []).forEach((f) => {
     if (!f.id) errs.push('a flow has no id');
@@ -381,12 +383,19 @@ async function dev(args) {
         return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : `Covers need ${BROWSER_NAMES} (or CHROME_PATH pointing at one).` });
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
-      if (req.method === 'POST' && (p === '/__fs/tweak-defaults' || p === '/__fs/flows')) {
+      if (req.method === 'POST' && (p === '/__fs/tweak-defaults' || p === '/__fs/flows' || p === '/__fs/grids')) {
         const body = JSON.parse(await new Promise((r) => { let s = ''; req.on('data', (d) => (s += d)); req.on('end', () => r(s || '{}')); }));
         const m = await readManifest(dir);
         let result = {};
         if (p === '/__fs/tweak-defaults') {
           for (const t of m.tweaks || []) if (t.key && body.values && t.key in body.values) t.default = body.values[t.key];
+        } else if (p === '/__fs/grids') {
+          // A state grid saved from the host: checked like flowstage check would, and not twice.
+          const g = body.grid;
+          const bad = checkGrids({ ...m, grids: [g] });
+          if (!g || bad.length) { res.writeHead(400, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: bad[0] || 'grid missing' })); }
+          m.grids = Array.isArray(m.grids) ? m.grids : [];
+          if (!m.grids.some((x) => JSON.stringify(x) === JSON.stringify(g))) m.grids.push(g);
         } else {
           const flow = body.flow;
           if (!flow || !flow.steps) throw new Error('flow.steps missing');
@@ -559,9 +568,11 @@ async function dev(args) {
         const m = await readManifest(dir);
         const screen = (m.screens || []).find((x) => x.id === u.searchParams.get('screen'));
         if (!screen) { res.writeHead(404); return res.end('no such screen'); }
-        let tw = {};
+        let tw = {}, over = null;
         try { tw = JSON.parse(u.searchParams.get('tweaks') || '{}'); } catch {}
-        const file = await shooter.get(screen, u.searchParams.get('theme') || 'light', tw);
+        // over: values that win over the screen's own tweaks (a state grid's cell).
+        try { over = JSON.parse(u.searchParams.get('over') || 'null'); } catch {}
+        const file = await shooter.get(screen, u.searchParams.get('theme') || 'light', tw, over && Object.keys(over).length ? over : undefined);
         return sendFile(res, p.endsWith('.json') ? file.replace(/\.png$/, '.json') : file);
       }
       if (req.method === 'POST' && p === '/__fs/shots/clear') {
@@ -1364,6 +1375,14 @@ function describeContext(x) {
       if (e.source) lines.push(['source', `${e.source.framework}${e.source.components?.length ? ' · ' + e.source.components.map((n) => `<${n}>`).join(' in ') : ''}${e.source.file ? ' · ' + e.source.file : ''}`]);
       for (const x of e.changes || []) lines.push(['  change', `${x.prop}: ${c.dim(String(x.from))} → ${c.bold(String(x.to))}${x.token ? c.dim(`  (token ${x.token})`) : ''}`]);
     }
+    return lines;
+  }
+  if (k.kind === 'tweak') {
+    // A tweak request (Tweaks panel or Design mode): the text above is the whole brief; this is the gist.
+    lines.push(['tweak', c.yellow(k.request === 'suggest' ? 'Suggest tweaks: reply with a list, add nothing yet' : `Add a tweak${k.key ? ` (suggested key ${k.key})` : ''}${k.type && k.type !== 'auto' ? `, type ${k.type}` : ''}${k.group ? `, group ${k.group}` : ''}`)]);
+    if (k.tag || k.target) lines.push(['element', `<${k.tag || '?'}>${k.text ? ` “${String(k.text).slice(0, 70)}”` : ''}${k.target ? `  [data-fs="${k.target}"]` : ''}${k.within?.length ? c.dim('  in ' + k.within.join(' › ')) : ''}`]);
+    if (k.selector) lines.push(['selector', k.selector]);
+    if (k.source) lines.push(['source', `${k.source.framework}${k.source.components?.length ? ' · ' + k.source.components.map((n) => `<${n}>`).join(' in ') : ''}${k.source.file ? ' · ' + k.source.file : ''}`]);
     return lines;
   }
   if (k.kind === 'step') {

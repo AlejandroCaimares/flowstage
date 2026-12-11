@@ -36,6 +36,22 @@ The manifest is the deliverable reviewers read, so write it like a storyboard, n
 - `segmented` for 2–4 short options, `select` for more, `toggle` for flags, `range` for amounts, `button` for events (tag it with `on: "<surface>"`).
 - Group them: Data, Version, Network, Brand, and one group per actor ("Dispatch (web app)").
 - App side: read `Flowstage.tweaks.<key>` when rendering and re-render in `onTweak`. Only use URL placeholders (`{key}`) when the app can only take the value at boot.
+- Check a tweak at every value at once with the state grid: `flowstage shot '#/grid?screen=<id>&x=<key>&y=theme' --wait 5000` (one screen, a cell per value; `&xv=a,b` for number, text and color tweaks). Save the useful ones in `"grids"`.
+
+## Tweak requests (a task asking you for a tweak)
+
+People ask for tweaks from the UI: **+ Add tweak** and **Suggest** in the Tweaks panel, and **Make this a tweak** on a layer in Design mode. Each one is a task on the comments pipeline (`flowstage tasks`, `flowstage wait`), with `context.kind: "tweak"` and `context.request`: `"add"`, `"layer"` or `"suggest"`. The task's text is the whole brief: what they asked, a type hint, a suggested key, the group, the screen that was showing, and the keys already taken. Until a tweak with the suggested key is in `flowstage.json` (or the task is resolved), the panel shows the request greyed as "Waiting for agent".
+
+To fulfil an `add` or `layer` request (`flowstage task start #n` first):
+
+1. **Type**: the hint if there is one; else `toggle` for a state or flag, `segmented` for 2–4 named variants, `select` for more, `range` / `number` for amounts, `text` for copy (long names, another language), `color`, `button` for an event. A layer request says which: its text → `text`, its color → `color`, show / hide → `toggle`.
+2. **Key**: use the suggested key (camelCase) unless a clearer one fits; never one in the taken list. **Label** in the person's words. **Group**: theirs, else an existing group that fits, else a new short one.
+3. **Manifest**: read `flowstage.json` again (the person writes to it from the UI), add the entry with a sensible `default` (the app's current behaviour), then `flowstage check`.
+4. **Wire it** in the app's own stack: read `Flowstage.tweaks.<key>` where it renders and re-render in `Flowstage.onTweak` (React: state set from `onTweak`; Vue/Svelte: a reactive store). For a layer, find it by `data-fs`, source file or selector from the task; a show/hide toggle is a condition in the code, not CSS from outside. A `{key}` placeholder in screen paths only when the app reads the value at boot alone. A `button` registers `Flowstage.command`.
+5. **Verify**: `flowstage shot '#/grid?screen=<id>&x=<key>' --wait 5000 --out <scratch>/<key>.png` (add `&xv=a,b` for number, text, color) and look: the cells must differ as asked. Fix and repeat until they do.
+6. **Report**: `flowstage task done #n "added <key> (<type>, group <group>): what it changes, where it is wired"`. The pending row turns into the real control on its own (the host reloads the manifest); the person accepts with **Looks good**.
+
+A `suggest` request asks for ideas, not code: scan the app (empty / loading / error states, flags, data volume, roles, locale and long text, dates, network, agent outcomes), skip existing keys, and `flowstage task done #n` with a list, one per line: `key · type · what it shows · screens`. Add nothing; the person asks for the ones they want with **+ Add tweak** or a reply.
 
 ## Polishing a recorded flow
 

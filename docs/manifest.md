@@ -17,7 +17,8 @@ Edits reload the host live; `flowstage check` validates the file.
   "screens": [ … ],      // states of the app, each one a URL
   "canvas": { … },       // how screens are laid out on the board
   "flowDefaults": { "hold": 1800 },
-  "flows": [ … ]         // playable stories: steps a finger performs
+  "flows": [ … ],        // playable stories: steps a finger performs
+  "grids": [ … ]         // optional: saved state grids (one screen across tweak values)
 }
 ```
 
@@ -119,6 +120,8 @@ Live controls in the Tweaks panel (T). Values reach the app as `Flowstage.tweaks
 
 All of them take `key`, `label`, `group` (a section heading), `help` and `reload: true` (reload instead of sending the change through the bridge).
 
+**Asking the agent for one**: on your own dev server the Tweaks panel has **+ Add tweak** (what it should control, an optional type and group) and **Suggest** (the agent replies with a list of states worth a tweak); Design mode has **Make this a tweak** on a selected layer (its text, color, or show / hide). Each is a task for the agent, like **Send to agent** (`flowstage tasks`, `flowstage wait`), and shows in the panel greyed, "Waiting for agent", until a tweak with the suggested key is in this file or the task is closed. The panel has the button even when `tweaks` is empty.
+
 ## screens
 
 ```json
@@ -147,6 +150,30 @@ Each section is a row. Screens not listed go into a last "Other" row. `frozen` (
 `"render": "image"` shows a picture of each screen instead of a live app. The server photographs each one once in a headless Chromium browser (Chrome, Edge, Brave, Vivaldi or Chromium, found automatically on macOS, Windows and Linux; `CHROME_PATH` to point at another), caches the PNG in `.flowstage/shots/` next to the manifest, and the board pans smoothly however heavy the app is. Use it for canvas renderers (Compose/wasm, Flutter web) and big SPAs: Chrome keeps only about 16 WebGL contexts, so a board of live wasm apps goes blank screen by screen. Double-click still opens the live app. **Retake** in the canvas toolbar takes them all again; so does a change under `serve` or `app.watch`. `settle` (ms, default 800) waits after load before the picture (late fonts, map tiles); `concurrency` (default 3) is how many are taken at once. Add `.flowstage/` to `.gitignore`.
 
 `"render": "app"` with `"path": "#…"` hands the whole Canvas tab to the app: one live frame at the size of the stage, loading `path` (resolved like a screen's path). Use it when the app already draws its own board of every screen in one instance (a Compose/Flutter canvas): live, smooth, one app running. The app owns pan, zoom and layout; Flowstage keeps the header, Tweaks, theme and an **Arrows · Notes** toolbar, which reach the app as the tweaks `canvasArrows` / `canvasNotes` (true/false). The **F** key sends the command `boardFit`. To open a screen in Prototype on double-click, the app calls `Flowstage.emit('open', { screen: '<screen id>' })` (add `version: n` to try the id `v<n>-<screen>` first). `sections`, `notes` and `links` in the manifest are not drawn in this mode, but Prototype and Flow still use them.
+
+## grids
+
+A state grid shows one screen once per value of a tweak, side by side, to catch edge cases (empty, loading, error, light and dark, long text, locales). Open one with **Grid** beside a screen's label in Prototype or on its card in Canvas, or by URL:
+
+```
+#/grid?screen=cart&x=soldOut&y=theme          // x across, y down (optional)
+#/grid?screen=cart&x=wait&xv=2,10,20          // explicit values, comma separated
+```
+
+An axis is a tweak key, or `theme` (the `themes` above, unless a tweak is itself keyed `theme`). Values: `toggle` → off, on · `segmented` / `select` → its options · `range` → min, default, max · `number`, `text`, `color` → only with `xv` / `yv`. A `button` is never an axis. `xv` / `yv` also narrow any axis to some of its values.
+
+Each cell is the screen with its own `tweaks` and the cell's values on top (the cell wins). Cells are live frames, or the server's pictures when `canvas.render` is `"image"`. At most 24 cells (Chrome keeps about 16 WebGL contexts); more asks you to narrow it. It pans and zooms like the canvas; **double-click a cell** to open that screen in Prototype with those values (the theme becomes the theme, the tweak values go into the Tweaks panel; the link is `#/prototype?screen=<id>&tweaks=<json>`, whose values win over the screen's own).
+
+**Save** in the grid's bar writes the grid here, and saved grids are listed in the bar:
+
+```json
+"grids": [
+  { "screen": "cart", "x": "soldOut", "y": "theme", "title": "Sold out, both themes" },
+  { "screen": "status", "x": "wait", "xv": [2, 20] }
+]
+```
+
+`screen` and `x` are required; `y`, `xv`, `yv` (lists or comma-separated strings) and `title` are optional. `flowstage check` reports an unknown screen, an unknown or button tweak, a value axis without values, and grids over 24 cells.
 
 ## flows
 

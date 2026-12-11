@@ -3,6 +3,7 @@ import { h, md, fitScale } from './util.js';
 import { menu } from './menu.js';
 import { createFrame, scaled } from './frame.js';
 import { applyOrder, reorderable } from './reorder.js';
+import { gridHash } from './grid-core.js';
 
 export function mountPrototype(root, ctx, route) {
   const m = ctx.manifest;
@@ -250,10 +251,19 @@ export function mountPrototype(root, ctx, route) {
         multi() || s.label ? h('b', null, s.label || s.id) : null,
         devicePicker(f),
         f.state ? h('span', { class: 'state' }, f.state) : null,
+        gridBtn(f),
         c.left, c.right,
       ].filter(Boolean));
     });
     if (re) re.paint();
+  }
+
+  /** The screen in this frame across tweak values, side by side (the state grid). */
+  function gridBtn(f) {
+    const sc = screenOf(f) || (selected && appOf(screens.find((x) => x.id === selected) || {}) === f.surface ? screens.find((x) => x.id === selected) : null);
+    if (!sc || ctx.present) return null;
+    return h('button', { class: 'fl-grid', title: `See “${sc.title || sc.id}” across tweak values, side by side (state grid)`, onclick: () => ctx.go(gridHash({ screen: sc.id })),
+      html: '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg><span>Grid</span>' });
   }
 
   // ---------- side ----------
@@ -302,11 +312,12 @@ export function mountPrototype(root, ctx, route) {
   }
 
   /** Load a screen into its app. focus: show only that app. Otherwise its app joins the stage if it isn't there. */
-  function openScreen(sc, { focus = false } = {}) {
+  function openScreen(sc, { focus = false, tweaks = null } = {}) {
     selected = sc.id;
     const s = appOf(sc);
     s.current = sc.path;
-    s.tweaks = sc.tweaks || null;
+    // tweaks: values that win over the screen's own (a cell opened from the state grid).
+    s.tweaks = tweaks ? { ...(sc.tweaks || {}), ...tweaks } : sc.tweaks || null;
     let next = shownIds;
     if (focus) next = [s.id];
     else if (!shownIds.includes(s.id)) next = shownIds.length === 1 ? [s.id] : ids([...shownIds, s.id]);
@@ -390,7 +401,9 @@ export function mountPrototype(root, ctx, route) {
     ctx.prefs.protoShown = shownIds; ctx.savePrefs();
     const sc = screens.find((x) => x.id === p.get('screen'));
     const at = p.get('app') && surfaces.find((x) => x.id === p.get('app'));
-    if (sc) { openScreen(sc, { focus: want === 'auto' }); if (!frames.length) build(); }
+    let tw = null;
+    try { tw = p.get('tweaks') ? JSON.parse(p.get('tweaks')) : null; } catch {}
+    if (sc) { openScreen(sc, { focus: want === 'auto', tweaks: tw }); if (!frames.length) build(); }
     else if (at && p.has('path')) {
       // ?app=<surface>&path=<path>: that app, in any state (comments left on a state that is not a listed screen).
       selected = null; at.current = p.get('path'); at.tweaks = null;

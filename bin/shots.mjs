@@ -46,9 +46,9 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     browser = null;
   }
 
-  async function capture(screenId, theme, tweaks, file) {
+  async function capture(screenId, theme, tweaks, over, file) {
     const b = await launch();
-    const url = `${hostUrl()}/#/capture?screen=${encodeURIComponent(screenId)}&theme=${encodeURIComponent(theme)}&tweaks=${encodeURIComponent(JSON.stringify(tweaks || {}))}`;
+    const url = `${hostUrl()}/#/capture?screen=${encodeURIComponent(screenId)}&theme=${encodeURIComponent(theme)}&tweaks=${encodeURIComponent(JSON.stringify(tweaks || {}))}${over ? `&over=${encodeURIComponent(JSON.stringify(over))}` : ''}`;
     const t = await (await fetch(`http://127.0.0.1:${b.port}/json/new?about:blank`, { method: 'PUT' })).json();
     const ws = new WebSocket(t.webSocketDebuggerUrl);
     await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
@@ -83,20 +83,20 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     while (running < concurrency && queue.length) {
       const job = queue.shift();
       running++;
-      capture(job.id, job.theme, job.tweaks, job.file)
+      capture(job.id, job.theme, job.tweaks, job.over, job.file)
         .then(() => job.resolve(job.file), job.reject)
         .finally(() => { running--; pump(); });
     }
   }
 
-  /** The PNG for a screen (taken now if it isn't cached). */
-  function get(screen, theme, tweaks) {
-    // v: what a picture's .json holds (2: it lists the screen's element names too).
-    const key = crypto.createHash('sha1').update(JSON.stringify({ v: 2, screen, theme, tweaks })).digest('hex').slice(0, 20);
+  /** The PNG for a screen (taken now if it isn't cached). over: values that win over the screen's own tweaks (state grid). */
+  function get(screen, theme, tweaks, over) {
+    // v: what a picture's .json holds (2: it lists the screen's element names too). No over: the same key as before.
+    const key = crypto.createHash('sha1').update(JSON.stringify({ v: 2, screen, theme, tweaks, over })).digest('hex').slice(0, 20);
     const file = path.join(cacheDir, `${screen.id.replace(/[^\w-]/g, '_')}-${key}.png`);
     if (fs.existsSync(file)) return Promise.resolve(file);
     if (jobs.has(key)) return jobs.get(key);
-    const pr = new Promise((resolve, reject) => queue.push({ id: screen.id, theme, tweaks, file, resolve, reject }));
+    const pr = new Promise((resolve, reject) => queue.push({ id: screen.id, theme, tweaks, over, file, resolve, reject }));
     jobs.set(key, pr);
     pr.catch(() => {}).finally(() => jobs.delete(key));
     pump();

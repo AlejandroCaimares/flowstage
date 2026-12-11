@@ -2,6 +2,7 @@
 import { h, md, debounce } from './util.js';
 import { createFrame } from './frame.js';
 import { mountAppBoard, CV_ICONS } from './canvas-app.js';
+import { gridHash } from './grid-core.js';
 
 export function mountCanvas(root, ctx, route) {
   const m = ctx.manifest;
@@ -59,6 +60,8 @@ export function mountCanvas(root, ctx, route) {
       const card = h('div', { class: 'cv-card', 'data-id': id, style: `width:${f.outerW}px` },
         h('div', { class: 'cv-title' }, h('span', { class: 'n' }, sc.number ?? String(n)), h('b', null, sc.title || sc.id),
           sc.tag ? h('span', { class: 'chip ' + (sc.tagTone || '') }, sc.tag) : null,
+          // This screen across tweak values, side by side.
+          h('button', { class: 'cv-cover cv-grid', title: 'See this screen across tweak values (state grid)', onclick: (e) => { e.stopPropagation(); ctx.go(gridHash({ screen: id })); } }, 'Grid'),
           // The picture on this project's card in the projects home.
           !ctx.static && !ctx.guest ? (m.cover === id ? h('span', { class: 'cv-cover on', title: "This screen is the project's picture in the projects home" }, 'Cover')
             : h('button', { class: 'cv-cover', title: 'Use this screen as the project\'s picture in the projects home', onclick: async (e) => {
@@ -306,6 +309,8 @@ export function mountCanvas(root, ctx, route) {
       else if (e.key === '=' || e.key === '+') zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
     },
     onParams(q) { if (q.get('focus')) focus(q.get('focus')); },
+    /** The screen picked on the board (a tweak request says which screen was showing). */
+    selected: () => sel,
     // Multiplayer: the camera as the board point in the middle of the window, and the zoom.
     mpState: () => ({ cx: Math.round((viewport.clientWidth / 2 - tx) / z), cy: Math.round((viewport.clientHeight / 2 - ty) / z), z: Math.round(z * 1000) / 1000 }),
     mpApply(s) { if (!s || s.z == null) return; z = s.z; tx = viewport.clientWidth / 2 - s.cx * z; ty = viewport.clientHeight / 2 - s.cy * z; apply(); },
