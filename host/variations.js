@@ -86,12 +86,14 @@ export function openVariations(ctx, { screen, frame, page, board }) {
   });
 }
 
-export function variationMenu(ctx, target) {
-  if (!canMakeVariations(ctx) || !target.screen) return null;
+/** One "Screen actions" menu per card: Make variations, plus any extra items (Compare with …) given by the caller. */
+export function variationMenu(ctx, target, extra = []) {
+  if (!target.screen) return null;
+  const items = [...extra, ...(canMakeVariations(ctx) ? [{ value: 'variations', label: 'Make variations…', action: true }] : [])];
+  if (!items.length) return null;
   const button = menu({
-    class: 'vr-menu', align: 'right', title: 'Screen actions', value: null,
-    items: [{ value: 'variations', label: 'Make variations…', action: true }],
-    onPick: () => { button.focus(); openVariations(ctx, target); },
+    class: 'vr-menu', align: 'right', title: 'Screen actions', value: null, items,
+    onPick: (value, item) => { button.focus(); if (value === 'variations') openVariations(ctx, target); else item?.run?.(); },
   });
   button.setAttribute('aria-label', 'Screen actions');
   button.dataset.fs = 'screen-actions';

@@ -15,7 +15,7 @@ import { drawConnectors, paintShape, previewConnector } from './shape-ui.js';
 import { createLayers, layerName, LAYERS_ICON } from './layers.js';
 import { unionBox } from './snap-core.js';
 import { closeMenu, menu } from './menu.js';
-import { compareSelectionButton, screenCompareMenu } from './compare-entry.js';
+import { compareItems, compareSelectionButton } from './compare-entry.js';
 
 export function mountCanvas(root, ctx, route) {
   const m = ctx.manifest;
@@ -143,7 +143,6 @@ export function mountCanvas(root, ctx, route) {
       h('div', { class: 'cv-title' }, h('span', { class: 'n' }, sc.number ?? String(n)), h('b', null, sc.title || sc.id),
         sc.tag ? h('span', { class: 'chip ' + (sc.tagTone || '') }, sc.tag) : null,
         h('span', { class: 'so-slot' }), // its review status (paintSignoff)
-        screenCompareMenu(ctx, sc, () => pageId),
         // This screen across tweak values, side by side.
         h('button', { class: 'cv-cover cv-grid', title: 'See this screen across tweak values (state grid)', onclick: (e) => { e.stopPropagation(); ctx.go(gridHash({ screen: id })); } }, 'Grid'),
         // The picture on this project's card in the projects home.
@@ -153,7 +152,7 @@ export function mountCanvas(root, ctx, route) {
             const r = await fetch('__fs/cover', { method: 'POST', body: JSON.stringify({ screen: id }) }).then((x) => x.json()).catch(() => ({}));
             ctx.toast(r.ok ? `“${sc.title || id}” is the cover now` : r.error || 'Could not set the cover', r.ok ? 'info' : 'error');
           } }, 'Set as cover')) : null,
-        variationMenu(ctx, { screen: sc, frame: f, board: model, get page() { return pageId; } })),
+        variationMenu(ctx, { screen: sc, frame: f, board: model, get page() { return pageId; } }, compareItems(ctx, sc, () => pageId))),
       frameBox,
       notesEl(sc));
     // Designing, a click selects layers (on the screen) and never leaves the Canvas.

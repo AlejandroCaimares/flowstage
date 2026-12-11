@@ -2,19 +2,14 @@ import { h } from './util.js';
 import { menu } from './menu.js';
 import { compareFamily, compareHash, compareScreens } from './compare-core.js';
 
-const ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1.5" y="3" width="13" height="10" rx="1.8"/><path d="M8 3v10"/></svg>';
-
-export function screenCompareMenu(ctx, screen, page) {
+/** Compare entries for a screen's actions menu (one menu per card, shared with Make variations). */
+export function compareItems(ctx, screen, page) {
   const family = compareFamily(ctx.manifest.screens || [], screen);
   const others = family.filter((candidate) => candidate.id !== screen.id);
-  if (!others.length) return null;
-  const items = others.map((candidate) => ({ label: candidate.title || candidate.id, value: [screen.id, candidate.id] }));
-  if (family.length >= 3 && family.length <= 4) items.push({ label: 'Compare all versions', action: true, value: family.map((candidate) => candidate.id) });
-  const title = `Compare versions of ${screen.title || screen.id}`;
-  const button = menu({ title, class: 'compare-screen-menu', items, onPick: (ids) => ctx.go(compareHash(ids, page())) });
-  button.setAttribute('aria-label', title);
-  button.replaceChildren(h('span', { html: ICON, 'aria-hidden': 'true' }));
-  return button;
+  const go = (ids) => () => ctx.go(compareHash(ids, page()));
+  const items = others.map((candidate) => ({ group: 'Compare with', label: candidate.title || candidate.id, value: 'cmp:' + candidate.id, run: go([screen.id, candidate.id]) }));
+  if (family.length >= 3 && family.length <= 4) items.push({ label: 'Compare all versions', action: true, value: 'cmp:all', run: go(family.map((candidate) => candidate.id)) });
+  return items;
 }
 
 export function compareSelectionButton(ctx, getPage, entries, selected) {
