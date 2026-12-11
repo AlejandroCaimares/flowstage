@@ -39,9 +39,19 @@ export function deletePage(board, id) {
   return { ...board, pages: board.pages.filter((p) => p.id !== id) };
 }
 
+/**
+ * What an iteration copies. The whole page, or for a selection of screens: those screens, the sections they're in,
+ * the other items inside those sections (stickies, text, shapes…), and connectors whose ends all come along.
+ */
 export function iterationItems(page, selected) {
   if (!selected) return page.items;
-  const items = page.items.filter((item) => item.type !== 'screen' || selected.has(item.id));
+  const sections = new Set(page.items.filter((item) => item.type === 'screen' && selected.has(item.id) && item.parent).map((item) => item.parent));
+  const items = page.items.filter((item) => {
+    if (item.type === 'screen') return selected.has(item.id);
+    if (item.type === 'section') return sections.has(item.id);
+    if (item.type === 'connector') return true;
+    return sections.has(item.parent);
+  });
   const ids = new Set(items.map((item) => item.id));
   return items.filter((item) => item.type !== 'connector' ||
     [item.from, item.to].every((end) => end.item === undefined || ids.has(end.item)));

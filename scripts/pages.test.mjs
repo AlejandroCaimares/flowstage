@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { addAnnotations, addSection, boardHistory, checkBoard, moveSelection, removeItems, serializeBoard, setSection, unplacedScreens } from '../host/board-core.js';
 import { addPage, canvasPageHash, deletePage, duplicatePage, renamePage, reorderPage, setIterationStatus } from '../host/pages-core.js';
+import { iterationItems as pickIterationItems } from '../host/pages-core.js';
 import { checkVariants, cleanVariants, createIteration, nextVariant, promoteTaskText, promotionKey, promotionPlan, variantId, variantNumbers } from '../host/variants-core.js';
 import { saveVariants } from '../bin/variants.mjs';
 import { saveBoard } from '../bin/board.mjs';
@@ -188,4 +189,25 @@ test('copying an unplaced screen places only its variant on the new page', (t) =
   assert.equal(added.status, 200);
   assert.deepEqual(added.board.pages[0].items, []);
   assert.equal(added.board.pages[1].items[0].screen, 'menu@2');
+});
+
+test('an iteration of selected screens copies only the sections they are in, and what sits inside them', () => {
+  const page = { id: 'p', name: 'Board', items: [
+    { id: 'sec-a', type: 'section', x: 0, y: 0, w: 900, h: 600, title: 'A' },
+    { id: 'sec-b', type: 'section', x: 0, y: 800, w: 900, h: 600, title: 'B' },
+    { id: 'sec-empty', type: 'section', x: 0, y: 1600, w: 300, h: 300, title: 'Empty' },
+    { id: 's-menu', type: 'screen', screen: 'menu', x: 40, y: 40, parent: 'sec-a' },
+    { id: 's-cart', type: 'screen', screen: 'cart', x: 40, y: 840, parent: 'sec-b' },
+    { id: 's-loose', type: 'screen', screen: 'loose', x: 2000, y: 0 },
+    { id: 'st-in-a', type: 'sticky', x: 500, y: 40, w: 240, h: 240, text: 'note A', parent: 'sec-a' },
+    { id: 'st-in-b', type: 'sticky', x: 500, y: 840, w: 240, h: 240, text: 'note B', parent: 'sec-b' },
+    { id: 'st-loose', type: 'sticky', x: 3000, y: 0, w: 240, h: 240, text: 'loose' },
+    { id: 'c-keep', type: 'connector', from: { item: 's-menu' }, to: { item: 'st-in-a' } },
+    { id: 'c-drop', type: 'connector', from: { item: 's-menu' }, to: { item: 's-cart' } },
+  ] };
+  const ids = (sel) => pickIterationItems(page, new Set(sel)).map((i) => i.id);
+  assert.deepEqual(ids(['s-menu']), ['sec-a', 's-menu', 'st-in-a', 'c-keep']);
+  assert.deepEqual(ids(['s-loose']), ['s-loose']);
+  assert.deepEqual(ids(['s-menu', 's-cart']), ['sec-a', 'sec-b', 's-menu', 's-cart', 'st-in-a', 'st-in-b', 'c-keep', 'c-drop']);
+  assert.equal(pickIterationItems(page, null), page.items, 'no selection copies the whole page');
 });
