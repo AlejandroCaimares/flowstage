@@ -1419,3 +1419,43 @@ html[data-app-theme="dark"] {
 .cv-section-overlay[data-type="text"] [data-edge="e"] { left: calc(100% + 4px); }
 .cv-section-tools .cv-text-size { min-width: 26px; padding-inline: 4px; }
 .cv-text-size[aria-pressed="true"] { color: var(--accent); background: var(--accent-bg); }
+
+/* ---------- shapes and connectors (A4; canvas.js, shape-ui.js) ---------- */
+.cv-board-object[data-type="shape"] { display: grid; place-items: center; color: var(--board-text); }
+.cv-shape-outline, .cv-shape-outline svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.cv-shape-outline svg > * { vector-effect: non-scaling-stroke; stroke-width: 2px; fill: transparent; stroke: transparent; }
+.cv-board-object[data-type="shape"]:not([data-fill="none"]) .cv-shape-outline svg > * { fill: color-mix(in srgb, var(--shape-fill) 22%, var(--board-section)); }
+.cv-board-object[data-type="shape"]:not([data-stroke="none"]) .cv-shape-outline svg > * { stroke: var(--shape-stroke); }
+.cv-board-object[data-type="shape"][data-fill="none"][data-stroke="none"] .cv-shape-outline svg > * { stroke: var(--board-border); stroke-dasharray: 4 4; }
+.cv-shape-text { position: relative; max-width: 80%; text-align: center; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+.cv-board-object[data-type="shape"] .cv-annotation-input { position: relative; width: 80%; text-align: center; font-size: 16px; }
+.cv-board-object.sel[data-type="shape"] { outline-offset: 4px; }
+[data-fill="gray"] { --shape-fill: var(--section-gray); } [data-stroke="gray"] { --shape-stroke: var(--section-gray); }
+[data-fill="red"] { --shape-fill: var(--section-red); } [data-stroke="red"] { --shape-stroke: var(--section-red); }
+[data-fill="orange"] { --shape-fill: var(--section-orange); } [data-stroke="orange"] { --shape-stroke: var(--section-orange); }
+[data-fill="yellow"] { --shape-fill: var(--section-yellow); } [data-stroke="yellow"] { --shape-stroke: var(--section-yellow); }
+[data-fill="green"] { --shape-fill: var(--section-green); } [data-stroke="green"] { --shape-stroke: var(--section-green); }
+[data-fill="blue"] { --shape-fill: var(--section-blue); } [data-stroke="blue"] { --shape-stroke: var(--section-blue); }
+[data-fill="purple"] { --shape-fill: var(--section-purple); } [data-stroke="purple"] { --shape-stroke: var(--section-purple); }
+[data-fill="pink"] { --shape-fill: var(--section-pink); } [data-stroke="pink"] { --shape-stroke: var(--section-pink); }
+.cv-shape-kind[hidden], .cv-shape-nofill[hidden] { display: none; }
+.cv-shape-kind[aria-pressed="true"], .cv-shape-nofill[aria-pressed="true"] { background: var(--bg2); }
+
+/* Connectors: ink-coloured (the manifest's link arrows stay accent blue), one SVG layer under the links. */
+.cv-connectors { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; --con-ink: color-mix(in srgb, var(--board-text) 72%, transparent); }
+.cv-con-line { fill: none; stroke: var(--con-ink); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+.cv-con.dashed .cv-con-line { stroke-dasharray: 9 7; }
+.cv-con-head { fill: var(--con-ink); }
+.cv-con-head-sel { fill: var(--arrow); }
+.cv-con-hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; }
+.cv-editable .cv-con-hit { cursor: pointer; }
+.cv-con.sel .cv-con-line { stroke: var(--arrow); stroke-width: 3.5; }
+.cv-con-label { display: flex; justify-content: center; align-items: center; height: 100%; pointer-events: none; }
+.cv-con-label span { background: var(--board-section); color: var(--board-text); border: 1px solid var(--board-border); border-radius: 6px; padding: 2px 8px; font-size: 14px; white-space: nowrap; max-width: 230px; overflow: hidden; text-overflow: ellipsis; }
+.cv-con-draft { fill: none; stroke: var(--arrow); stroke-width: 2.5; stroke-dasharray: 6 5; pointer-events: none; }
+.cv-annotation-placing[data-placing="connector"], .cv-viewport.cv-annotation-placing { cursor: crosshair; }
+.cv-con-tools { position: absolute; z-index: 8; display: flex; gap: 6px; align-items: center; padding: 4px 6px; border-radius: 10px; background: var(--board-section); color: var(--board-text); box-shadow: var(--float-shadow); }
+.cv-con-tools[hidden] { display: none; }
+.cv-con-tools .seg button { padding: 3px 8px; font-size: 12px; }
+.cv-con-tools .seg button.on { background: var(--bg); box-shadow: var(--float-shadow); }
+.cv-con-label-input { position: absolute; z-index: 9; transform: translate(-50%, -50%); min-width: 160px; padding: 4px 8px; font-size: 14px; border: 1px solid var(--arrow); border-radius: 6px; background: var(--board-section); color: var(--board-text); }

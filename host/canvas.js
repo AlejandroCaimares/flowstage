@@ -8,6 +8,7 @@ import { tidyBoxes, tidyPage } from './tidy-core.js';
 import { canvasEditor } from './canvas-edit.js';
 import { sectionOrder, sectionTitle } from './section-core.js';
 import { paintAnnotation } from './annotation-ui.js';
+import { drawConnectors, paintShape, previewConnector } from './shape-ui.js';
 import { closeMenu, menu } from './menu.js';
 
 export function mountCanvas(root, ctx, route) {
@@ -22,6 +23,10 @@ export function mountCanvas(root, ctx, route) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'cv-arrows');
   board.append(svg);
+  // Board connectors (A4): one SVG layer, separate from the manifest's link arrows above.
+  const conLayer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  conLayer.setAttribute('class', 'cv-connectors');
+  board.append(conLayer);
   viewport.append(board);
   root.append(viewport);
 
@@ -127,6 +132,7 @@ export function mountCanvas(root, ctx, route) {
   let entries = [];
   let autoBoard;
   let savedLayout = false;
+  let connectors = [];
   const decorations = new Map();
   const painted = new WeakMap();
   const unplacedLabel = h('div', { class: 'cv-unplaced', hidden: true }, 'Unplaced');
@@ -181,7 +187,7 @@ export function mountCanvas(root, ctx, route) {
     }
     previewBox(el, item);
     const fields = item.type === 'section' ? ['color', 'title', 'note']
-      : item.type === 'image' ? ['src', 'alt'] : ['color', 'size', 'text', 'author'];
+      : item.type === 'image' ? ['src', 'alt'] : item.type === 'shape' ? ['shape', 'fill', 'stroke', 'text'] : ['color', 'size', 'text', 'author'];
     const prior = painted.get(el);
     if (prior && fields.every((key) => prior[key] === item[key])) return el;
     painted.set(el, item);
@@ -191,7 +197,8 @@ export function mountCanvas(root, ctx, route) {
         h('span', { class: 'cv-section-title', html: esc(sectionTitle(item)) }),
         item.note ? h('span', { class: 'sub', html: md(item.note) }) : null);
       el.replaceChildren(label);
-    } else paintAnnotation(el, item);
+    } else if (item.type === 'shape') paintShape(el, item);
+    else paintAnnotation(el, item);
     return el;
   }
 
@@ -217,7 +224,8 @@ export function mountCanvas(root, ctx, route) {
       const data = pruneBoard(value, byId.keys());
       const sizes = new Map(screens.map((sc) => [sc.id, pool.get(sc.id)[0].frame.outerW]));
       const unplaced = unplacedScreens(data, sizes, Math.max(40, cfg.gap ?? 120));
-      const items = [...data.pages[0].items, ...unplaced];
+      connectors = data.pages[0].items.filter((item) => item.type === 'connector');
+      const items = [...data.pages[0].items.filter((item) => item.type !== 'connector'), ...unplaced];
       const added = new Set();
       const counts = new Map();
       entries = [];
@@ -254,10 +262,12 @@ export function mountCanvas(root, ctx, route) {
       for (const [id, el] of decorations) {
         if (!added.has(id)) { el.remove(); decorations.delete(id); }
       }
-      // Links are drawn above all board objects, as in the automatic layout.
-      svg.style.zIndex = items.length;
+      // Links are drawn above all board objects, as in the automatic layout; connectors just under them.
+      svg.style.zIndex = items.length + 1;
+      conLayer.style.zIndex = items.length;
     }
     if (!value) {
+      connectors = [];
       for (const el of decorations.values()) el.remove();
       decorations.clear();
       svg.style.zIndex = '';
@@ -268,6 +278,20 @@ export function mountCanvas(root, ctx, route) {
     }
     sizeBoard();
     paintSectionMenu();
+    redrawConnectors();
+  }
+
+  /** An item's live box (it follows a drag or a resize preview), for connector ends. */
+  function liveBox(id) {
+    const entry = entries.find(([item]) => item.id === id);
+    if (!entry || entry[0].hidden) return null;
+    return rel(entry[1]);
+  }
+  function redrawConnectors() {
+    conLayer.setAttribute('width', board.offsetWidth || 1);
+    conLayer.setAttribute('height', board.offsetHeight || 1);
+    const mids = drawConnectors(conLayer, connectors, liveBox, editor?.connectorSelected());
+    editor?.paintConnectorTools(mids);
   }
 
   function sizeBoard() {
@@ -295,6 +319,7 @@ export function mountCanvas(root, ctx, route) {
     position(el, item.x, item.y);
     el.style.width = item.w + 'px';
     el.style.height = item.h === undefined ? '' : item.h + 'px';
+    if (connectors.length) requestAnimationFrame(redrawConnectors);
   }
 
   function itemBox([item, el]) {
@@ -319,6 +344,11 @@ export function mountCanvas(root, ctx, route) {
       return { x: item.x + frame.x - card.x, y: item.y + frame.y - card.y, w: frame.w, h: frame.h };
     },
     previewBox, annotationDraft,
+    connectors: () => connectors,
+    liveBox,
+    redrawConnectors: () => redrawConnectors(),
+    previewConnector: (from, to) => previewConnector(conLayer, from, to),
+    toView: (p) => ({ x: tx + p.x * z, y: ty + p.y * z }),
     selection: paintSectionMenu,
     point(clientX, clientY) {
       const r = board.getBoundingClientRect();
@@ -327,7 +357,7 @@ export function mountCanvas(root, ctx, route) {
     zoom: () => z,
     moving() {
       if (moveFrame) return;
-      moveFrame = requestAnimationFrame(() => { moveFrame = 0; drawArrows(); mountVisible(); });
+      moveFrame = requestAnimationFrame(() => { moveFrame = 0; drawArrows(); redrawConnectors(); mountVisible(); });
     },
   });
 
@@ -338,6 +368,7 @@ export function mountCanvas(root, ctx, route) {
     mountVisible();
     ctx.comments.rescale(); ctx.design.rescale();
     editor.paintOverlay();
+    editor.paintConnectorTools();
   }
   function zoomAt(nz, cx, cy) {
     nz = Math.min(2, Math.max(0.05, nz));

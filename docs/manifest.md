@@ -172,7 +172,9 @@ Commit `flowstage.board.json` next to `flowstage.json`. It is plain JSON and can
         {"id":"sec-1","type":"section","x":-40,"y":-80,"w":1400,"h":980,"title":"Order a drink"},
         {"id":"st-1","type":"sticky","x":1500,"y":0,"w":240,"h":240,"text":"Check copy","color":"yellow"},
         {"id":"txt-1","type":"text","x":1500,"y":280,"w":320,"text":"**References**","size":"l"},
-        {"id":"img-1","type":"image","x":1500,"y":360,"w":640,"h":360,"src":"flowstage-assets/0123456789abcdef.png","alt":"Order screen"}
+        {"id":"img-1","type":"image","x":1500,"y":360,"w":640,"h":360,"src":"flowstage-assets/0123456789abcdef.png","alt":"Order screen"},
+        {"id":"shp-1","type":"shape","x":1500,"y":800,"w":200,"h":120,"shape":"diamond","fill":"blue","stroke":"blue","text":"Paid?"},
+        {"id":"con-1","type":"connector","from":{"item":"s-menu"},"to":{"item":"shp-1","side":"left"},"line":"elbow","style":"dashed","head":"arrow","label":"checkout"}
       ]
     }
   ]
@@ -188,6 +190,10 @@ Choose **Draw section** in the bottom toolbar and drag on the Canvas. Select boa
 Dropping an item assigns it to the topmost section containing its center. For screen cards, membership uses the device frame and fitting includes the notes. Moving a section carries its members. Resizing and fitting keep their positions and membership. Deleting the section clears membership and leaves the items in place. Sections do not nest. Section colors are theme-aware named tokens: `gray`, `red`, `orange`, `yellow`, `green`, `blue`, `purple`, and `pink`. The default is `gray`.
 
 Pick a section in the **Sections** menu to zoom to it, or link directly with `#/canvas?section=sec-1`.
+
+#### Shapes and connectors
+
+A `shape` has `shape` (`rect`, `ellipse` or `diamond`), a size, an optional Markdown `text`, and `fill` and `stroke` from the section colours or `none`. A `connector` has no box of its own: `from` and `to` are each `{ "item": "<id>" }` (optionally with `"side": "top" | "right" | "bottom" | "left"`; without it, the side facing the other end) or a free point `{ "x": 0, "y": 0 }`. Optional `line` (`elbow`, the default, or `straight`; elbows bend at most twice), `style` (`solid` or `dashed`), `head` (`arrow` or `none`) and `label`. Connectors don't belong to sections. They follow their items; deleting an item turns its connector ends into free points where it was. They are drawn in ink, apart from the blue arrows of the manifest's `links`.
 
 #### Stickies, text and images
 

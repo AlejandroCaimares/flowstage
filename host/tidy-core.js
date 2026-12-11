@@ -50,7 +50,7 @@ export function tidyBoxes(boxes, gap = TIDY_GAP) {
  * items: the page's items; boxOf(item) → its box. Returns the changed items (for updateBoardItems).
  */
 export function tidyPage(items, boxOf, { only = null, gap = TIDY_GAP, sectionGap = SECTION_GAP, padding = SECTION_PADDING } = {}) {
-  const free = (item) => !item.locked && !item.hidden && (!only || only.has(item.id));
+  const free = (item) => item.type !== 'connector' && !item.locked && !item.hidden && (!only || only.has(item.id));
   const sections = items.filter((i) => i.type === 'section' && free(i)).sort((a, b) => a.y - b.y || a.x - b.x);
   const sectionIds = new Set(sections.map((s) => s.id));
   const allSections = new Set(items.filter((i) => i.type === 'section').map((i) => i.id));

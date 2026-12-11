@@ -1,6 +1,7 @@
 // The board file and layout operations shared by the editor and CLI.
 import { moveTargets, SECTION_COLORS, sectionAt, sectionOrder } from './section-core.js';
 import { isAssetPath, TEXT_SIZES } from './annotation-core.js';
+import { detachConnectors, HEADS, LINES, LINE_STYLES, SHAPE_FILLS, SHAPES, shiftFreeEnds, validEnd } from './connector-core.js';
 export const BOARD_FILE = 'flowstage.board.json';
 
 const itemFields = {
@@ -9,6 +10,8 @@ const itemFields = {
   sticky: ['w', 'h', 'text', 'color', 'author'],
   text: ['w', 'text', 'size', 'color'],
   image: ['w', 'h', 'src', 'alt'],
+  shape: ['w', 'h', 'shape', 'fill', 'stroke', 'text'],
+  connector: ['from', 'to', 'label', 'line', 'style', 'head'],
 };
 const common = ['z', 'parent', 'locked', 'hidden', 'name'];
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -37,6 +40,7 @@ export function checkBoard(board, screenIds) {
     if (typeof page.name !== 'string') add(at + '.name', 'expected text');
     if (!Array.isArray(page.items)) { add(at + '.items', 'expected an array'); continue; }
     const sections = new Set(page.items.filter((item) => item?.type === 'section').map((item) => item.id));
+    const onPage = new Set(page.items.filter((item) => object(item) && item.type !== 'connector').map((item) => item.id));
     for (const [i, item] of page.items.entries()) {
       const where = `${at}.items[${i}]`;
       if (!object(item)) { add(where, 'expected an object'); continue; }
@@ -45,8 +49,27 @@ export function checkBoard(board, screenIds) {
         add(where + '.type', `unknown item type ${JSON.stringify(item.type)}`);
         continue;
       }
+      if (item.type === 'connector') {
+        // A connector has no box: its ends are items on this page or free points.
+        for (const key of ['from', 'to']) {
+          if (!validEnd(item[key])) add(where + '.' + key, 'expected { "item": id, "side"?: top|right|bottom|left } or { "x", "y" }');
+          else if (item[key].item !== undefined && !onPage.has(item[key].item)) add(where + '.' + key, `unknown item "${item[key].item}" on this page`);
+        }
+        for (const [key, allowed] of [['line', LINES], ['style', LINE_STYLES], ['head', HEADS]]) {
+          if (item[key] !== undefined && !allowed.includes(item[key])) add(where + '.' + key, `expected one of ${allowed.join(', ')}`);
+        }
+        if (item.label !== undefined && typeof item.label !== 'string') add(where + '.label', 'expected text');
+        if (item.parent !== undefined) add(where + '.parent', 'connectors do not belong to sections');
+        continue;
+      }
       for (const key of ['x', 'y']) {
         if (!Number.isInteger(item[key])) add(where + '.' + key, 'expected finite integer board pixels');
+      }
+      if (item.type === 'shape') {
+        if (!SHAPES.includes(item.shape)) add(where + '.shape', `expected one of ${SHAPES.join(', ')}`);
+        for (const key of ['fill', 'stroke']) {
+          if (item[key] !== undefined && !SHAPE_FILLS.includes(item[key])) add(where + '.' + key, `expected one of ${SHAPE_FILLS.join(', ')}`);
+        }
       }
       if (item.z !== undefined && !Number.isFinite(item.z)) add(where + '.z', 'expected a finite number');
       if (item.parent !== undefined && (!id(item.parent) || !sections.has(item.parent) || item.parent === item.id)) {
@@ -148,8 +171,9 @@ export function unplacedScreens(board, sizes, gap = 120) {
   const items = firstPage(board).items;
   const taken = new Set(board.pages.flatMap((page) => page.items.map((item) => item.id)));
   const placed = new Set(items.filter((item) => item.type === 'screen').map((item) => item.screen));
-  let x = items.length ? Math.max(...items.map((item) => item.x + (item.type === 'screen' ? sizes.get(item.screen) || 0 : item.w))) + gap : 40;
-  const y = items.length ? Math.min(...items.map((item) => item.y)) : 40;
+  const boxed = items.filter((item) => item.type !== 'connector');
+  let x = boxed.length ? Math.max(...boxed.map((item) => item.x + (item.type === 'screen' ? sizes.get(item.screen) || 0 : item.w))) + gap : 40;
+  const y = boxed.length ? Math.min(...boxed.map((item) => item.y)) : 40;
   return [...sizes].filter(([screen]) => !placed.has(screen)).map(([screen, w]) => {
     const item = { id: makeId(taken, 's', screen), type: 'screen', screen, x: Math.round(x), y };
     x += w + gap;
@@ -190,9 +214,9 @@ export function addAnnotations(board, drafts, bounds) {
   const taken = new Set(board.pages.flatMap((page) => page.items.map((item) => item.id)));
   const sections = firstPage(board).items.filter((item) => item.type === 'section').sort(sectionOrder);
   const items = drafts.map((draft, index) => {
-    const prefix = { sticky: 'st', text: 'txt', image: 'img' }[draft.type];
+    const prefix = { sticky: 'st', text: 'txt', image: 'img', shape: 'shp', connector: 'con' }[draft.type];
     const id = makeId(taken, prefix, 'new');
-    const parent = sectionAt(sections, { ...draft, ...bounds[index] });
+    const parent = draft.type !== 'connector' && sectionAt(sections, { ...draft, ...bounds[index] });
     return { id, ...draft, ...(parent ? { parent: parent.id } : {}) };
   });
   return { ids: items.map((item) => item.id), board: updateBoardItems(board, items) };
@@ -209,6 +233,7 @@ export function moveSelection(board, entries, selection, dx, dy) {
     .sort(sectionOrder);
   const sizes = new Map(entries.map(([item, box]) => [item.id, box]));
   return updateBoardItems(board, moving.map((item) => {
+    if (item.type === 'connector') return shiftFreeEnds(item, dx, dy);
     const next = { ...item, x: item.x + dx, y: item.y + dy };
     if (item.type === 'section' || sectionIds.has(item.parent)) return next;
     const { x, y, w, h } = sizes.get(item.id);
@@ -221,16 +246,18 @@ export function moveSelection(board, entries, selection, dx, dy) {
 
 export function moveItems(board, items, dx, dy) {
   if (!dx && !dy) return board;
-  return updateBoardItems(board, items.filter((item) => !item.locked).map((item) => ({
-    ...item, x: item.x + dx, y: item.y + dy,
-  })));
+  return updateBoardItems(board, items.filter((item) => !item.locked).map((item) => (item.type === 'connector'
+    ? shiftFreeEnds(item, dx, dy) : { ...item, x: item.x + dx, y: item.y + dy })));
 }
 
-export function removeItems(board, ids) {
+/** Remove items. Section members stay and lose their parent; connectors attached to a removed item keep a free end there (boxOf gives its last box). */
+export function removeItems(board, ids, boxOf = (id) => firstPage(board).items.find((item) => item.id === id)) {
   const [page, ...rest] = board.pages;
   const removed = new Set(page.items.filter((item) => ids.has(item.id) && item.type !== 'screen' && !item.locked).map((item) => item.id));
   if (!removed.size) return board;
+  const detached = new Map(detachConnectors(page.items, removed, boxOf).map((c) => [c.id, c]));
   const items = page.items.filter((item) => !removed.has(item.id)).map((item) => {
+    if (detached.has(item.id)) return detached.get(item.id);
     if (!removed.has(item.parent)) return item;
     const { parent, ...orphan } = item;
     return orphan;

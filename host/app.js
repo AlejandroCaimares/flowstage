@@ -4,6 +4,7 @@ import { deviceTable } from './devices.js';
 import { mountPrototype } from './prototype.js';
 import { mountCanvas } from './canvas.js';
 import { STICKY_ICON, TEXT_ICON } from './annotation-ui.js';
+import { SHAPE_ICON, CONNECTOR_ICON } from './shape-ui.js';
 import { SECTION_ICON } from './section-ui.js';
 import { createBoardStore } from './board-store.js';
 import { mountFlow } from './flow.js';
@@ -431,24 +432,24 @@ function setHand(v) {
 function toolsOn() {
   const design = !!ctx.design?.isOpen(), pin = !!ctx.comments?.isPinning(), hand = !!ctx.hand;
   const annotation = ctx.view?.annotationToolOn?.();
-  return { sticky: annotation === 'sticky', text: annotation === 'text', cursor: !annotation && !design && !pin && !hand && !ctx.view?.sectionToolOn?.(), section: !!ctx.view?.sectionToolOn?.(), hand, design, comments: !!ctx.comments?.isOpen('people'), agent: !!ctx.comments?.isOpen('agent'), tweaks: tweaksOpen };
+  return { sticky: annotation === 'sticky', text: annotation === 'text', shape: annotation === 'shape', connector: annotation === 'connector', cursor: !annotation && !design && !pin && !hand && !ctx.view?.sectionToolOn?.(), section: !!ctx.view?.sectionToolOn?.(), hand, design, comments: !!ctx.comments?.isOpen('people'), agent: !!ctx.comments?.isOpen('agent'), tweaks: tweaksOpen };
 }
 function setTool(id) {
   if (id === 'design' && !ctx.design?.enabled()) return;
   if (id === 'tweaks' && !hasTweaks()) return;
   ctx.view?.setSectionTool?.(false);
   ctx.view?.setAnnotationTool?.(null);
-  if (['cursor', 'section', 'sticky', 'text'].includes(id)) { setHand(false); ctx.design?.setOpen(false); ctx.comments?.setPinning(false); } // panels stay open
+  if (['cursor', 'section', 'sticky', 'text', 'shape', 'connector'].includes(id)) { setHand(false); ctx.design?.setOpen(false); ctx.comments?.setPinning(false); } // panels stay open
   else if (id === 'hand') { ctx.design?.setOpen(false); ctx.comments?.setPinning(false); setHand(true); }
   else if (id === 'design') { setHand(false); ctx.design.setOpen(true); }
   else if (id === 'comments' || id === 'agent') { setHand(false); ctx.design?.setOpen(false); setTweaksOpen(false); ctx.comments.setOpen(true, id === 'agent' ? 'agent' : 'people', true); }
   else if (id === 'tweaks') { ctx.design?.setOpen(false); setTweaksOpen(true); }
   if (id === 'section') ctx.view?.setSectionTool?.(true);
-  if (id === 'sticky' || id === 'text') ctx.view?.setAnnotationTool?.(id);
+  if (['sticky', 'text', 'shape', 'connector'].includes(id)) ctx.view?.setAnnotationTool?.(id);
   renderToolbar();
 }
 function toggleTool(id) {
-  if (['section', 'sticky', 'text'].includes(id)) return setTool(toolsOn()[id] ? 'cursor' : id);
+  if (['section', 'sticky', 'text', 'shape', 'connector'].includes(id)) return setTool(toolsOn()[id] ? 'cursor' : id);
   ctx.view?.setSectionTool?.(false);
   ctx.view?.setAnnotationTool?.(null);
   if (id === 'hand') return setTool(toolsOn().hand ? 'cursor' : 'hand');
@@ -472,7 +473,7 @@ function renderToolbar() {
   const nAgent = ctx.comments ? ctx.comments.count('agent') : 0;
   const nDesign = ctx.design ? ctx.design.count() : 0;
   // Icons only, a fixed size: the bar never changes width. The name and key show in a tooltip on hover or focus.
-  const tool = (id, label, key, icon, count, countTitle) => h('button', { class: 'tb-btn' + (id === 'cursor' ? ' tb-cursor' : '') + (on[id] ? ' on' : ''), 'aria-pressed': String(!!on[id]), 'aria-label': key ? `${label} (${key})` : label, 'data-tb': label, 'data-tbk': key, 'data-fs': ['sticky', 'text'].includes(id) ? 'board-' + id : null, onclick: () => (id === 'cursor' ? setTool('cursor') : toggleTool(id)),
+  const tool = (id, label, key, icon, count, countTitle) => h('button', { class: 'tb-btn' + (id === 'cursor' ? ' tb-cursor' : '') + (on[id] ? ' on' : ''), 'aria-pressed': String(!!on[id]), 'aria-label': key ? `${label} (${key})` : label, 'data-tb': label, 'data-tbk': key, 'data-fs': ['sticky', 'text', 'shape', 'connector'].includes(id) ? 'board-' + id : null, onclick: () => (id === 'cursor' ? setTool('cursor') : toggleTool(id)),
     html: `${icon}${count ? `<span class="tb-count" title="${countTitle}">${count > 99 ? '99+' : count}</span>` : ''}` });
   const editableBoard = ctx.view?.sectionTool?.();
   const items = [
@@ -481,6 +482,8 @@ function renderToolbar() {
     editableBoard ? tool('section', 'Draw section', '', SECTION_ICON) : null,
     editableBoard ? tool('sticky', 'Sticky note', 'N', STICKY_ICON) : null,
     editableBoard ? tool('text', 'Board text', '', TEXT_ICON) : null,
+    editableBoard ? tool('shape', 'Shape', 'O', SHAPE_ICON) : null,
+    editableBoard ? tool('connector', 'Connector', 'X', CONNECTOR_ICON) : null,
     ctx.design?.enabled() ? tool('design', 'Design', 'D', ctx.design.icon, nDesign, `${nDesign} design ${nDesign === 1 ? 'change' : 'changes'} not in your code yet`) : null,
     ctx.comments ? tool('comments', 'Comments', 'C', ctx.comments.icon, nComments, `${nComments} open ${nComments === 1 ? 'comment' : 'comments'}`) : null,
     ctx.comments && !ctx.static ? tool('agent', 'Ask agent', 'A', ctx.comments.agentIcon, nAgent, `${nAgent} open ${nAgent === 1 ? 'task' : 'tasks'} for the agent`) : null,
@@ -490,7 +493,7 @@ function renderToolbar() {
   ].filter(Boolean);
   // Cursor + a lone eye is not a toolbar.
   if (items.length < 3) return;
-  const tools = editableBoard ? 5 : 2;
+  const tools = editableBoard ? 7 : 2;
   bar.append(...items.slice(0, tools), h('span', { class: 'tb-sep' }), ...items.slice(tools));
 }
 

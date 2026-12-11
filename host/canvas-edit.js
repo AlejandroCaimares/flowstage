@@ -2,6 +2,8 @@ import { h } from './util.js';
 import { addAnnotations, addSection, moveSelection, removeItems, setSection, updateBoardItems } from './board-core.js';
 import { MIN_SECTION_SIZE, moveTargets, resizeSection, sectionBounds, sectionTitle } from './section-core.js';
 import { resizeAnnotation } from './annotation-core.js';
+import { CONNECTOR_DEFAULTS, resizeShape } from './connector-core.js';
+import { connectorToolbar } from './shape-ui.js';
 import { annotationTextarea, isTextAnnotation, paintAnnotation, uploadImage } from './annotation-ui.js';
 import { sectionOverlay } from './section-ui.js';
 
@@ -17,8 +19,11 @@ export function canvasEditor(ctx, viewport, layout) {
   let suppressClick = false, drawing = false, rename = null;
   let placement = null, pointer = null, edit = null, mounted = true;
   const pendingImages = [];
+  let connector = null, connectorMids = new Map(), labelEdit = null; // the selected connector's id
+  const conTools = connectorToolbar(viewport, (changes) => updateConnector(changes), () => editLabel());
+  const editsText = (item) => isTextAnnotation(item) || item?.type === 'shape';
   const overlays = sectionOverlay(viewport, (color) => updateAppearance({ color }), fitSection,
-    (size) => updateAppearance({ size }));
+    (size) => updateAppearance({ size }), (shape) => updateAppearance({ shape }));
 
   const canEdit = () => store.editable() && !ctx.present && !ctx.design?.isOpen() && !ctx.comments.isPinning();
   const active = () => canEdit() && !ctx.hand;
@@ -35,7 +40,7 @@ export function canvasEditor(ctx, viewport, layout) {
   }
   function singleResizable() {
     const entry = single();
-    return entry && (entry[0].type === 'section' || isTextAnnotation(entry[0])) ? entry : null;
+    return entry && (entry[0].type === 'section' || entry[0].type === 'shape' || isTextAnnotation(entry[0])) ? entry : null;
   }
   function paintOverlay() {
     const entry = active() && !drawing && !placement && !rename && !edit && singleResizable();
@@ -50,6 +55,7 @@ export function canvasEditor(ctx, viewport, layout) {
     paintOverlay();
   }
   function select(next) {
+    if (next.size && connector) selectConnector(null);
     selection = next;
     selectedScreen = entries().find(([item]) => next.has(item.id) && item.type === 'screen')?.[0].screen ?? null;
     paint();
@@ -114,7 +120,74 @@ export function canvasEditor(ctx, viewport, layout) {
     const item = singleResizable()?.[0];
     if (!item || !active() || gesture || edit) return;
     if (item.type === 'section') updateSection(changes, item.id);
-    else updateAnnotation(item, changes);
+    else if (item.type === 'shape' && 'color' in changes) {
+      // One colour for a shape: a soft fill with a stroke in the same tone; "none" keeps just the outline.
+      const tone = changes.color;
+      updateAnnotation(item, tone === 'none' ? { fill: 'none' } : { fill: tone, stroke: item.stroke === 'none' ? 'none' : tone });
+    } else updateAnnotation(item, changes);
+  }
+
+  // ---------- connectors ----------
+  const connectorItem = (id = connector) => layout.connectors().find((c) => c.id === id) || null;
+  function selectConnector(id) {
+    if (id && selection.size) { selection = new Set(); paint(); layout.selection(); }
+    connector = id;
+    layout.redrawConnectors();
+  }
+  function updateConnector(changes) {
+    const item = connectorItem();
+    if (!item || !active()) return;
+    updateAnnotation(item, changes);
+  }
+  function paintConnectorTools(mids) {
+    if (mids) connectorMids = mids;
+    const item = active() && !labelEdit && connectorItem();
+    const mid = item && connectorMids.get(item.id);
+    conTools.update(mid ? layout.toView(mid) : null, item);
+  }
+  function editLabel(id = connector) {
+    const item = connectorItem(id);
+    const mid = item && connectorMids.get(item.id);
+    if (!item || !mid || !active() || labelEdit) return;
+    const at = layout.toView(mid);
+    const input = h('input', { class: 'cv-con-label-input', 'aria-label': 'Connector label', value: item.label || '' });
+    Object.assign(input.style, { left: at.x + 'px', top: at.y + 'px' });
+    viewport.append(input);
+    labelEdit = (commit) => {
+      labelEdit = null;
+      input.remove();
+      if (commit) {
+        const label = input.value.trim();
+        const { label: _old, ...rest } = item;
+        if (label !== (item.label || '')) {
+          const before = layout.model();
+          store.commit(before, updateBoardItems(before, [label ? { ...rest, label } : rest]));
+        }
+      }
+      paintConnectorTools();
+    };
+    paintConnectorTools();
+    input.addEventListener('blur', () => labelEdit?.(true), { once: true });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); labelEdit?.(e.key === 'Enter'); }
+    });
+    input.focus();
+    input.select();
+  }
+  /** Where a pointer is on the board: the item under it (not a section's empty inside unless nothing else), or a free point. */
+  function endAt(clientX, clientY) {
+    const hit = document.elementsFromPoint(clientX, clientY).map((el) => el.closest?.('[data-board-id]')).find(Boolean);
+    const entry = hit && entries().find(([item, el]) => el === hit && !item.hidden);
+    if (entry) return { end: { item: entry[0].id }, box: layout.liveBox(entry[0].id) };
+    const p = layout.point(clientX, clientY);
+    return { end: { x: p.x, y: p.y }, box: null };
+  }
+  const endPoint = ({ end, box }) => (box ? { x: box.x + box.w / 2, y: box.y + box.h / 2 } : { x: end.x, y: end.y });
+  function createShape(point) {
+    const w = 200, h = 120;
+    setPlacement(null);
+    ctx.renderTopbar();
+    addItems([{ type: 'shape', x: point.x - w / 2, y: point.y - h / 2, w, h, shape: 'rect', fill: 'blue', stroke: 'blue' }], [{}]);
   }
   function updateAnnotation(item, changes) {
     if (Object.keys(changes).every((key) => item[key] === changes[key])) return;
@@ -146,7 +219,10 @@ export function canvasEditor(ctx, viewport, layout) {
       }
       if (commit && !draft) {
         if (value.trim()) updateAnnotation(item, { text: value });
-        else {
+        else if (item.type === 'shape') {
+          const { text, ...rest } = item;
+          if (text !== undefined) { const before = layout.model(); store.commit(before, updateBoardItems(before, [rest])); }
+        } else {
           const before = layout.model();
           store.commit(before, removeItems(before, new Set([item.id])));
           select(new Set());
@@ -243,7 +319,9 @@ export function canvasEditor(ctx, viewport, layout) {
     if (entry) editTitle(entry[0], title);
     else if (!placement && !e.target.closest(controls)) {
       const hit = e.target.closest('[data-board-id]');
-      const match = entries().find(([item, el]) => el === hit && usable(item) && isTextAnnotation(item));
+      const con = e.target.closest('[data-connector]');
+      if (con) { selectConnector(con.dataset.connector); editLabel(con.dataset.connector); return; }
+      const match = entries().find(([item, el]) => el === hit && usable(item) && editsText(item));
       if (match) editAnnotation(...match);
     }
   });
@@ -251,11 +329,27 @@ export function canvasEditor(ctx, viewport, layout) {
   viewport.addEventListener('pointerdown', (e) => {
     suppressClick = false;
     if (!active() || space || e.button !== 0 || gesture || e.target.closest(controls)) return;
+    if (placement === 'shape') {
+      e.preventDefault();
+      createShape(layout.point(e.clientX, e.clientY));
+      return;
+    }
+    if (placement === 'connector') {
+      e.preventDefault();
+      const start = endAt(e.clientX, e.clientY);
+      gesture = { connect: start, x: e.clientX, y: e.clientY, pointer: e.pointerId, moved: false, before: layout.model() };
+      viewport.setPointerCapture(e.pointerId);
+      store.hold();
+      return;
+    }
     if (placement) {
       e.preventDefault();
       createAnnotation(placement, layout.point(e.clientX, e.clientY));
       return;
     }
+    const con = e.target.closest('[data-connector]');
+    if (con) { selectConnector(con.dataset.connector); return; }
+    if (connector) selectConnector(null);
     const edge = e.target.closest('[data-edge]')?.dataset.edge;
     const hit = e.target.closest('[data-board-id]');
     const entry = edge ? singleResizable() : entries().find(([, el]) => el === hit);
@@ -285,6 +379,12 @@ export function canvasEditor(ctx, viewport, layout) {
     if (!gesture || gesture.pointer !== e.pointerId) return;
     const g = gesture;
     const dx = e.clientX - g.x, dy = e.clientY - g.y;
+    if (g.connect) {
+      g.moved = g.moved || Math.abs(dx) + Math.abs(dy) > 3;
+      layout.previewConnector(endPoint(g.connect), layout.point(e.clientX, e.clientY));
+      g.at = [e.clientX, e.clientY];
+      return;
+    }
     if (!g.moved && Math.abs(dx) + Math.abs(dy) <= 3) return;
     if (!g.moved) {
       g.moved = true;
@@ -302,7 +402,7 @@ export function canvasEditor(ctx, viewport, layout) {
       g.box = sectionBounds([{ ...g.origin, w: 0, h: 0 }, { ...end, w: 0, h: 0 }], 0);
       overlays.draw({ x: Math.min(g.x, e.clientX) - g.left, y: Math.min(g.y, e.clientY) - g.top, w: Math.abs(dx), h: Math.abs(dy) });
     } else if (g.edge) {
-      const resize = g.item.type === 'section' ? resizeSection : resizeAnnotation;
+      const resize = g.item.type === 'section' ? resizeSection : g.item.type === 'shape' ? resizeShape : resizeAnnotation;
       g.resize = resize(g.item, g.edge, g.dx, g.dy);
       layout.previewBox(g.entry[1], { ...g.item, ...g.resize });
       paintOverlay();
@@ -330,6 +430,22 @@ export function canvasEditor(ctx, viewport, layout) {
     if (!gesture) return;
     const g = gesture;
     gesture = null;
+    if (g.connect) {
+      layout.previewConnector(null);
+      const end = g.at && endAt(...g.at);
+      const same = end?.end.item && end.end.item === g.connect.end.item;
+      const a = endPoint(g.connect), b = end && endPoint(end);
+      if (commit && g.moved && end && !same && Math.hypot(a.x - b.x, a.y - b.y) > 8) {
+        setPlacement(null);
+        ctx.renderTopbar();
+        const before = layout.model();
+        const result = addAnnotations(before, [{ type: 'connector', from: g.connect.end, to: end.end, ...CONNECTOR_DEFAULTS }], [{}]);
+        store.commit(before, result.board);
+        store.release();
+        selectConnector(result.ids[0]);
+      } else store.release();
+      return;
+    }
     marquee.hidden = true;
     viewport.classList.remove('cv-moving');
     for (const [, el] of g.targets || []) el.style.translate = '';
@@ -370,14 +486,15 @@ export function canvasEditor(ctx, viewport, layout) {
   window.addEventListener('blur', blur);
   function resetOnSpace(e) { if (e.key === ' ') space = false; }
   return {
-    paint, paintOverlay, pickScreen, wrap,
+    paint, paintOverlay, pickScreen, wrap, paintConnectorTools,
+    connectorSelected: () => connector,
     selectedIds: () => new Set(selected().map(([item]) => item.id)),
     canWrap: () => active() && selected().some(([item]) => item.type !== 'section'),
     pickSection(item) { if (active() && usable(item)) select(new Set([item.id])); },
     drawing: () => drawing,
     setDrawing, setPlacement, placement: () => placement,
     selected: () => selectedScreen, panAllowed: (e) => !active() || space || e.button === 1,
-    diskChanged() { finish(false); rename?.(false); edit?.finish(false); },
+    diskChanged() { finish(false); rename?.(false); edit?.finish(false); labelEdit?.(false); },
     onKey(e) {
       if (!active() || e.altKey) return false;
       if (e.key === 'Escape' && (drawing || placement)) {
@@ -386,6 +503,24 @@ export function canvasEditor(ctx, viewport, layout) {
         ctx.renderTopbar();
         e.preventDefault();
         return true;
+      }
+      if (['o', 'x'].includes(e.key.toLowerCase()) && !e.repeat && !gesture && !rename && !edit && !e.metaKey && !e.ctrlKey && !e.target?.closest?.(textFields)) {
+        setDrawing(false);
+        setPlacement(e.key.toLowerCase() === 'o' ? 'shape' : 'connector');
+        ctx.renderTopbar();
+        e.preventDefault();
+        return true;
+      }
+      if (connector && !gesture) {
+        if (e.key === 'Escape') { selectConnector(null); e.preventDefault(); return true; }
+        if (['Delete', 'Backspace'].includes(e.key)) {
+          const before = layout.model();
+          store.commit(before, removeItems(before, new Set([connector])));
+          selectConnector(null);
+          e.preventDefault();
+          return true;
+        }
+        if (e.key === 'Enter') { editLabel(); e.preventDefault(); return true; }
       }
       if (e.key.toLowerCase() === 'n' && !e.repeat && !gesture && !rename && !edit && !e.target?.closest?.(textFields)) {
         createAnnotation('sticky', currentPoint());
@@ -411,7 +546,7 @@ export function canvasEditor(ctx, viewport, layout) {
           select(new Set(members.map(([item]) => item.id)));
         } else {
           const entry = single();
-          if (!entry || !isTextAnnotation(entry[0])) return false;
+          if (!entry || !editsText(entry[0])) return false;
           editAnnotation(...entry);
         }
       }
@@ -423,7 +558,7 @@ export function canvasEditor(ctx, viewport, layout) {
           ctx.toast('Screens come from flowstage.json. Hide it instead (layers panel).');
         }
         const before = layout.model();
-        store.commit(before, removeItems(before, selection));
+        store.commit(before, removeItems(before, selection, layout.liveBox));
       } else return false;
       e.preventDefault();
       return true;

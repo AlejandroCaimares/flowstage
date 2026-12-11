@@ -4,7 +4,9 @@ import { SECTION_COLORS } from './section-core.js';
 
 export const SECTION_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M2.5 5.5h11v8h-11zM2.5 2.5h5"/></svg>';
 
-export function sectionOverlay(viewport, onColor, onFit, onSize) {
+const SHAPE_KINDS = { rect: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond' };
+
+export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () => {}) {
   const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((edge) =>
     h('span', { class: 'cv-section-handle', 'data-edge': edge }));
   const size = h('span', { class: 'cv-section-size', hidden: true });
@@ -16,7 +18,10 @@ export function sectionOverlay(viewport, onColor, onFit, onSize) {
   const fit = h('button', { type: 'button', class: 'btn ghost', onclick: onFit }, 'Fit to contents');
   const sizes = TEXT_SIZES.map((size) => h('button', { type: 'button', class: 'btn ghost cv-text-size',
     'aria-label': `Text size ${size.toUpperCase()}`, 'data-fs': 'board-text-size-' + size, onclick: () => onSize(size) }, size.toUpperCase()));
-  const toolbar = h('div', { class: 'cv-section-tools', role: 'toolbar', 'aria-label': 'Section tools' }, sizes, swatches, fit);
+  const kinds = Object.entries(SHAPE_KINDS).map(([kind, name]) => h('button', { type: 'button', class: 'btn ghost cv-shape-kind',
+    'data-kind': kind, 'aria-label': name, title: name, onclick: () => onShape(kind) }, name));
+  const noFill = h('button', { type: 'button', class: 'btn ghost cv-shape-nofill', 'aria-label': 'No fill', title: 'No fill', onclick: () => onColor('none') }, 'No fill');
+  const toolbar = h('div', { class: 'cv-section-tools', role: 'toolbar', 'aria-label': 'Section tools' }, kinds, sizes, swatches, noFill, fit);
   toolbar.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
   const overlay = h('div', { class: 'cv-section-overlay', hidden: true }, handles, size, toolbar);
   const preview = h('div', { class: 'cv-section-draft', hidden: true });
@@ -29,20 +34,21 @@ export function sectionOverlay(viewport, onColor, onFit, onSize) {
       overlay.hidden = !box;
       if (!box) return;
       position(overlay, box);
-      const isText = item.type === 'text';
+      const isText = item.type === 'text', isShape = item.type === 'shape';
       overlay.dataset.type = item.type;
       for (const handle of handles) handle.hidden = isText && !['e', 'w'].includes(handle.dataset.edge);
-      for (const swatch of swatches) {
-        swatch.setAttribute('aria-pressed', String(swatch.dataset.tone === (item.color
-          || (item.type === 'section' ? 'gray' : item.type === 'sticky' ? 'yellow' : ''))));
-      }
+      const tone = isShape ? item.fill : item.color || (item.type === 'section' ? 'gray' : item.type === 'sticky' ? 'yellow' : '');
+      for (const swatch of swatches) swatch.setAttribute('aria-pressed', String(swatch.dataset.tone === tone));
+      for (const kind of kinds) { kind.hidden = !isShape; kind.setAttribute('aria-pressed', String(kind.dataset.kind === item.shape)); }
+      noFill.hidden = !isShape;
+      noFill.setAttribute('aria-pressed', String(isShape && (item.fill || 'none') === 'none'));
       sizes.forEach((button, index) => {
         button.hidden = !isText;
         button.setAttribute('aria-pressed', String(TEXT_SIZES[index] === item.size));
       });
       fit.hidden = item.type !== 'section';
       fit.disabled = !hasContents;
-      toolbar.setAttribute('aria-label', { section: 'Section tools', sticky: 'Sticky tools', text: 'Text tools' }[item.type]);
+      toolbar.setAttribute('aria-label', { section: 'Section tools', sticky: 'Sticky tools', text: 'Text tools', shape: 'Shape tools' }[item.type]);
       toolbar.hidden = !!resizing;
       size.hidden = !resizing;
       if (resizing) size.textContent = isText ? `${resizing.w} px` : `${resizing.w} × ${resizing.h}`;
