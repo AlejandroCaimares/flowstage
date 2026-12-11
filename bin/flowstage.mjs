@@ -12,6 +12,8 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
 import { diffCmd } from './diff.mjs';
+import { shotName } from '../host/canvas-pictures.js';
+import { LIVE_FRAME_LIMIT } from '../host/live-frames-core.js';
 import { launchChrome, firstPage, connect } from './cdp.mjs';
 import { videoCmd } from './video-cmd.mjs';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
@@ -305,7 +307,7 @@ async function dev(args) {
   // Presence: who has the host open, where, and their cursor. In memory only.
   const peers = new Map(); // session id -> { id, name, color, ... , seen }
   const exportInfo = (r) => ({ out: r.out, rel: path.relative(dir, r.out) || '.', size: r.size, zipSize: r.zipSize, comments: r.comments, pictures: r.pictures, at: new Date().toISOString() });
-  let shooter = null; // canvas pictures (canvas.render "image"), made once the host has a URL
+  let shooter = null; // Canvas pictures, made once the host has a URL
   let takeCover = async () => false, coverT = null;
   const coverSoon = (ms) => { if (args['no-cover']) return; clearTimeout(coverT); coverT = setTimeout(() => takeCover(), ms); coverT.unref?.(); };
 
@@ -726,7 +728,7 @@ async function dev(args) {
         if (req.method === 'POST') {
           if (exporting) return json(409, { ok: false, error: 'An export is already running.' });
           const body = JSON.parse((await readBody(req)) || '{}');
-          exporting = exportProject(dir, { app: body.app || null, pictures: !!body.pictures, comments: body.comments !== false, zip: true });
+          exporting = exportProject(dir, { app: body.app || null, pictures: body.pictures === undefined ? undefined : !!body.pictures, comments: body.comments !== false, zip: true });
           try { lastExport = await exporting; return json(200, { ok: true, ...exportInfo(lastExport) }); }
           catch (e) { return json(400, { ok: false, error: e.message, code: e.code || null }); }
           finally { exporting = null; }
@@ -861,8 +863,7 @@ async function dev(args) {
     process.on('exit', () => shooter.stop()); // stop() below exits after killing the app
   }
   // The card picture on the projects home: one screen in its device (flowstage.json "cover", else the canvas's first),
-  // taken in the background after start and after changes, into .flowstage/cover.png. Chrome is stopped after,
-  // unless the canvas keeps using it for pictures.
+  // taken in the background after start and after changes, into .flowstage/cover.png.
   takeCover = async () => {
     if (!shooter) return false;
     const id = manifest.cover || manifest.canvas?.sections?.[0]?.screens?.[0] || manifest.screens?.[0]?.id;
@@ -874,7 +875,7 @@ async function dev(args) {
       await fsp.writeFile(path.join(assetsDir, 'cover.json'), JSON.stringify({ screen: sc.id, at: new Date().toISOString() }) + '\n');
       return true;
     } catch { return false; }
-    finally { if (manifest.canvas?.render !== 'image') shooter.stop(); }
+
   };
 
   // The app's own dev server, if the manifest says how to start it.
@@ -1152,7 +1153,6 @@ function tweakDefaults(m) {
   return Object.fromEntries((m.tweaks || []).filter((t) => t.key && t.type !== 'button').map((t) => [t.key,
     t.default ?? (t.type === 'toggle' ? false : t.options && t.options.length ? first(t) : t.type === 'number' || t.type === 'range' ? t.min ?? 0 : '')]));
 }
-const shotName = (id, theme) => `${String(id).replace(/[^\w@-]/g, '_')}.${String(theme).replace(/[^\w-]/g, '_')}`;
 
 /** A static file server (flowstage serve, and the pictures an export takes). Unknown paths fall back to the nearest index.html. */
 function staticServer(root) {
@@ -1282,7 +1282,10 @@ async function exportProject(dir, opts = {}) {
   // Manifest: the app is now the copy in app/.
   const em = JSON.parse(JSON.stringify(m));
   em.app = { serve: 'app', start: a.start, entry: entry || undefined, readyTimeout: a.readyTimeout, waitForPaint: a.waitForPaint };
-  const pictures = !!opts.pictures || m.canvas?.render === 'image';
+  // Pictures of every screen, for a static copy's Canvas: always with --pictures or "render": "image"; by default only
+  // when the board has more screens than can run live at once (the rest would show as outlines); never with --no-pictures.
+  const pictures = opts.pictures === true || m.canvas?.render === 'image' ||
+    (opts.pictures !== false && m.canvas?.render !== 'app' && (m.screens || []).length > LIVE_FRAME_LIMIT);
   if (opts.pictures) em.canvas = { ...(em.canvas || {}), render: 'image' };
   em.__static = true;
   em.__exported = new Date().toISOString();
@@ -1323,7 +1326,7 @@ async function exportProject(dir, opts = {}) {
 
 async function exportCmd(args) {
   const dir = path.resolve(args._[1] || '.');
-  const r = await exportProject(dir, { out: args.out, app: args.app ? path.resolve(args.app) : null, pictures: !!args.pictures, zip: args.zip, comments: !args['no-comments'], force: !!args.force });
+  const r = await exportProject(dir, { out: args.out, app: args.app ? path.resolve(args.app) : null, pictures: args.pictures ? true : args['no-pictures'] ? false : undefined, zip: args.zip, comments: !args['no-comments'], force: !!args.force });
   const { out, zip: zipped } = r;
   console.log(`\n  ${c.bold('Shared copy')}  ${out}  ${c.dim(mb(r.size))}${zipped ? `\n  ${c.bold('Zip')}          ${zipped}  ${c.dim(mb(r.zipSize))}` : ''}`);
   const shown = path.relative(process.cwd(), out);
@@ -1338,11 +1341,11 @@ async function takePictures(out, em, opts = {}) {
   const chrome = findChrome();
   if (!chrome) {
     console.log(c.yellow('  warn ') + `No ${BROWSER_NAMES} found for canvas pictures (set CHROME_PATH); the copy shows live screens on the canvas instead.`);
-    if (em.canvas) { delete em.canvas.render; await fsp.writeFile(path.join(out, '__fs', 'manifest.json'), JSON.stringify(em)); }
+    if (em.canvas?.render === 'image') { delete em.canvas.render; await fsp.writeFile(path.join(out, '__fs', 'manifest.json'), JSON.stringify(em)); }
     return { done: 0, total: 0, failed: 0, noChrome: true };
   }
   const server = staticServer(out);
-  const port = await listen(server, Number(opts.shotPort || 4700));
+  const port = await listen(server, Number(opts.shotPort ?? 0));
   const tmp = await fsp.mkdtemp(path.join((await import('node:os')).tmpdir(), 'flowstage-export-'));
   const shooter = createShooter({ chrome, hostUrl: () => `http://localhost:${port}`, cacheDir: tmp, concurrency: em.canvas?.concurrency || 3 });
   const themes = em.themes && em.themes.length ? em.themes : ['light'];
@@ -1903,7 +1906,7 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       Record a flow as a video for people who won't open Flowstage: headless Chrome plays it in Present, ffmpeg encodes it
       (mp4 with a chapter per step; gif ≤ 960 wide). Starts its own server on localhost (or --port: use a running one).
       --all: one file per flow into --out (default flowstage-videos/). No ffmpeg: a folder of frames with a player page.
-  flowstage export [dir] [--out folder] [--app <build folder>] [--pictures] [--zip [file.zip]] [--no-comments] [--force]
+  flowstage export [dir] [--out folder] [--app <build folder>] [--pictures | --no-pictures] [--zip [file.zip]] [--no-comments] [--force]
       Write a shared copy: plain files for any static host (Prototype, Canvas, Flow, comments).
   flowstage serve [folder] [--port 4500] [--open]
       Serve a shared copy locally, to look at it before sharing.

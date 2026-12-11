@@ -25,7 +25,7 @@ window.addEventListener('message', (ev) => {
     if (p) { pending.delete(m.re); clearTimeout(p.t); m.ok ? p.resolve(m.result) : p.reject(new Error(m.error)); }
     return;
   }
-  for (const f of frames) if (f.iframe.contentWindow === ev.source) f._event(m);
+  for (const f of frames) if (ev.source && f.iframe.contentWindow === ev.source) f._event(m);
 });
 
 const CURSOR = `<svg width="22" height="28" viewBox="0 0 22 28"><path d="M2 1.5v21.2l5.4-5.2 3.6 8.4 3.6-1.6-3.6-8.2H18z" fill="#111" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
@@ -46,7 +46,8 @@ export function createFrame(opts) {
   const screen = h('div', { class: `fs-screen kind-${d.kind}`, style: `width:${d.w}px;height:${d.h}px;border-radius:${bezel ? d.radius || 0 : d.kind === 'desktop' ? 0 : Math.min(d.radius || 0, 36)}px` });
   const iframe = h('iframe', { class: 'fs-iframe', allow: 'clipboard-read; clipboard-write; geolocation; camera; microphone', width: d.w, height: d.h });
   const overlay = h('div', { class: 'fs-overlay' });
-  screen.append(iframe, overlay);
+  if (!opts.defer) screen.append(iframe);
+  screen.append(overlay);
   if (opts.interactive === false) screen.classList.add('no-input');
 
   // System UI the app does not draw: status bar, cutout, navigation (chrome.js).
@@ -131,7 +132,7 @@ export function createFrame(opts) {
   };
 
   f.rpc = (op, payload = {}, timeout = 8000) => {
-    if (!f.bridge) return Promise.reject(new Error('No bridge in this frame'));
+    if (!f.bridge || !f.iframe.contentWindow) return Promise.reject(new Error('No bridge in this frame'));
     const id = ++seq;
     return new Promise((resolve, reject) => {
       const t = setTimeout(() => { pending.delete(id); reject(new Error(`${op} timed out`)); }, timeout);
@@ -150,8 +151,9 @@ export function createFrame(opts) {
   f.load = (url, env) => {
     if (env) f.env = env;
     f.iframe.name = 'fs:' + JSON.stringify(f.env || {});
+    readyResolve(false);
     newReady();
-    f.loaded = false;
+    f.loaded = f.painted = false;
     f.url = url; f.href = null;
     if (f.kb) f.kb.hide();
     if (f.urlEl) f.urlEl.textContent = prettyUrl(url);
@@ -160,7 +162,8 @@ export function createFrame(opts) {
     fresh.addEventListener('load', onLoad);
     fresh.src = url;
     clearTimeout(fallback);
-    f.iframe.replaceWith(fresh);
+    if (f.iframe.parentNode) f.iframe.replaceWith(fresh);
+    else screen.prepend(fresh);
     f.iframe = fresh;
     return f.ready;
   };
@@ -214,7 +217,14 @@ export function createFrame(opts) {
     overlay.append(b); setTimeout(() => b.remove(), 900);
   };
 
-  f.destroy = () => { frames.delete(f); f.iframe.src = 'about:blank'; el.remove(); };
+  f.unload = () => {
+    clearTimeout(fallback);
+    readyResolve(false);
+    f.iframe.remove();
+    f.url = null;
+    f.bridge = f.loaded = f.painted = false;
+  };
+  f.destroy = () => { frames.delete(f); f.unload(); el.remove(); };
   frames.add(f);
   return f;
 }

@@ -1,6 +1,5 @@
 // Canvas pictures: one headless Chrome photographs each screen (host route #/capture) and caches the PNG.
-// For apps that are heavy to keep live by the dozen (Compose/Flutter canvas renderers, big SPAs):
-// the canvas shows pictures and pans smoothly; double-click still opens the live app.
+// The board uses pictures between live mounts, and exports can bake them into the copy.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -9,31 +8,35 @@ import { launchChrome, connect, sleep } from './cdp.mjs';
 
 export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, timeout = 60000 }) {
   let browser = null;
-  let launching = null;
+  let launching = null, launchFailure = null, idle;
   const jobs = new Map(); // key -> Promise<file>
   const queue = [];
-  let running = 0;
+  let running = 0, generation = 0;
 
   async function launch() {
     if (browser) return browser;
     if (launching) return launching;
+    if (launchFailure && Date.now() < launchFailure.retryAt) throw launchFailure.error;
     launching = (async () => {
       const b = await launchChrome(chrome, { prefix: 'flowstage-shots-', basePort: 9800 });
       b.proc.on('exit', () => { if (browser && browser.proc === b.proc) browser = null; });
       browser = b;
       return browser;
     })();
-    try { return await launching; } finally { launching = null; }
+    try { return await launching; }
+    catch (error) { launchFailure = { error, retryAt: Date.now() + 5000 }; throw error; }
+    finally { launching = null; }
   }
 
   async function stop() {
+    clearTimeout(idle);
     if (!browser && launching) await launching.catch(() => {});
     const current = browser;
     browser = null;
     await current?.close();
   }
 
-  async function capture(screenId, theme, tweaks, over, file, device) {
+  async function capture(screenId, theme, tweaks, over, file, device, version = generation) {
     const b = await launch();
     const query = new URLSearchParams({ screen: screenId, theme, tweaks: JSON.stringify(tweaks || {}) });
     if (over) query.set('over', JSON.stringify(over));
@@ -58,10 +61,21 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       if (!cap || !cap.ready) throw new Error(`timed out taking a picture of "${screenId}"`);
       if (cap.error) throw new Error(cap.error);
       const s = await send('Page.captureScreenshot', { format: 'png', clip: { x: cap.rect.x, y: cap.rect.y, width: cap.rect.w, height: cap.rect.h, scale: 1 } });
-      if (!s.result?.data) throw new Error(s.error?.message || 'Chrome returned no screenshot.');
+      if (!s.result?.data) throw new Error(s.error?.message || 'Chrome returned no screenshot');
+      if (version !== generation) throw new Error('Canvas pictures were cleared');
       await fsp.mkdir(path.dirname(file), { recursive: true });
-      await fsp.writeFile(file.replace(/\.png$/, '.json'), JSON.stringify({ rects: cap.rects || {}, targets: cap.targets || null, w: cap.rect.w, h: cap.rect.h }));
-      await fsp.writeFile(file, Buffer.from(s.result.data, 'base64'));
+      const staging = await fsp.mkdtemp(path.join(path.dirname(file), '.shot-'));
+      try {
+        const png = path.join(staging, 'shot.png'), json = path.join(staging, 'shot.json');
+        await fsp.writeFile(json, JSON.stringify({ rects: cap.rects || {}, targets: cap.targets || null, w: cap.rect.w, h: cap.rect.h }));
+        await fsp.writeFile(png, Buffer.from(s.result.data, 'base64'));
+        if (version !== generation) throw new Error('Canvas pictures were cleared');
+        // Publish the PNG last. Its presence means the cache entry is complete.
+        fs.renameSync(json, file.replace(/\.png$/, '.json'));
+        fs.renameSync(png, file);
+      } finally {
+        await fsp.rm(staging, { recursive: true, force: true });
+      }
     } finally {
       close();
       fetch(`http://127.0.0.1:${b.port}/json/close/${t.id}`).catch(() => {});
@@ -70,11 +84,16 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
 
   function pump() {
     while (running < concurrency && queue.length) {
+      clearTimeout(idle);
       const job = queue.shift();
       running++;
-      capture(job.id, job.theme, job.tweaks, job.over, job.file, job.device)
+      capture(job.id, job.theme, job.tweaks, job.over, job.file, job.device, job.generation)
         .then(() => job.resolve(job.file), job.reject)
-        .finally(() => { running--; pump(); });
+        .finally(() => {
+          running--;
+          pump();
+          if (!running && browser) idle = setTimeout(stop, 30000).unref();
+        });
     }
   }
 
@@ -85,17 +104,22 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     const file = path.join(cacheDir, `${screen.id.replace(/[^\w-]/g, '_')}-${key}.png`);
     if (fs.existsSync(file)) return Promise.resolve(file);
     if (jobs.has(key)) return jobs.get(key);
-    const pr = new Promise((resolve, reject) => queue.push({ id: screen.id, theme, tweaks, over, device, file, resolve, reject }));
+    const pr = new Promise((resolve, reject) => queue.push({ id: screen.id, theme, tweaks, over, device, file, resolve, reject, generation }));
     jobs.set(key, pr);
-    pr.catch(() => {}).finally(() => jobs.delete(key));
+    pr.catch(() => {}).finally(() => { if (jobs.get(key) === pr) jobs.delete(key); });
     pump();
     return pr;
   }
 
   /** Forget every picture (the app changed): the next request takes them again. */
   async function clear() {
-    queue.length = 0;
-    await fsp.rm(cacheDir, { recursive: true, force: true });
+    generation++;
+    for (const job of queue.splice(0)) job.reject(new Error('Canvas pictures were cleared'));
+    jobs.clear();
+    const retired = cacheDir + '.retired-' + crypto.randomUUID();
+    try { fs.renameSync(cacheDir, retired); }
+    catch (e) { if (e.code === 'ENOENT') return; throw e; }
+    await fsp.rm(retired, { recursive: true, force: true });
   }
 
   return { get, clear, stop };

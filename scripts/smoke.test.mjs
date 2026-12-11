@@ -209,7 +209,7 @@ test('export writes a static copy that runs without the dev server', async () =>
   try {
     fs.writeFileSync(path.join(dir, 'comments.json'), JSON.stringify({ comments: [addOp('a').comment] }));
     const out = path.join(tmp, 'out');
-    const r = run('export', dir, '--out', out);
+    const r = run('export', dir, '--out', out, '--no-pictures');
     assert.equal(r.status, 0, r.stderr + r.stdout);
     assert.match(fs.readFileSync(path.join(out, 'index.html'), 'utf8'), /name="flowstage-static"/);
     const m = JSON.parse(fs.readFileSync(path.join(out, '__fs', 'manifest.json'), 'utf8'));
@@ -226,9 +226,9 @@ test('export writes a static copy that runs without the dev server', async () =>
     assert.match(fs.readFileSync(path.join(out, 'index.html'), 'utf8'), /location\.protocol === 'file:'/);
     assert.ok(!fs.existsSync(path.join(out, 'Open on Mac.command')));
     // A second export replaces the first; a folder it did not make is left alone.
-    assert.equal(run('export', dir, '--out', out).status, 0);
+    assert.equal(run('export', dir, '--out', out, '--no-pictures').status, 0);
     const other = path.join(tmp, 'other'); fs.mkdirSync(other); fs.writeFileSync(path.join(other, 'keep.txt'), 'x');
-    assert.notEqual(run('export', dir, '--out', other).status, 0);
+    assert.notEqual(run('export', dir, '--out', other, '--no-pictures').status, 0);
     assert.ok(fs.existsSync(path.join(other, 'keep.txt')));
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
@@ -240,7 +240,7 @@ test('the zip opens with its launcher: Node and Perl serve the copy with the rig
     fs.mkdirSync(path.join(dir, 'flowstage-assets'));
     fs.writeFileSync(path.join(dir, image), '<svg xmlns="http://www.w3.org/2000/svg"/>');
     const out = path.join(tmp, 'out');
-    assert.equal(run('export', dir, '--out', out, '--zip').status, 0);
+    assert.equal(run('export', dir, '--out', out, '--zip', '--no-pictures').status, 0);
     const unz = path.join(tmp, 'unzipped');
     assert.equal(spawnSync('unzip', ['-q', out + '.zip', '-d', unz]).status, 0);
     // What people see after unzipping: three files and one folder.
@@ -288,10 +288,10 @@ test('export of a dev-server app needs its build, and keeps the entry page', () 
     m.app = { url: 'http://localhost:{port}/index.html', command: 'true', start: '#/menu' };
     fs.writeFileSync(mf, JSON.stringify(m));
     const out = path.join(tmp, 'out');
-    const no = run('export', dir, '--out', out);
+    const no = run('export', dir, '--out', out, '--no-pictures');
     assert.notEqual(no.status, 0);
     assert.match(no.stderr, /--app/);
-    const yes = run('export', dir, '--out', out, '--app', path.join(dir, 'app'));
+    const yes = run('export', dir, '--out', out, '--app', path.join(dir, 'app'), '--no-pictures');
     assert.equal(yes.status, 0, yes.stderr);
     const em = JSON.parse(fs.readFileSync(path.join(out, '__fs', 'manifest.json'), 'utf8'));
     assert.equal(em.app.entry, 'index.html');
@@ -302,7 +302,7 @@ test('export of a dev-server app needs its build, and keeps the entry page', () 
 test('publish --dry-run builds a deployable folder for every host; the link checks the code and saves comments', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-publish-'));
   fs.cpSync(EXAMPLE, dir, { recursive: true, filter: (f) => !/flowstage-export|\.flowstage$/.test(f) });
-  const pub = (...a) => spawnSync(process.execPath, [CLI, 'publish', dir, '--dry-run', ...a], { encoding: 'utf8' });
+  const pub = (...a) => spawnSync(process.execPath, [CLI, 'publish', dir, '--dry-run', '--no-pictures', ...a], { encoding: 'utf8' });
   for (const to of ['cloudflare', 'netlify', 'vercel']) assert.equal(pub('--to', to, '--code', 'abc123').status, 0, to);
   assert.notEqual(pub('--to', 'github').status, 0); // an open link must be asked for
   assert.equal(pub('--to', 'github', '--open', '--repo', 'https://github.com/x/y.git').status, 0);

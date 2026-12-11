@@ -37,7 +37,7 @@ They draw into a `<canvas>`, so there are no DOM selectors. Three tools:
 
 ### Heavy apps, pictures and boards
 
-- Canvas renderers (Compose/wasm, Flutter web) or any heavy app with more than ~10 screens: set `"canvas": { "render": "image" }` plus `"app": { "waitForPaint": true }` and call `Flowstage.painted()` after the first frame with content. Live, Chrome runs out of WebGL contexts (~16) and screens go blank and glitch. With `app.url`, set `app.watch` to the build output so a rebuild retakes the pictures.
+- For canvas renderers (Compose/wasm, Flutter web), set `"app": { "waitForPaint": true }` and call `Flowstage.painted()` after the first frame with content. Canvas limits nearby live frames to 12 and uses pictures elsewhere. Set `"canvas": { "render": "image" }` to keep devices in picture mode while browsing the board. With `app.url`, set `app.watch` to the build output so a rebuild retakes the pictures.
 - If that app already has its own board of all screens in one instance, prefer `"canvas": { "render": "app", "path": "#…board view…" }`: the real board, live, no pictures. The app hides its own tab switcher and Tweaks button in that view, listens to the `canvasNotes` / `canvasArrows` tweaks and the `boardFit` command, and calls `Flowstage.emit('open', { screen })` on double-click.
 - For a Compose/wasm app, follow the recipe below: commands drive the app, the app publishes tap targets for the finger, and a script may generate the manifest from the app's own screen/flow definitions.
 

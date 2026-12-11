@@ -147,5 +147,6 @@ Read the reference before doing any of these:
 - The on-screen keyboard is off by default (`"defaults": { "keyboard": true }` turns it on).
 - Write surfaces in story order (the actor who starts on the left); the user can rearrange them, and that lives in browser prefs.
 - An app that loads its own copy of the bridge (`public/flowstage-bridge.js`) must copy it again after Flowstage updates; Design mode warns when it's stale.
-- Canvas renderers (Compose/wasm, Flutter web), heavy apps with more than ~10 screens, and apps with their own board of all screens: read `references/stacks.md` first (picture canvas, `waitForPaint`, the app-as-board canvas, the Compose recipe).
+- Canvas keeps up to 12 nearby screens live at zooms of 35% or higher, and shows cached pictures elsewhere. To verify a screen at a low zoom, use `#/canvas?focus=<id>` or open Design and select its card. Export bakes pictures into shared copies when Chromium is available.
+- For canvas renderers (Compose/wasm, Flutter web), read `references/stacks.md` for picture mode, `waitForPaint`, and the app-owned Canvas. Call `Flowstage.painted()` after the first real frame so Canvas and screenshot capture can reveal it.
 - Native iOS/Android (SwiftUI, Jetpack Compose on Android) cannot be framed. Use their web targets (Compose MP wasm, Expo web, Flutter web) or say so.

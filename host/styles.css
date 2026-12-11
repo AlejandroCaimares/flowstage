@@ -525,6 +525,19 @@ body.capture #topbar, body.capture #toolbar, body.capture #tweaks, body.capture 
 body.capture, body.capture #view { background: transparent; }
 .cap-wrap { position: absolute; top: 0; left: 0; }
 
+/* A Canvas card keeps its outline and overlays while its app is parked. */
+.cv-virtual:not(.cv-live) .fs-screen { background: var(--board-section); }
+.cv-virtual:not(.cv-live) .fs-screen::before {
+  content: ""; position: absolute; inset: 36% 18%; border-block: 12px solid var(--board-border);
+  border-radius: var(--radius);
+}
+.cv-virtual:not(.cv-live) .fs-iframe { opacity: 0; }
+.cv-card-picture { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.cv-card-picture img { display: block; width: 100%; height: 100%; user-select: none; }
+.cv-live .cv-card-picture { opacity: 0; transition: opacity 140ms ease-out; }
+.cv-virtual:not(.cv-live) .ds-layer.on { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .cv-live .cv-card-picture { transition: none; } }
+
 /* canvas pictures ("render": "image") */
 .cv-pic { position: relative; overflow: hidden; border-radius: 14px; background: var(--bg); box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 12px 32px -12px rgba(0,0,0,.25); }
 .cv-pic-img { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }

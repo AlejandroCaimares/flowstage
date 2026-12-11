@@ -72,7 +72,7 @@ export function createShare(ctx) {
     const n = s.comments || 0;
     el.append(h('div', { class: 'sh-opts' },
       check(`Include comments (${n})`, 'comments', { disabled: !n }),
-      check('Canvas pictures', 'pictures', { disabled: !s.chrome || s.pictures, note: !s.chrome ? 'needs Chrome' : s.pictures ? 'always on for this project' : 'lighter for viewers, slower to export' })));
+      check('Pictures-only Canvas', 'pictures', { disabled: !s.chrome || s.pictures, note: !s.chrome ? 'needs Chrome' : s.pictures ? 'always on for this project' : 'keep the device cards in picture mode' })));
     if (s.needsBuild) {
       el.append(h('div', { class: 'sh-build' },
         h('label', null, 'App build folder'),

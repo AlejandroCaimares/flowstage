@@ -123,7 +123,7 @@ export async function publishCmd(args, deps) {
   await fsp.rm(path.join(work, 'site'), { recursive: true, force: true });
   await fsp.mkdir(work, { recursive: true });
   console.log(c.dim(`Exporting a copy for ${to}…`));
-  await exportProject(dir, { out: path.join(work, 'site'), app: args.app ? path.resolve(args.app) : null, pictures: !!args.pictures, comments: true, force: true, live, room: to === 'cloudflare' });
+  await exportProject(dir, { out: path.join(work, 'site'), app: args.app ? path.resolve(args.app) : null, pictures: args.pictures ? true : args['no-pictures'] ? false : undefined, comments: true, force: true, live, room: to === 'cloudflare' });
 
   // The files are scrambled before they leave this computer; the same salt each time keeps people who unlocked it unlocked.
   const lockSalt = prev.lockSalt || newSalt();
