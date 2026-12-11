@@ -101,7 +101,7 @@ Whoever gets it double-clicks **Open on Mac** or **Open on Windows**. That start
 
 ## Record a video
 
-Press **Record** in Present (top right, with the present controls) or the round button in the Flow player bar, or `Shift+R` in Prototype or Flow. It records in the browser you're using, with nothing to install:
+Press **Record video** in Present (top right, with the present controls) or the round button in the Flow player bar, or `Shift+R` in Prototype or Flow. It records in the browser you're using, with nothing to install:
 
 1. The browser asks what to share. Chrome and Edge offer **this tab** first; Firefox and Safari list windows and screens (a hint says **Pick this window**).
 2. Flowstage switches to Present, counts 3-2-1 (the count isn't recorded), then plays the flow from step 1 to the end and stops a second later. On Prototype there's no flow to play: it records what you do until you stop.

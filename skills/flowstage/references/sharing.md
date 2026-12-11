@@ -20,7 +20,7 @@ When the user wants to see it on their phone: tell them to press **Device** (top
 
 ## A video of a flow
 
-When the user wants a video (a demo, a walkthrough, something to post): tell them to open the flow, press **Record** (top right in Present, the round button in the Flow player bar, or `Shift+R`) and pick this tab (Chrome, Edge) or this window (Firefox, Safari). It switches to Present, counts down, plays the flow from step 1 to the end and stops itself a second later; `Esc` stops early. The file (`<project>-<flow>.mp4` or `.webm`) is offered for download in the browser; nothing is uploaded.
+When the user wants a video (a demo, a walkthrough, something to post): tell them to open the flow, press **Record video** (top right in Present, the round button in the Flow player bar, or `Shift+R`) and pick this tab (Chrome, Edge) or this window (Firefox, Safari). It switches to Present, counts down, plays the flow from step 1 to the end and stops itself a second later; `Esc` stops early. The file (`<project>-<flow>.mp4` or `.webm`) is offered for download in the browser; nothing is uploaded.
 
 - It's the person's browser asking to share the screen, so an agent can't start it from the terminal.
 - It needs `localhost` or `https`. On a plain-http Wi-Fi link (`dev --host` guests) and on phones there's no Record button; Present suggests the computer's screen recorder (`Cmd+Shift+5` on a Mac, `Win+Alt+R` on Windows).

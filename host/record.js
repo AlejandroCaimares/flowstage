@@ -24,10 +24,10 @@ export function createRecorder(ctx) {
   function button({ tip = false, compact = false } = {}) {
     if (!support.ok) {
       if (!tip) return null;
-      return h('button', { class: 'btn ghost rec-tip', title: `${support.why} ${RECORD_TIP}`, 'aria-label': 'How to record a video here', onclick: () => ctx.toast(RECORD_TIP, 'info', 7000), html: `${REC_ICON}<span>Record</span>` });
+      return h('button', { class: 'btn ghost rec-tip', title: `${support.why} ${RECORD_TIP}`, 'aria-label': 'How to record a video here', onclick: () => ctx.toast(RECORD_TIP, 'info', 7000), html: `${REC_ICON}<span>Record video</span>` });
     }
     // compact: the icon alone (the flow player bar is full already).
-    return h('button', { class: 'btn ghost rec-btn' + (compact ? ' icon' : ''), title: 'Record a video of this (Shift+R)', 'aria-label': 'Record a video', onclick: () => start(), html: compact ? REC_ICON : `${REC_ICON}<span>Record</span>` });
+    return h('button', { class: 'btn ghost rec-btn' + (compact ? ' icon' : ''), title: 'Record a video of this (Shift+R)', 'aria-label': 'Record a video', onclick: () => start(), html: compact ? REC_ICON : `${REC_ICON}<span>Record video</span>` });
   }
 
   async function start() {

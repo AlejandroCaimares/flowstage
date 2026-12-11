@@ -103,7 +103,7 @@ Read the reference before doing any of these:
 
 - **Comments and tasks** (`references/comments.md`): "fix the comments", **"go through my comments"** (tasks, including **Design mode** changes to code), **"listen for my comments"**, and joining a running session as an agent.
 - **Review status**: "what's approved?", "where's the review at?": `flowstage status [dir]` (`--json`) lists each screen and flow as Draft, In review, Approved, Changes requested or Changed since approved, with who and when. People set it in the host; don't set it for them.
-- **A video of a flow** ("record a demo", "make a video of the checkout"): the user records it in their own browser with **Record** in Present (or `Shift+R`) on localhost; it plays the flow from step 1 and offers the file to download. It can't be driven from the terminal (the browser asks the person what to share). See `references/sharing.md`.
+- **A video of a flow** ("record a demo", "make a video of the checkout"): the user records it in their own browser with **Record video** in Present (or `Shift+R`) on localhost; it plays the flow from step 1 and offers the file to download. For a video made from the terminal, use `flowstage video <flow-id>`. See `references/sharing.md`.
 - **Sharing** (`references/sharing.md`): working together live (`dev --host`), publishing a link (`flowstage publish --to cloudflare|netlify|vercel|github|gitlab`), or a shared copy (`flowstage export`, the **Share** zip that opens with a double-click). Only when the user asks.
 
 ## Gotchas
