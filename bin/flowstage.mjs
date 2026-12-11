@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
+import { findChrome, BROWSER_NAMES } from './browsers.mjs';
 import { publishCmd, unpublishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
 import { addProject, ensureLocationFor } from './projects.mjs';
 import { MIME, readBody, lanAddresses } from './net.mjs';
@@ -377,7 +378,7 @@ async function dev(args) {
           manifest = m;
         }
         const ok = await takeCover();
-        return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : 'Covers need Google Chrome (CHROME_PATH to point at it).' });
+        return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : `Covers need ${BROWSER_NAMES} (or CHROME_PATH pointing at one).` });
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
       if (req.method === 'POST' && (p === '/__fs/tweak-defaults' || p === '/__fs/flows')) {
@@ -554,7 +555,7 @@ async function dev(args) {
       if (p.startsWith('/__fs/assets/')) return serveDir(res, assetsDir, p.slice('/__fs/assets/'.length));
       // Canvas pictures: /__fs/shot.png|.json?screen=id&theme=light&tweaks={…} (waits while the picture is taken).
       if (p === '/__fs/shot.png' || p === '/__fs/shot.json') {
-        if (!shooter) { res.writeHead(503); return res.end('No Chrome found for canvas pictures; set CHROME_PATH.'); }
+        if (!shooter) { res.writeHead(503); return res.end(`No ${BROWSER_NAMES} found for canvas pictures; set CHROME_PATH.`); }
         const m = await readManifest(dir);
         const screen = (m.screens || []).find((x) => x.id === u.searchParams.get('screen'));
         if (!screen) { res.writeHead(404); return res.end('no such screen'); }
@@ -808,16 +809,6 @@ async function check(args) {
 }
 
 // ---------- shot ----------
-function findChrome() {
-  const cands = [
-    process.env.CHROME_PATH,
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    '/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary',
-    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
-  ].filter(Boolean);
-  return cands.find((p) => fs.existsSync(p));
-}
 
 /**
  * Real-time screenshot over the DevTools protocol (virtual time stalls on the live-reload stream).
@@ -825,7 +816,7 @@ function findChrome() {
  */
 async function shot(args) {
   const chrome = findChrome();
-  if (!chrome) { console.error('No Chrome found; set CHROME_PATH.'); process.exit(1); }
+  if (!chrome) { console.error(`No ${BROWSER_NAMES} found; install one or set CHROME_PATH.`); process.exit(1); }
   let target = args._[1] || '#/canvas';
   if (target.startsWith('#') || target.startsWith('/')) target = `http://localhost:${args.port || 4400}/${target.replace(/^\//, '')}`;
   const out = path.resolve(args.out || 'flowstage-shot.png');
@@ -1100,7 +1091,7 @@ async function exportCmd(args) {
 async function takePictures(out, em, opts = {}) {
   const chrome = findChrome();
   if (!chrome) {
-    console.log(c.yellow('  warn ') + 'No Chrome found for canvas pictures (set CHROME_PATH); the copy shows live screens on the canvas instead.');
+    console.log(c.yellow('  warn ') + `No ${BROWSER_NAMES} found for canvas pictures (set CHROME_PATH); the copy shows live screens on the canvas instead.`);
     if (em.canvas) { delete em.canvas.render; await fsp.writeFile(path.join(out, '__fs', 'manifest.json'), JSON.stringify(em)); }
     return { done: 0, total: 0, failed: 0, noChrome: true };
   }
@@ -1236,7 +1227,7 @@ async function targetsCmd(args) {
   const sc = (m.screens || []).find((x) => x.id === id);
   if (!sc) throw new Error(`flowstage targets <screen>  (screens: ${(m.screens || []).map((x) => x.id).join(', ')})`);
   const chrome = findChrome();
-  if (!chrome) throw new Error('flowstage targets needs Chrome (set CHROME_PATH).');
+  if (!chrome) throw new Error(`flowstage targets needs ${BROWSER_NAMES} (or CHROME_PATH).`);
   const url = await serverFor(dir, args);
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'flowstage-targets-'));
   const shooter = createShooter({ chrome, hostUrl: () => url, cacheDir: tmp, concurrency: 1 });
