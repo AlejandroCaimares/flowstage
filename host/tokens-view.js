@@ -14,13 +14,25 @@ import { newId } from './comments-core.js';
 const COPY = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>';
 const CLOSE = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 const SEARCH = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7" cy="7" r="4.25"/><path d="m10 10 3.5 3.5"/></svg>';
+const ico = (d) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const SECTION_ICON = {
+  color: ico('<circle cx="6" cy="6.5" r="3.5"/><circle cx="10" cy="6.5" r="3.5"/><circle cx="8" cy="10" r="3.5"/>'),
+  type: ico('<path d="M3 4.5V3h10v1.5M8 3v10M6 13h4"/>'),
+  spacing: ico('<path d="M2.5 3v10M13.5 3v10M5 8h6M5 8l1.5-1.5M5 8l1.5 1.5M11 8l-1.5-1.5M11 8l-1.5 1.5"/>'),
+  effect: ico('<rect x="2.5" y="2.5" width="8" height="8" rx="2"/><path d="M13.5 6v5.5a2 2 0 0 1-2 2H6"/>'),
+  motion: ico('<path d="M2.5 12.5c4 0 4-9 11-9"/><circle cx="2.5" cy="12.5" r=".6" fill="currentColor"/>'),
+  radius: ico('<path d="M3 13V8a5 5 0 0 1 5-5h5"/>'),
+  border: ico('<rect x="2.5" y="2.5" width="11" height="11" rx="1.5" stroke-dasharray="2.2 1.6"/>'),
+  icon: ico('<path d="M8 2.2l1.7 3.6 3.8.5-2.8 2.6.7 3.8L8 10.9l-3.4 1.8.7-3.8-2.8-2.6 3.8-.5z"/>'),
+  other: ico('<circle cx="4" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12" cy="8" r="1"/>'),
+};
 const FILTERS = [['all', 'All'], ['suggested', 'Suggested'], ['differs', 'Differs'], ['code', 'Only in code'], ['files', 'Only in files']];
 const PLUS = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>';
 
 const label = (seg) => String(seg).replace(/[-_]/g, ' ');
 const KIND = { primitive: ['Primitives', 'Raw values. Other tokens point at these.'], semantic: ['Semantic', 'Named by purpose; they point at primitives.'],
   component: ['Component', 'Tokens for one component.'], code: ['In the app’s CSS', 'Custom properties no token file defines.'] };
-const title = (s) => String(s).replace(/^\w/, (c) => c.toUpperCase());
+const title2 = (s) => String(s).replace(/^\w/, (c) => c.toUpperCase());
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 /** "from tokens/brew.tokens.json and the app's CSS", or "from 3 files and the app's CSS". */
@@ -57,9 +69,11 @@ export function createTokensView(ctx, opts) {
     model: null, live: null, match: null, tokens: [], modes: [], files: [], problems: [], loading: true,
     query: '', filter: 'all', selected: null, usage: null, scanning: null, error: null,
     edits: [], note: '', editing: null, trayOpen: false,
-    data: null, brands: [], brand: null, collections: [], collectionsOn: false, navOpen: new Set(),
+    data: null, brands: [], brand: null, collections: [], collectionsOn: false, icons: [], iconSize: 24,
   };
   const brandKey = () => 'fs.tokens.brand:' + (ctx.manifest?.name || location.pathname);
+  const sectionKey = () => 'fs.tokens.section:' + (ctx.manifest?.name || location.pathname);
+  state.section = store.get(sectionKey()) || 'color';
   const canEdit = () => !ctx.static && !ctx.guest;
   /** The tokens with the pending suggestions applied (what the page shows). */
   const myEdits = () => state.edits.filter((e) => !e.brand || e.brand === state.brand);
@@ -183,6 +197,7 @@ export function createTokensView(ctx, opts) {
     state.brand = b?.name || null;
     state.model = b ? { ...d, tokens: b.tokens, modes: b.modes, problems: b.problems, collections: b.collections, collectionsOn: b.collectionsOn } : d;
     state.files = d.files || [];
+    state.icons = d.icons || [];
     state.problems = state.model.problems || [];
     combine();
   }
@@ -322,6 +337,10 @@ export function createTokensView(ctx, opts) {
   function select(path, scroll = false) {
     state.selected = path;
     state.editing = null;
+    // A token in another category opens that category's page.
+    const t = path && !path.startsWith('icon:') ? shown().find((x) => x.path === path) : null;
+    const key = t ? tokenSection(t) : path?.startsWith('icon:') ? 'icon' : null;
+    if (key && !across() && key !== currentSection(sectionsOf(visible()))) { state.section = key; store.set(sectionKey(), key); paintMain(); }
     for (const r of main.querySelectorAll('[data-token]')) r.classList.toggle('on', r.dataset.token === path);
     paintDetail();
     if (scroll) main.querySelector(`[data-token="${CSS.escape(path)}"]`)?.scrollIntoView({ block: 'center' });
@@ -438,96 +457,157 @@ export function createTokensView(ctx, opts) {
 
   /** A section's groups: effects by kind (drop, inner, layer blur, background blur), the rest by their parent path. */
   const groupsOf = (key, ts) => (key === 'effect' ? groupEffects(ts) : groupTokens(ts));
-  const sectionsOf = (list) => TOKEN_SECTIONS.map(([key, title]) => [key, title, list.filter((t) => tokenSection(t) === key)]).filter(([, , ts]) => ts.length);
-
-  /** The left nav: collections → sections → groups (a section opens to its groups, as deep as the names go). */
-  function navSection(prefix, key, title, ts) {
-    const id = `${prefix}${key}`;
-    const groups = groupsOf(key, ts);
-    const open = state.navOpen.has(id);
-    const many = groups.length > 1;
-    const item = h('div', { class: 'tk-nav-sec' + (open ? ' open' : '') },
-      h('a', { href: '#', class: 'tk-nav-item', 'aria-expanded': many ? String(open) : null, onclick: (e) => {
-        e.preventDefault();
-        if (many) { open ? state.navOpen.delete(id) : state.navOpen.add(id); paintNav(); }
-        jump('tk-sec-' + id);
-      } }, many ? h('span', { class: 'tk-caret', 'aria-hidden': 'true' }) : h('span', { class: 'tk-caret none' }), h('span', null, title), h('span', { class: 'tk-count' }, ts.length)));
-    if (many && open) item.append(h('div', { class: 'tk-nav-groups' }, ...groups.map((g) => h('a', { href: '#', class: 'tk-nav-sub', title: g.key, onclick: (e) => { e.preventDefault(); jump(`tk-g-${id}-${slug(g.key)}`); } },
-      h('span', null, groupLabel(g, key)), h('span', { class: 'tk-count' }, g.tokens.length)))));
-    return item;
-  }
+  /** Every category with its tokens (Icons also counts the project's SVG files). */
+  const sectionsOf = (list, icons = iconsShown()) => TOKEN_SECTIONS.map(([key, title]) => [key, title, list.filter((t) => tokenSection(t) === key)])
+    .filter(([key, , ts]) => ts.length || (key === 'icon' && icons.length));
   /** "Text / muted" for color.text.muted inside Colours: the path below the section's first segment. */
   const groupLabel = (g, key) => (key === 'effect' || !g.key ? g.title : g.key.split('.').slice(g.key.split('.').length > 1 ? 1 : 0).map((x) => label(x).replace(/^\w/, (c) => c.toUpperCase())).join(' / '));
+  /** Search and the filters look across every category; otherwise the page shows one category. */
+  const across = () => !!state.query.trim() || state.filter !== 'all';
+  const iconsShown = () => { const q = state.query.trim().toLowerCase(); return state.filter !== 'all' ? [] : (state.icons || []).filter((i) => !q || i.name.toLowerCase().includes(q) || i.file.toLowerCase().includes(q)); };
+  function currentSection(secs) {
+    if (!secs.length) return null;
+    return secs.some(([k]) => k === state.section) ? state.section : secs[0][0];
+  }
+  function goSection(key) {
+    state.section = key;
+    store.set(sectionKey(), key);
+    main.scrollTop = 0;
+    // The detail panel belongs to the page it was opened on.
+    const sel = state.selected;
+    const selKey = sel?.startsWith('icon:') ? 'icon' : sel ? tokenSection(shown().find((t) => t.path === sel) || { path: sel }) : null;
+    if (sel && selKey !== key && !state.editing) { state.selected = null; paintDetail(); }
+    paintMain();
+  }
 
-  let lastList = [];
-  function paintNav(list = lastList) {
-    lastList = list;
-    if (!state.collectionsOn) {
-      nav.replaceChildren(h('b', { class: 'tk-nav-title' }, 'Sections'), ...sectionsOf(list).map(([key, title, ts]) => navSection('', key, title, ts)));
-      return;
-    }
-    nav.replaceChildren(h('b', { class: 'tk-nav-title' }, 'Collections'), ...state.collections.map((c) => {
-      const ts = list.filter((t) => (t.collection || 'Tokens') === c.name);
-      if (!ts.length) return null;
-      const id = 'c-' + slug(c.name);
-      return h('div', { class: 'tk-nav-col' },
-        h('a', { href: '#', class: 'tk-nav-colhead', onclick: (e) => { e.preventDefault(); jump('tk-col-' + id); } },
-          h('span', { class: 'tk-kind-dot tk-kind-' + (c.kind || 'none'), 'aria-hidden': 'true' }), h('span', null, title(c.name)), h('span', { class: 'tk-count' }, ts.length)),
-        ...(() => {
-          const secs = sectionsOf(ts);
-          if (secs.length !== 1) return secs.map(([key, title, sts]) => navSection(id + '-', key, title, sts));
-          const [key, , sts] = secs[0];
-          const groups = groupsOf(key, sts);
-          return groups.length < 2 ? [] : [h('div', { class: 'tk-nav-groups flat' }, ...groups.map((g) => h('a', { href: '#', class: 'tk-nav-sub', onclick: (e) => { e.preventDefault(); jump(`tk-g-${id}-${key}-${slug(g.key)}`); } },
-            h('span', null, groupLabel(g, key)), h('span', { class: 'tk-count' }, g.tokens.length))))];
-        })());
+  function navLink(text, count, id, cls = 'tk-nav-sub', extra = null) {
+    return h('a', { href: '#', class: cls, title: text, onclick: (e) => { e.preventDefault(); jump(id); } }, extra, h('span', null, text), h('span', { class: 'tk-count' }, count));
+  }
+  /** The left nav: the categories; under the open one, its collections and groups. */
+  function paintNav(list, secs) {
+    const cur = across() ? null : currentSection(secs);
+    nav.replaceChildren(h('b', { class: 'tk-nav-title' }, across() ? 'Results' : 'Tokens'), ...secs.map(([key, title, ts]) => {
+      const n = ts.length + (key === 'icon' ? iconsShown().length : 0);
+      const on = key === cur;
+      const item = h('div', { class: 'tk-nav-sec' + (on ? ' open' : '') },
+        h('a', { href: '#', class: 'tk-nav-item' + (on ? ' on' : ''), 'aria-current': on ? 'page' : null, onclick: (e) => { e.preventDefault(); across() ? jump('tk-sec-' + key) : goSection(key); } },
+          h('span', { class: 'tk-nav-ico', html: SECTION_ICON[key] || SECTION_ICON.other, 'aria-hidden': 'true' }), h('span', null, title), h('span', { class: 'tk-count' }, n)));
+      if (!on) return item;
+      const sub = [];
+      if (key === 'icon') {
+        const sets = [...new Set(iconsShown().map((i) => i.set))];
+        if (sets.length > 1) for (const set of sets) sub.push(navLink(set || 'Icons', iconsShown().filter((i) => i.set === set).length, `tk-icons-${slug(set)}`));
+      } else if (state.collectionsOn) {
+        for (const c of state.collections) {
+          const cts = ts.filter((t) => (t.collection || 'Tokens') === c.name);
+          if (!cts.length) continue;
+          sub.push(navLink(title2(c.name), cts.length, `tk-col-${key}-${slug(c.name)}`, 'tk-nav-colsub', h('span', { class: 'tk-kind-dot tk-kind-' + (c.kind || 'none'), 'aria-hidden': 'true' })));
+          const groups = groupsOf(key, cts);
+          if (groups.length > 1) sub.push(h('div', { class: 'tk-nav-groups' }, ...groups.map((g) => navLink(groupLabel(g, key), g.tokens.length, `tk-g-${key}-${slug(c.name)}-${slug(g.key)}`))));
+        }
+      } else {
+        const groups = groupsOf(key, ts);
+        if (groups.length > 1) sub.push(...groups.map((g) => navLink(groupLabel(g, key), g.tokens.length, `tk-g-${key}--${slug(g.key)}`)));
+      }
+      if (sub.length) item.append(h('div', { class: 'tk-nav-groups top' }, ...sub));
+      return item;
     }));
   }
 
-  function sectionBlock(prefix, key, title, ts, level = 2) {
+  /** The groups of one category within one collection (or the whole category). */
+  function groupBlocks(key, ts, coll = '') {
     const groups = groupsOf(key, ts);
-    const id = prefix + key;
-    const H = level === 2 ? 'h2' : 'h3', G = level === 2 ? 'h3' : 'h4';
-    return h('section', { class: 'tk-section' + (level > 2 ? ' tk-sub' : ''), id: 'tk-sec-' + id, 'aria-labelledby': 'tk-h-' + id },
-      h(H, { id: 'tk-h-' + id, class: 'tk-sec-title' }, title, h('span', { class: 'tk-count' }, ts.length)),
-      ...groups.map((g) => h('div', { class: 'tk-group', id: `tk-g-${id}-${slug(g.key)}` },
-        groups.length > 1 || g.key.includes('.') || groupStatus(g) || key === 'effect'
-          ? h(G, { class: 'tk-group-title' }, groupLabel(g, key), key === 'effect' ? null : h('small', null, g.key), groupStatus(g) ? badge(g.tokens[0]) : null) : null,
-        key === 'color' ? colourGroup(g) : listGroup(g, key))));
+    return groups.map((g) => h('div', { class: 'tk-group', id: `tk-g-${key}-${slug(coll)}-${slug(g.key)}` },
+      groups.length > 1 || g.key.includes('.') || groupStatus(g) || key === 'effect'
+        ? h('h3', { class: 'tk-group-title' }, groupLabel(g, key), key === 'effect' ? null : h('small', null, g.key), groupStatus(g) ? badge(g.tokens[0]) : null) : null,
+      key === 'color' ? colourGroup(g) : listGroup(g, key)));
   }
+  /** One category: its collections (primitives first) and their groups. */
+  function categoryBody(key, ts) {
+    const out = [];
+    if (key === 'icon') { if (ts.length) out.push(...groupBlocks(key, ts)); out.push(...iconBlocks()); return out; }
+    if (!state.collectionsOn) return groupBlocks(key, ts);
+    for (const c of state.collections) {
+      const cts = ts.filter((t) => (t.collection || 'Tokens') === c.name);
+      if (!cts.length) continue;
+      const [kindName, kindWhy] = KIND[c.kind] || [];
+      out.push(h('div', { class: 'tk-collection', id: `tk-col-${key}-${slug(c.name)}` },
+        h('header', { class: 'tk-col-head' },
+          h('div', null, h('h2', null, title2(c.name), h('span', { class: 'tk-count' }, cts.length)), kindWhy ? h('p', { class: 'muted' }, kindWhy) : null),
+          kindName ? h('span', { class: 'tk-kind tk-kind-' + c.kind }, kindName) : null),
+        ...groupBlocks(key, cts, c.name)));
+    }
+    return out;
+  }
+  const SECTION_ABOUT = {
+    color: 'Every colour, by collection. Each theme is a column.', type: 'Families, weights and text styles, drawn as they look.',
+    spacing: 'Space and sizes, drawn to scale.', effect: 'Drop shadows, inner shadows, layer blur and background blur.',
+    motion: 'Durations and easing curves.', radius: 'Corner radii.', border: 'Border widths and styles.',
+    icon: 'The project’s icons and icon tokens.', other: 'Tokens that fit no other category.',
+  };
 
   function paintMain() {
     const list = visible();
-    paintNav(list);
+    const secs = sectionsOf(list);
+    paintNav(list, secs);
     const top = main.scrollTop;
     const blocks = [];
     if (state.problems.length) {
       blocks.push(h('details', { class: 'tk-problems' }, h('summary', null, `${state.problems.length} ${state.problems.length === 1 ? 'problem' : 'problems'} in the token files`),
         h('ul', null, ...state.problems.map((p) => h('li', null, p)))));
     }
-    if (!state.loading && !state.tokens.length) {
+    if (!state.loading && !state.tokens.length && !(state.icons || []).length) {
       blocks.push(h('div', { class: 'tk-empty' },
         h('h2', null, 'No tokens yet'),
         h('p', null, 'Add token files to the project (W3C DTCG, Tokens Studio, Style Dictionary, Figma’s variables export, Material Theme Builder, or CSS custom properties) in tokens/, or point flowstage.json at them:'),
         h('pre', null, '"tokens": { "files": ["tokens/**/*.json"] }'),
         h('p', { class: 'muted' }, state.liveRead ? 'The app’s CSS has no custom properties on :root either.' : 'Reading the app’s CSS…')));
     }
-    if (!state.loading && state.tokens.length && !list.length) blocks.push(h('p', { class: 'tk-none muted' }, 'No tokens match.'));
-    if (state.collectionsOn) {
-      for (const c of state.collections) {
-        const ts = list.filter((t) => (t.collection || 'Tokens') === c.name);
-        if (!ts.length) continue;
-        const id = 'c-' + slug(c.name);
-        const [kindName, kindWhy] = KIND[c.kind] || [];
-        blocks.push(h('div', { class: 'tk-collection', id: 'tk-col-' + id },
-          h('header', { class: 'tk-col-head' },
-            h('div', null, h('h2', null, title(c.name), h('span', { class: 'tk-count' }, ts.length)), kindWhy ? h('p', { class: 'muted' }, kindWhy) : null),
-            kindName ? h('span', { class: 'tk-kind tk-kind-' + c.kind }, kindName) : null),
-          ...sectionsOf(ts).map(([key, title, sts]) => sectionBlock(id + '-', key, title, sts, 3))));
+    if (!state.loading && (state.tokens.length || state.icons?.length) && !secs.length) blocks.push(h('p', { class: 'tk-none muted' }, 'No tokens match.'));
+    if (across()) {
+      for (const [key, title, ts] of secs) blocks.push(h('section', { class: 'tk-section', id: 'tk-sec-' + key },
+        h('h2', { class: 'tk-sec-title' }, h('span', { class: 'tk-nav-ico', html: SECTION_ICON[key] || SECTION_ICON.other, 'aria-hidden': 'true' }), title, h('span', { class: 'tk-count' }, ts.length + (key === 'icon' ? iconsShown().length : 0))),
+        ...categoryBody(key, ts)));
+    } else {
+      const key = currentSection(secs);
+      const sec = secs.find(([k]) => k === key);
+      if (sec) {
+        const [, title, ts] = sec;
+        const n = ts.length + (key === 'icon' ? iconsShown().length : 0);
+        blocks.push(h('header', { class: 'tk-page-head' }, h('h2', null, title, h('span', { class: 'tk-count' }, n)), h('p', { class: 'muted' }, SECTION_ABOUT[key] || '')),
+          ...categoryBody(key, ts));
       }
-    } else for (const [key, title, ts] of sectionsOf(list)) blocks.push(sectionBlock('', key, title, ts));
+    }
     main.replaceChildren(...blocks);
     main.scrollTop = top;
+  }
+
+  // ---------- icons ----------
+  const iconSrc = (svg) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  function iconBlocks() {
+    const icons = iconsShown();
+    if (!icons.length) return [];
+    const sets = [...new Set(icons.map((i) => i.set))];
+    const sizes = h('div', { class: 'seg tk-icon-sizes', role: 'group', 'aria-label': 'Icon size' }, ...[16, 20, 24, 32, 48].map((n) => h('button', {
+      class: state.iconSize === n ? 'on' : '', 'aria-pressed': String(state.iconSize === n), onclick: () => { state.iconSize = n; paintMain(); } }, n)));
+    return [h('div', { class: 'tk-icon-bar' }, h('span', { class: 'muted' }, `${icons.length} icon${icons.length === 1 ? '' : 's'} from ${sets.length > 1 ? sets.length + ' sets' : 'the project'}`), sizes),
+      ...sets.map((set) => h('div', { class: 'tk-group', id: `tk-icons-${slug(set)}` },
+        sets.length > 1 ? h('h3', { class: 'tk-group-title' }, set || 'Icons', h('small', null, icons.filter((i) => i.set === set).length)) : null,
+        h('div', { class: 'tk-icons', style: `--icon:${state.iconSize}px` }, ...icons.filter((i) => i.set === set).map((i) => h('button', {
+          class: 'tk-icon' + (state.selected === 'icon:' + i.file ? ' on' : ''), 'data-token': 'icon:' + i.file, title: i.file, onclick: () => select('icon:' + i.file),
+        }, h('span', { class: 'tk-icon-art' }, h('img', { src: iconSrc(i.svg), alt: '', width: state.iconSize, height: state.iconSize, loading: 'lazy' })), h('small', null, i.name))))))];
+  }
+  function iconDetail(file) {
+    const i = (state.icons || []).find((x) => x.file === file);
+    if (!i) return null;
+    return [
+      h('div', { class: 'tk-d-head' }, h('div', null, h('small', { class: 'muted' }, 'Icon'), h('h2', null, i.name)),
+        h('button', { class: 'tk-copy', 'aria-label': 'Close', title: 'Close (Esc)', html: CLOSE, onclick: () => select(null) })),
+      h('div', { class: 'tk-icon-stage' }, ...[16, 24, 48].map((n) => h('img', { src: iconSrc(i.svg), alt: `${i.name} at ${n}px`, width: n, height: n }))),
+      h('div', { class: 'tk-d-row' }, h('span', { class: 'muted' }, 'File'), h('span', { class: 'tk-d-v' }, h('code', null, i.file)), copyBtn(i.file, 'the path')),
+      i.set ? h('div', { class: 'tk-d-row' }, h('span', { class: 'muted' }, 'Set'), h('span', { class: 'tk-d-v' }, i.set)) : null,
+      h('div', { class: 'tk-d-row' }, h('span', { class: 'muted' }, 'Size'), h('span', { class: 'tk-d-v' }, `${(new Blob([i.svg]).size / 1024).toFixed(1)} KB`), copyBtn(i.svg, 'the SVG')),
+    ];
   }
 
   function copyBtn(text, what) {
@@ -570,6 +650,13 @@ export function createTokensView(ctx, opts) {
       return;
     }
     el.classList.remove('tk-editing-wide');
+    if (state.selected?.startsWith('icon:')) {
+      const rows = iconDetail(state.selected.slice(5));
+      detail.hidden = !rows;
+      el.classList.toggle('tk-has-detail', !!rows);
+      detail.replaceChildren(...(rows || []).filter(Boolean));
+      return;
+    }
     const t = shown().find((x) => x.path === state.selected);
     detail.hidden = !t;
     el.classList.toggle('tk-has-detail', !!t);
@@ -598,7 +685,7 @@ export function createTokensView(ctx, opts) {
     rows.push(field('Type', section === 'effect' ? { 'drop-shadow': 'Drop shadow', 'inner-shadow': 'Inner shadow', 'layer-blur': 'Layer blur', 'background-blur': 'Background blur' }[effectKind(t)] : t.type || '—'));
     if (state.collectionsOn && t.collection) {
       const c = state.collections.find((x) => x.name === t.collection);
-      rows.push(field('Collection', h('span', null, title(t.collection), c?.kind && KIND[c.kind] ? h('span', { class: 'tk-kind tk-kind-' + c.kind }, KIND[c.kind][0]) : null)));
+      rows.push(field('Collection', h('span', null, title2(t.collection), c?.kind && KIND[c.kind] ? h('span', { class: 'tk-kind tk-kind-' + c.kind }, KIND[c.kind][0]) : null)));
     }
     if (state.brand && t.source?.some((s) => s.brand)) rows.push(field('Brand', h('span', null, state.brand, h('span', { class: 'muted' }, ' · differs per brand'))));
     rows.push(h('h3', null, modes.length > 1 ? 'Values' : 'Value'));
@@ -688,6 +775,8 @@ export function createTokensView(ctx, opts) {
     el,
     open(params) {
       const token = params?.get?.('token');
+      const section = params?.get?.('section');
+      if (section && TOKEN_SECTIONS.some(([k]) => k === section)) { state.section = section; store.set(sectionKey(), section); if (state.model) paintMain(); }
       if (!state.model) refresh().then(() => token && select(token, true));
       else if (token) select(token, true);
     },

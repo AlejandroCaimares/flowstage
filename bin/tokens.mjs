@@ -133,13 +133,37 @@ export function projectTokens(dir, manifest) {
   const { brands, models } = buildBrands(files.map(({ format, ...f }) => f), { format: cfg.format || 'auto', brandGroup: cfg.brandGroup, collectionKinds: kinds });
   const model = models[0];
   const list = brands.map((name, i) => ({ name, modes: models[i].modes, tokens: [...models[i].tokens.values()], problems: models[i].problems, collections: models[i].collections, collectionsOn: models[i].collectionsOn }));
-  return { ...model, brands: list, files: [...new Set(files.map((f) => f.name.replace(/ \(from \$extensions\)$/, '')))], problems: [...problems, ...model.problems] };
+  return { ...model, brands: list, icons: projectIcons(dir, cfg), files: [...new Set(files.map((f) => f.name.replace(/ \(from \$extensions\)$/, '')))], problems: [...problems, ...model.problems] };
+}
+
+const ICONS_AUTO = ['icons/**/*.svg', '**/icons/**/*.svg', '**/icon/**/*.svg', 'assets/**/icons/**/*.svg'];
+/**
+ * The project's SVG icons (tokens.icons globs, or folders named icons/): [{ name, file, set, svg }], at most 800, each
+ * under 64 KB. The page draws them as images (an <img> runs no script), so the SVG text is passed as is.
+ */
+export function projectIcons(dir, cfg = {}) {
+  if (cfg.icons === false) return [];
+  const globs = (Array.isArray(cfg.icons) && cfg.icons.length ? cfg.icons : ICONS_AUTO).map(globRe);
+  const out = [];
+  for (const f of walk(dir).filter((x) => x.endsWith('.svg') && globs.some((g) => g.test(x))).sort()) {
+    if (out.length >= 800) break;
+    try {
+      const full = path.join(dir, f);
+      if (fs.statSync(full).size > 65536) continue;
+      const svg = fs.readFileSync(full, 'utf8');
+      if (!/<svg[\s>]/i.test(svg)) continue;
+      const parts = f.split('/');
+      const i = parts.findIndex((p) => /^icons?$/i.test(p));
+      out.push({ name: parts.at(-1).replace(/\.svg$/i, ''), file: f, set: parts.slice(i + 1, -1).join('/') || (i > 0 ? parts[i - 1] : ''), svg });
+    } catch {}
+  }
+  return out;
 }
 
 /** What /__fs/tokens and the static __fs/tokens.json serve. */
 export function tokensPayload(t, cssPrefix = '') {
   return { files: t.files, modes: t.modes, tokens: [...t.tokens.values()], problems: t.problems, cssPrefix, collections: t.collections, collectionsOn: t.collectionsOn,
-    brands: t.brands.map((b) => ({ ...b, brand: b.name })) };
+    brands: t.brands.map((b) => ({ ...b, brand: b.name })), icons: t.icons || [] };
 }
 
 /** `flowstage tokens [dir] [--json] [--live] [export --format dtcg|css] [--out file]` */

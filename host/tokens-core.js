@@ -593,6 +593,7 @@ export function checkTokensConfig(cfg) {
   if (cfg.brands !== undefined && (!isObj(cfg.brands) || !Object.values(cfg.brands).every(globList))) errs.push('tokens.brands must map a brand name to a list of paths or globs');
   if (cfg.collections !== undefined && (!isObj(cfg.collections) || !Object.values(cfg.collections).every((c) => COLLECTION_KINDS.includes(c) || (isObj(c) && (c.kind === undefined || COLLECTION_KINDS.includes(c.kind)) && (c.files === undefined || globList(c.files))))))
     errs.push(`tokens.collections must map a collection name to a kind (${COLLECTION_KINDS.join(', ')}) or { "kind", "files": [globs] }`);
+  if (cfg.icons !== undefined && cfg.icons !== false && !globList(cfg.icons)) errs.push('tokens.icons must be a list of globs for SVG files, or false');
   for (const k of ['brandGroup', 'brandCollection']) if (cfg[k] !== undefined && (typeof cfg[k] !== 'string' || !cfg[k])) errs.push(`tokens.${k} must be a name`);
   return errs;
 }
@@ -619,14 +620,15 @@ export const READ_CSS_VARS = `(function () {
 // ---------- the Tokens page: sections and groups (pure, tested) ----------
 
 export const TOKEN_SECTIONS = [
-  ['color', 'Colours'], ['type', 'Typography'], ['spacing', 'Spacing & sizes'], ['radius', 'Radius'],
-  ['border', 'Borders'], ['effect', 'Effects'], ['motion', 'Motion'], ['other', 'Other'],
+  ['color', 'Colours'], ['type', 'Typography'], ['spacing', 'Spacing & sizes'], ['effect', 'Effects'], ['motion', 'Motion'],
+  ['radius', 'Radius'], ['border', 'Borders'], ['icon', 'Icons'], ['other', 'Other'],
 ];
 
 /** Which section of the Tokens page a token belongs in. */
 export function tokenSection(t) {
   const p = t.path.toLowerCase(), type = t.type, v = typeof t.value === 'string' ? t.value : '';
   if (type === 'color' || (!type && parseColor(v))) return 'color';
+  if (type === 'asset' || type === 'icon' || (/(^|\.)(icons?|glyphs?)(\.|$)/.test(p) && /^(<svg|data:image\/svg|[\w./-]+\.svg$|url\()/i.test(v.trim()))) return 'icon';
   if (['typography', 'fontFamily', 'fontWeight'].includes(type) || /(^|\.)(font|fonts|text|type|typography|leading|line-?height|letter-?spacing|tracking|font-?size)(\.|$)/.test(p)) return 'type';
   if (type === 'shadow' || type === 'blur' || /(^|\.)(shadow|shadows|elevation|effect|effects|blur|blurs|backdrop|backdrop-blur)(\.|$)/.test(p)) return 'effect';
   if (/(^|\.)(radius|radii|rounded|corner|corners)(\.|$)/.test(p)) return 'radius';
