@@ -51,3 +51,30 @@ Use these wherever the person writes in words for the agent to act on: Make vari
 - [ ] Screenshots in light and dark theme, looked at, for every new panel, toolbar, dialog and board item.
 - [ ] No copied third-party assets; icons are Flowstage's own SVG; colours come from tokens.
 - [ ] Keys: no collision with the existing keymap; every new key is in README Keys.
+
+## Reference implementation: figcraft
+
+Owner direction (2026-12-11): look at **[storytold/figcraft](https://github.com/storytold/figcraft)** for anything useful. It's an open-source, clean-room reimplementation of Figma-style design and collaboration, in Rust, dual-licensed MIT/Apache-2.0.
+
+**How to use it:**
+- **Read it for behaviour and edge cases.** Its `*_tests.rs` files are the most valuable part: turn the cases that apply into our `node:test` cases.
+- **Porting a small algorithm to JS is allowed.** Examples: snapping, fractional z-order keys, elbow routing. Credit it with a comment at the top of the function (`// Adapted from storytold/figcraft <path> (MIT/Apache-2.0)`) and add a line to a `NOTICE` file in the repo root, creating it if missing.
+- **Never copy** its brand, icons, fonts or images (`docs/brand`, `assets`). Don't add it as a dependency: Flowstage stays zero-dependency JS.
+- **Paths can move.** Search its tree if one below is gone, and say in the hand-off report what you used.
+
+**Where to look, by item:**
+
+| Our item | figcraft paths |
+|---|---|
+| A1 undo/redo | `crates/collab/src/history.rs`, `crates/engine/src/history_behaviour_tests.rs`, `crates/engine/src/batch_undo_snapshot_tests.rs` (one drag = one undo step) |
+| A1 stable z-order and item order | `crates/collab/src/frac.rs` + `frac_tests.rs`: fractional indexing, so a reorder changes one item's key, not every item (smaller git diffs) |
+| A1/A5 selection | `crates/engine/src/cmd/edit/select.rs`, `crates/engine/src/multi_select_depth_tests.rs` (click depth into sections) |
+| A2 sections | `crates/engine/src/cmd/section.rs`, `crates/doc/src/section_tone.rs` + tests (section colours that work in light and dark) |
+| A3 images | `apps/figcraft-web/src/pasted.rs` (paste handling), `crates/engine/src/canvas/image_hit.rs` |
+| A4 connectors | `crates/engine/src/boards/board/connectors.rs`, `crates/engine/src/board_connector_tests.rs`, `crates/engine/src/connector_anywhere_tests.rs` |
+| A5 snapping and guides | `crates/engine/src/canvas/snap.rs`, `crates/engine/src/canvas/guides.rs`, `crates/engine/src/guide_snap_tests.rs`, `grid_object_snap_tests.rs`, `frame_guides_tests.rs` |
+| B1 pages | `crates/engine/src/cmd/page.rs`, `crates/engine/src/live_opening_page_tests.rs` |
+| B4 visual diff | `crates/doc/src/diff_tests.rs`, `crates/collab/src/diff.rs` (a structural diff, useful beside our pixel diff) |
+| B5 branches | `crates/engine/src/branch_tests.rs`, `branch_versions_tests.rs`, `branch_live_tests.rs`, `crates/collab/src/merge.rs`, `crates/engine/src/cmd/file/version.rs` |
+| Agent features (B2, #40) | `crates/agent/src/brief.rs` (how it briefs the agent), `crates/mcp` |
+| Later, Phase E #29 multiplayer | `crates/collab/*` (change, merge, journal, board sync) |
