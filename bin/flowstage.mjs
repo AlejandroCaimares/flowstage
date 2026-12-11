@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
+import { diffCmd } from './diff.mjs';
 import { launchChrome, firstPage, connect } from './cdp.mjs';
 import { videoCmd } from './video-cmd.mjs';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
@@ -204,7 +205,7 @@ function listen(server, port, address = '127.0.0.1') {
       server.once('error', (e) => {
         if (e.code === 'EADDRINUSE' && left > 0) tryPort(p + 1, left - 1); else reject(e);
       });
-      server.listen(p, address, () => resolve(p));
+      server.listen(p, address, () => resolve(server.address().port));
     };
     tryPort(port, 20);
   });
@@ -242,7 +243,9 @@ async function dev(args) {
   // Manifest edits reload the host; static app edits reload the frames.
   let t1, t2, boardWatch;
   let commentsWrote = 0, t3;
-  fs.watch(dir, (ev, name) => {
+  const isolated = process.env.FLOWSTAGE_ISOLATED === '1';
+  const captureCache = isolated ? process.env.FLOWSTAGE_SHOT_CACHE : null;
+  if (!captureCache) fs.watch(dir, (ev, name) => {
     // comments.json edited by hand or by an agent (resolving what it fixed): the host reloads its comments.
     if (name === COMMENTS) {
       if (Date.now() - commentsWrote < 500) return;
@@ -265,7 +268,7 @@ async function dev(args) {
   const staticDir = manifest.app && manifest.app.serve ? path.resolve(dir, manifest.app.serve) : null;
   // "app.watch": a build output to watch when the app runs elsewhere (a wasm or dist folder): same as a static edit.
   const watchDir = staticDir || (manifest.app && manifest.app.watch ? path.resolve(dir, manifest.app.watch) : null);
-  if (watchDir) {
+  if (watchDir && !captureCache) {
     try {
       fs.watch(watchDir, { recursive: true }, (ev, name) => {
         if (name && insideDir(path.resolve(watchDir, name), path.join(dir, BOARD_ASSETS))) return;
@@ -304,7 +307,7 @@ async function dev(args) {
   const exportInfo = (r) => ({ out: r.out, rel: path.relative(dir, r.out) || '.', size: r.size, zipSize: r.zipSize, comments: r.comments, pictures: r.pictures, at: new Date().toISOString() });
   let shooter = null; // canvas pictures (canvas.render "image"), made once the host has a URL
   let takeCover = async () => false, coverT = null;
-  const coverSoon = (ms) => { clearTimeout(coverT); coverT = setTimeout(() => takeCover(), ms); coverT.unref?.(); };
+  const coverSoon = (ms) => { if (args['no-cover']) return; clearTimeout(coverT); coverT = setTimeout(() => takeCover(), ms); coverT.unref?.(); };
 
   /** Guests from the network: the access code, once (the link's ?key= becomes a cookie). True = answered here. */
   const gate = (req, res, u = new URL(req.url, 'http://x')) => {
@@ -766,7 +769,7 @@ async function dev(args) {
         try { tw = JSON.parse(u.searchParams.get('tweaks') || '{}'); } catch {}
         // over: values that win over the screen's own tweaks (a state grid's cell).
         try { over = JSON.parse(u.searchParams.get('over') || 'null'); } catch {}
-        const file = await shooter.get(screen, u.searchParams.get('theme') || 'light', tw, over && Object.keys(over).length ? over : undefined);
+        const file = await shooter.get(screen, u.searchParams.get('theme') || 'light', tw, over && Object.keys(over).length ? over : undefined, u.searchParams.get('device') || undefined);
         return sendFile(res, p.endsWith('.json') ? file.replace(/\.png$/, '.json') : file);
       }
       if (req.method === 'POST' && p === '/__fs/shots/clear') {
@@ -799,7 +802,6 @@ async function dev(args) {
   // Agents' commands (flowstage who/go/point/comment/watch) find this server here.
   const serverFile = path.join(assetsDir, 'server.json');
   // FLOWSTAGE_ISOLATED=1 (flowstage video's own server): no server.json, so agents keep finding the real dev server.
-  const isolated = process.env.FLOWSTAGE_ISOLATED === '1';
   const writeServerFile = () => { if (isolated) return; try { fs.mkdirSync(assetsDir, { recursive: true }); fs.writeFileSync(serverFile, JSON.stringify({ url: hostUrl, port, pid: process.pid, hosting, id: saved?.id || null }) + '\n'); } catch {} };
   writeServerFile();
 
@@ -855,7 +857,7 @@ async function dev(args) {
   if (!isolated) { syncNow(); setInterval(syncNow, 120000).unref(); }
   const chromePath = findChrome();
   if (chromePath) {
-    shooter = createShooter({ chrome: chromePath, hostUrl: () => hostUrl, cacheDir: path.join(assetsDir, 'shots'), concurrency: manifest.canvas?.concurrency || 3 });
+    shooter = createShooter({ chrome: chromePath, hostUrl: () => hostUrl, cacheDir: captureCache || path.join(assetsDir, 'shots'), concurrency: manifest.canvas?.concurrency || 3 });
     process.on('exit', () => shooter.stop()); // stop() below exits after killing the app
   }
   // The card picture on the projects home: one screen in its device (flowstage.json "cover", else the canvas's first),
@@ -922,8 +924,12 @@ async function dev(args) {
   }
   if (args.open) { try { execFileSync('open', [hostUrl]); } catch {} }
 
-  if (!args['no-cover']) coverSoon(2500);
-  const stop = () => { if (child) child.kill('SIGTERM'); process.exit(0); };
+  coverSoon(2500);
+  const stop = async () => {
+    if (child) child.kill('SIGTERM');
+    if (captureCache) await shooter?.stop();
+    process.exit(0);
+  };
   if (!hosting) console.log(c.dim('  Open on device (top right) puts this on your Wi-Fi with an access code, for a phone or tablet.\n'));
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
 }
@@ -1868,6 +1874,8 @@ async function watchCmd(args) {
 // ---------- main ----------
 const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app that runs in a browser
 
+  flowstage diff <screen> [dir] --from <ref> [--to <ref>|working] [--out dir]
+      Compare captures of an app.serve screen across revisions (requires Chrome).
   flowstage dev [dir] [--port <n>] [--open] [--no-app] [--no-cover] [--host [--key code | --no-key] [--proxy-port <n>] [--app-tunnel <url>]]
       Serve the host for <dir>/flowstage.json on the project's saved port (picked once, from 4401); start app.command if it is set.
       --host lets people on your network (or a tunnel) join, with live cursors, presence and follow.
@@ -1933,6 +1941,6 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
 const args = parseArgs(process.argv.slice(2));
 const cmd = args._[0];
 if (cmd === 'version' || (!cmd && (args.version || args.v))) { console.log(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version); process.exit(0); }
-const run = { desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), 'install-skill': installSkill }[cmd];
+const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
-run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(1); });
+run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(e.exitCode || 1); });

@@ -15,6 +15,7 @@ import { drawConnectors, paintShape, previewConnector } from './shape-ui.js';
 import { createLayers, layerName, LAYERS_ICON } from './layers.js';
 import { unionBox } from './snap-core.js';
 import { closeMenu, menu } from './menu.js';
+import { compareSelectionButton, screenCompareMenu } from './compare-entry.js';
 
 export function mountCanvas(root, ctx, route) {
   const m = ctx.manifest;
@@ -142,6 +143,7 @@ export function mountCanvas(root, ctx, route) {
       h('div', { class: 'cv-title' }, h('span', { class: 'n' }, sc.number ?? String(n)), h('b', null, sc.title || sc.id),
         sc.tag ? h('span', { class: 'chip ' + (sc.tagTone || '') }, sc.tag) : null,
         h('span', { class: 'so-slot' }), // its review status (paintSignoff)
+        screenCompareMenu(ctx, sc, () => pageId),
         // This screen across tweak values, side by side.
         h('button', { class: 'cv-cover cv-grid', title: 'See this screen across tweak values (state grid)', onclick: (e) => { e.stopPropagation(); ctx.go(gridHash({ screen: id })); } }, 'Grid'),
         // The picture on this project's card in the projects home.
@@ -779,8 +781,10 @@ export function mountCanvas(root, ctx, route) {
 
   // ---------- toolbar ----------
   const sectionNav = h('span', { class: 'cv-section-nav' });
+  const compare = compareSelectionButton(ctx, () => pageOf(model()), () => entries, editor.selectedIds);
   let sectionMenuKey;
   function paintSectionMenu() {
+    compare.paint();
     if (layersOpen()) layers?.paint();
     const sections = (pageOf(model())?.items || []).filter((item) => item.type === 'section' && !item.hidden);
     const canWrap = editor.canWrap();
@@ -818,6 +822,7 @@ export function mountCanvas(root, ctx, route) {
   const layersBtn = h('button', { class: 'tb-btn', 'data-tb': 'Layers', 'data-tbk': 'L', 'aria-label': 'Layers (L)', 'aria-pressed': String(layersOpen()), html: LAYERS_ICON, onclick: () => setLayersOpen(!layersOpen()) });
   // Two floating pieces, so neither runs into the tool bar in the middle: zoom (bottom left), view options (bottom right).
   root.append(
+    compare.el,
     h('div', { class: 'cv-tools' },
       h('button', { class: 'btn icon ghost', title: 'Zoom out (-)', onclick: () => zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '−'),
       zoomLabel,

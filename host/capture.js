@@ -17,9 +17,10 @@ export function mountCapture(root, ctx, route) {
   // over: values that win over the screen's own (a state grid's cell).
   let over = null;
   try { if (p.get('over')) over = JSON.parse(p.get('over')); } catch {}
-  tweaks = { ...tweaks, ...(sc.tweaks || {}), ...(over || {}) };
+  const exact = p.get('exact') === '1';
+  if (!exact) tweaks = { ...tweaks, ...(sc.tweaks || {}), ...(over || {}) };
   document.documentElement.dataset.appTheme = theme;
-  const d = ctx.device(sc.device);
+  const d = ctx.device(p.get('device') || sc.device);
   const f = createFrame({ device: d, theme, bezel: false, interactive: false, readyTimeout: m.app.readyTimeout });
   const wrap = h('div', { class: 'cap-wrap', style: `width:${f.outerW}px;height:${f.outerH}px` }, f.el);
   root.append(wrap);
@@ -27,7 +28,8 @@ export function mountCapture(root, ctx, route) {
   (async () => {
     try {
       f.painted = false;
-      await f.load(ctx.url(sc.path, d, { ...(sc.tweaks || {}), ...(over || {}) }, sc.variant), { ...ctx.env(d, { frozen: true, tweaks, variant: sc.variant ?? null }), theme });
+      const url = ctx.url(sc.path, d, null, sc.variant, { theme, tweaks });
+      await f.load(url, ctx.env(d, { frozen: true, tweaks, variant: sc.variant ?? null, theme }));
       // Canvas renderers say when they have drawn (Flowstage.painted()); "app.waitForPaint": true waits for it.
       if (m.app.waitForPaint) await waitFor(() => f.painted, 45000);
       await sleep(m.canvas?.settle ?? 800); // late fonts, images, map tiles

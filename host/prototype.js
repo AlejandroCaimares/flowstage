@@ -4,6 +4,7 @@ import { menu } from './menu.js';
 import { variationMenu } from './variations.js';
 import { createFrame, scaled } from './frame.js';
 import { applyOrder, reorderable } from './reorder.js';
+import { screenCompareMenu } from './compare-entry.js';
 import { gridHash } from './grid-core.js';
 
 export function mountPrototype(root, ctx, route) {
@@ -261,12 +262,18 @@ export function mountPrototype(root, ctx, route) {
         devicePicker(f),
         f.state ? h('span', { class: 'state' }, f.state) : null,
         gridBtn(f),
+        compareMenu(f),
         signoffPill(f),
         !recording && !ctx.deviceMode ? variationMenu(ctx, { screen: screenOf(f), frame: f }) : null,
         c.left, c.right,
       ].filter(Boolean));
     });
     if (re) re.paint();
+  }
+
+  function compareMenu(f) {
+    const screen = screenOf(f);
+    return screen && !ctx.present ? screenCompareMenu(ctx, screen, () => null) : null;
   }
 
   /** The screen in this frame across tweak values, side by side (the state grid). */

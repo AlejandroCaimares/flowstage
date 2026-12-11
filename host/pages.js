@@ -11,6 +11,27 @@ const PLUS = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke
 const MORE = '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="11" cy="7" r="1"/></svg>';
 const STATUS = { exploring: 'Exploring', final: 'Final', dropped: 'Dropped' };
 
+export function confirmPageAction(title, copy, action, run) {
+  const close = () => dialog.close();
+  const dialog = h('dialog', { class: 'cv-page-dialog', 'aria-label': title, onclose: () => dialog.remove() },
+    h('h2', null, title), h('p', null, copy),
+    h('div', { class: 'cv-page-dialog-actions' },
+      h('button', { class: 'btn', autofocus: true, onclick: close }, 'Cancel'),
+      h('button', { class: 'btn primary', onclick: () => { close(); run(); } }, action)));
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
+}
+
+export function confirmMarkFinal(ctx, page) {
+  return confirmPageAction('Mark this iteration final?',
+    `“${page.name}” will be final. Other open iterations of the same page will be dropped.`, 'Mark final', () => {
+      const before = ctx.board.value();
+      const live = before?.pages.find((candidate) => candidate.id === page.id);
+      if (live) ctx.board.commit(before, setIterationStatus(before, live, 'final'));
+    });
+}
+
 export function createPages(ctx, opts) {
   const panel = h('section', { class: 'cv-pages', 'aria-label': 'Pages' });
   const switcher = h('span', { class: 'cv-page-nav' });
@@ -22,15 +43,7 @@ export function createPages(ctx, opts) {
   const commit = (before, next) => ctx.board.commit(before, next);
 
   function confirm(title, copy, action, run) {
-    const close = () => dialog?.close();
-    dialog = h('dialog', { class: 'cv-page-dialog', 'aria-labelledby': 'cv-page-dialog-title',
-      onclose: () => { dialog.remove(); dialog = null; } },
-      h('h2', { id: 'cv-page-dialog-title' }, title), h('p', null, copy),
-      h('div', { class: 'cv-page-dialog-actions' },
-        h('button', { class: 'btn', autofocus: true, onclick: close }, 'Cancel'),
-        h('button', { class: 'btn primary', onclick: () => { close(); run(); } }, action)));
-    document.body.append(dialog);
-    dialog.showModal();
+    dialog = confirmPageAction(title, copy, action, run);
   }
 
   function rename(page, button) {
@@ -133,8 +146,7 @@ export function createPages(ctx, opts) {
         const live = getPage(page.id);
         if (live) commit(before, setIterationStatus(before, live, value));
       };
-      if (page.iteration.status !== 'final') add('Mark final', () => confirm('Mark this iteration final?',
-        `“${page.name}” will be final. Other open iterations of the same page will be dropped.`, 'Mark final', () => status('final')));
+      if (page.iteration.status !== 'final') add('Mark final', () => { dialog = confirmMarkFinal(ctx, page); });
       if (page.iteration.status !== 'dropped') add('Mark dropped', () => status('dropped'));
       if (page.iteration.status === 'final') {
         const plan = promotionPlan(board, page, ctx.manifest.screens || []);

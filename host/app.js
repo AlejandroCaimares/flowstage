@@ -10,6 +10,7 @@ import { createBoardStore } from './board-store.js';
 import { mountFlow } from './flow.js';
 import { mountCapture } from './capture.js';
 import { tweaksPanel, requestTweak } from './tweaks.js';
+import { mountCompare } from './compare.js';
 import { mountGrid } from './grid.js';
 import { createComments } from './comments.js';
 import { createSignoff } from './signoff.js';
@@ -24,7 +25,7 @@ import { backgroundCss, backgroundTextColor, presentBackground } from './present
 import { backgroundControl } from './present-background.js';
 import { createPalette, paletteShortcut } from './palette.js';
 
-const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture, grid: mountGrid, device: mountDevice };
+const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture, grid: mountGrid, compare: mountCompare, device: mountDevice };
 const $ = (s) => document.querySelector(s);
 
 const ctx = {
@@ -45,10 +46,10 @@ function fill(s, vars) {
 }
 
 /** The app URL for a path: "#/x", "?a=1", "/route", "page.html" or a full URL. Placeholders: {theme} {device} {kind} {variant} {<tweak key>}. */
-ctx.url = (p, device, tweaks, variant = null) => {
+ctx.url = (p, device, tweaks, variant = null, settings = ctx.prefs) => {
   const m = ctx.manifest;
   const d = device || ctx.device();
-  const vars = { theme: ctx.prefs.theme, device: d.id, kind: d.kind, variant: '', ...ctx.prefs.tweaks, ...(tweaks || {}), ...(variant != null && { variant }) };
+  const vars = { theme: settings.theme, device: d.id, kind: d.kind, variant: '', ...settings.tweaks, ...(tweaks || {}), ...(variant != null && { variant }) };
   const path = fill(p == null ? (m.app.start ?? '') : p, vars);
   if (/^https?:\/\//.test(path)) return path;
   // Relative to the host page, so a shared copy works in any folder of any static host.

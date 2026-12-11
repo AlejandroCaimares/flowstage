@@ -26,15 +26,22 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     try { return await launching; } finally { launching = null; }
   }
 
-  function stop() {
-    if (!browser) return;
-    browser.close();
+  async function stop() {
+    if (!browser && launching) await launching.catch(() => {});
+    const current = browser;
     browser = null;
+    await current?.close();
   }
 
-  async function capture(screenId, theme, tweaks, over, file) {
+  async function capture(screenId, theme, tweaks, over, file, device) {
     const b = await launch();
-    const url = `${hostUrl()}/#/capture?screen=${encodeURIComponent(screenId)}&theme=${encodeURIComponent(theme)}&tweaks=${encodeURIComponent(JSON.stringify(tweaks || {}))}${over ? `&over=${encodeURIComponent(JSON.stringify(over))}` : ''}`;
+    const query = new URLSearchParams({ screen: screenId, theme, tweaks: JSON.stringify(tweaks || {}) });
+    if (over) query.set('over', JSON.stringify(over));
+    if (device) {
+      query.set('device', device);
+      query.set('exact', '1');
+    }
+    const url = `${hostUrl()}/#/capture?${query}`;
     const t = await (await fetch(`http://127.0.0.1:${b.port}/json/new?about:blank`, { method: 'PUT' })).json();
     const { send, close } = await connect(t.webSocketDebuggerUrl);
     try {
@@ -51,6 +58,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       if (!cap || !cap.ready) throw new Error(`timed out taking a picture of "${screenId}"`);
       if (cap.error) throw new Error(cap.error);
       const s = await send('Page.captureScreenshot', { format: 'png', clip: { x: cap.rect.x, y: cap.rect.y, width: cap.rect.w, height: cap.rect.h, scale: 1 } });
+      if (!s.result?.data) throw new Error(s.error?.message || 'Chrome returned no screenshot.');
       await fsp.mkdir(path.dirname(file), { recursive: true });
       await fsp.writeFile(file.replace(/\.png$/, '.json'), JSON.stringify({ rects: cap.rects || {}, targets: cap.targets || null, w: cap.rect.w, h: cap.rect.h }));
       await fsp.writeFile(file, Buffer.from(s.result.data, 'base64'));
@@ -64,20 +72,20 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     while (running < concurrency && queue.length) {
       const job = queue.shift();
       running++;
-      capture(job.id, job.theme, job.tweaks, job.over, job.file)
+      capture(job.id, job.theme, job.tweaks, job.over, job.file, job.device)
         .then(() => job.resolve(job.file), job.reject)
         .finally(() => { running--; pump(); });
     }
   }
 
   /** The PNG for a screen (taken now if it isn't cached). over: values that win over the screen's own tweaks (state grid). */
-  function get(screen, theme, tweaks, over) {
+  function get(screen, theme, tweaks, over, device) {
     // v: what a picture's .json holds (2: it lists the screen's element names too). No over: the same key as before.
-    const key = crypto.createHash('sha1').update(JSON.stringify({ v: 2, screen, theme, tweaks, over })).digest('hex').slice(0, 20);
+    const key = crypto.createHash('sha1').update(JSON.stringify({ v: 2, screen, theme, tweaks, over, device })).digest('hex').slice(0, 20);
     const file = path.join(cacheDir, `${screen.id.replace(/[^\w-]/g, '_')}-${key}.png`);
     if (fs.existsSync(file)) return Promise.resolve(file);
     if (jobs.has(key)) return jobs.get(key);
-    const pr = new Promise((resolve, reject) => queue.push({ id: screen.id, theme, tweaks, over, file, resolve, reject }));
+    const pr = new Promise((resolve, reject) => queue.push({ id: screen.id, theme, tweaks, over, device, file, resolve, reject }));
     jobs.set(key, pr);
     pr.catch(() => {}).finally(() => jobs.delete(key));
     pump();

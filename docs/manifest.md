@@ -151,6 +151,11 @@ Start with the same path, device, and tweaks as the base. The bridge exposes `Fl
 
 Variant IDs work in Prototype, Canvas, Grid, and screen reviews. In Flow, choose **Iteration** or open `#/flow/<flow-id>?iteration=2` to run every device in that flow with variant 2. Record it with `flowstage video <flow-id> [dir] --iteration 2`.
 
+Open `#/compare?screens=menu,menu@2` with two to four screen IDs. The first is the Before screen for a two-screen diff and supplies the shared device. The active theme and Tweaks values apply to every screen. An optional `page` names the source Canvas page and disambiguates **Pick this** when a variant appears on several iteration pages. **Pick this** uses the existing iteration status fields in `flowstage.board.json`.
+
+`flowstage diff <screen> [dir] --from <ref> [--to <ref>|working] [--out dir]` uses the baseline manifest’s device, theme, and effective tweak values for both captures. Its `summary.json` records the capture settings, resolved commits (or `working`), dimensions, channel tolerance, changed and total pixel counts, percentage, and bounding boxes. Each box uses `x`, `y`, `width`, and `height` in capture pixels, with the origin at the top left.
+
+
 ## canvas
 
 ```json
