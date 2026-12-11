@@ -177,7 +177,15 @@ Commit `flowstage.board.json` next to `flowstage.json`. It is plain JSON and can
 }
 ```
 
-Page IDs are unique, and item IDs are unique across all pages. The Canvas opens the first page. The editor preserves other pages. Item coordinates are integer board pixels at 100% zoom and can be negative. Screen items take their size from their device. Sections and stickies have positive integer dimensions. Sections can have a `title` and a Markdown `note`. Stickies added by hand can contain Markdown `text` and use `color: "yellow"`. All items support optional `z` (draw order within their layer), `parent` (a section ID on the same page), `locked`, `hidden` and `name`. In this version, moving a section moves the frame. Section membership is saved separately. Flowstage keeps item order, appends new items and writes one item per line to make moves easy to review in Git.
+Page IDs are unique, and item IDs are unique across all pages. The Canvas opens the first page. The editor preserves other pages. Item coordinates are integer board pixels at 100% zoom and can be negative. Screen items take their size from their device. Sections and stickies have positive integer dimensions. Sections can have a `title` and a Markdown `note`. Stickies added by hand can contain Markdown `text` and use `color: "yellow"`. All items support optional `z`, `locked`, `hidden` and `name`. Screens and stickies can set `parent` to a section ID on the same page. Sections sit beneath their contents, with larger sections behind smaller ones. Equal-area sections follow `z` and then file order. Flowstage keeps item order, appends new items and writes one item per line to make moves easy to review in Git.
+
+#### Sections
+
+Choose **Draw section** in the bottom toolbar and drag on the Canvas. Select screens or stickies and use **Section from selection** in the **Sections** menu or press Cmd/Ctrl+Alt+G to wrap them with 40 px of padding. Select a section, then use its eight handles, color swatches, or **Fit to contents**. Double-click its label to rename it. Press Enter on a selected section to select its members, or Shift+Enter on a member to select its section.
+
+Dropping an item assigns it to the topmost section containing its center. For screen cards, membership uses the device frame and fitting includes the notes. Moving a section carries its members. Resizing and fitting keep their positions and membership. Deleting the section clears membership and leaves the items in place. Sections do not nest. Section colors are theme-aware named tokens: `gray`, `red`, `orange`, `yellow`, `green`, `blue`, `purple`, and `pink`. The default is `gray`.
+
+Pick a section in the **Sections** menu to zoom to it, or link directly with `#/canvas?section=sec-1`.
 
 ## present
 

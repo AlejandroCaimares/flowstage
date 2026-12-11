@@ -1,4 +1,5 @@
 // The board file and layout operations shared by the editor and CLI.
+import { moveTargets, SECTION_COLORS, sectionAt, sectionOrder } from './section-core.js';
 export const BOARD_FILE = 'flowstage.board.json';
 
 const itemFields = {
@@ -53,6 +54,12 @@ export function checkBoard(board, screenIds) {
       }
       for (const key of ['name', 'title', 'note', 'text', 'color']) {
         if (item[key] !== undefined && typeof item[key] !== 'string') add(where + '.' + key, 'expected text');
+      }
+      if (item.type === 'section' && sections.has(item.parent) && item.parent !== item.id) {
+        warns.push(`${BOARD_FILE} item "${item.id}" has a section parent; it will be cleared on the next save`);
+      }
+      if (item.type === 'section' && item.color !== undefined && !SECTION_COLORS.includes(item.color)) {
+        add(where + '.color', `expected one of ${SECTION_COLORS.join(', ')}`);
       }
       if (item.type === 'screen') {
         if ('w' in item || 'h' in item) add(where, 'screen sizes come from the device');
@@ -115,7 +122,11 @@ export function adoptLayout(rows) {
 
 export function pruneBoard(board, screenIds) {
   const ids = new Set(screenIds);
-  return { ...board, pages: board.pages.map((page) => ({ ...page, items: page.items.filter((item) => item.type !== 'screen' || ids.has(item.screen)) })) };
+  return { ...board, pages: board.pages.map((page) => ({ ...page, items: page.items.filter((item) => item.type !== 'screen' || ids.has(item.screen)).map((item) => {
+    if (item.type !== 'section' || !item.parent) return item;
+    const { parent, ...section } = item;
+    return section;
+  }) })) };
 }
 
 export function unplacedScreens(board, sizes, gap = 120) {
@@ -131,17 +142,60 @@ export function unplacedScreens(board, sizes, gap = 120) {
   });
 }
 
+/** Apply a single edit to the first page, retaining the order of existing items. */
+export function updateBoardItems(board, updates) {
+  const [page, ...rest] = board.pages;
+  const pending = new Map(updates.map((item) => [item.id, item]));
+  const items = page.items.map((item) => {
+    const next = pending.get(item.id);
+    if (!next) return item;
+    pending.delete(item.id);
+    return next;
+  });
+  if (!pending.size && items.every((item, index) => item === page.items[index])) return board;
+  return { ...board, pages: [{ ...page, items: [...items, ...pending.values()] }, ...rest] };
+}
+
+export function setSection(board, id, changes) {
+  const item = firstPage(board).items.find((item) => item.id === id && item.type === 'section' && !item.locked);
+  if (!item || Object.keys(changes).every((key) => item[key] === changes[key])) return board;
+  return updateBoardItems(board, [{ ...item, ...changes }]);
+}
+
+export function addSection(board, bounds, members = []) {
+  const taken = new Set(board.pages.flatMap((page) => page.items.map((item) => item.id)));
+  const id = makeId(taken, 'sec', 'new');
+  const section = { id, type: 'section', ...bounds, title: 'Section' };
+  const children = members.filter((item) => item.type !== 'section' && !item.locked && !item.hidden);
+  return { id, board: updateBoardItems(board, [...children.map((item) => ({ ...item, parent: id })), section]) };
+}
+
+/** Apply a drop (including keyboard movement) to directly moved items and whole sections. */
+export function moveSelection(board, entries, selection, dx, dy) {
+  if (!dx && !dy) return board;
+  const items = entries.map(([item]) => item);
+  const moving = moveTargets(items, selection);
+  const sectionIds = new Set(moving.filter((item) => item.type === 'section').map((item) => item.id));
+  const sections = firstPage(board).items.filter((item) => item.type === 'section')
+    .map((item) => sectionIds.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item)
+    .sort(sectionOrder);
+  const sizes = new Map(entries.map(([item, box]) => [item.id, box]));
+  return updateBoardItems(board, moving.map((item) => {
+    const next = { ...item, x: item.x + dx, y: item.y + dy };
+    if (item.type === 'section' || sectionIds.has(item.parent)) return next;
+    const { x, y, w, h } = sizes.get(item.id);
+    const parent = sectionAt(sections, { x: x + dx, y: y + dy, w, h });
+    if (parent) next.parent = parent.id;
+    else delete next.parent;
+    return next;
+  }));
+}
+
 export function moveItems(board, items, dx, dy) {
   if (!dx && !dy) return board;
-  const moving = new Map(items.filter((item) => !item.locked).map((item) => [item.id, item]));
-  if (!moving.size) return board;
-  const update = (item) => ({ ...item, x: item.x + dx, y: item.y + dy });
-  const [page, ...rest] = board.pages;
-  const updated = page.items.map((item) => {
-    if (!moving.delete(item.id)) return item;
-    return update(item);
-  });
-  return { ...board, pages: [{ ...page, items: [...updated, ...[...moving.values()].map(update)] }, ...rest] };
+  return updateBoardItems(board, items.filter((item) => !item.locked).map((item) => ({
+    ...item, x: item.x + dx, y: item.y + dy,
+  })));
 }
 
 export function removeItems(board, ids) {

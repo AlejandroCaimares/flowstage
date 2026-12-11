@@ -3,6 +3,7 @@ import { h, debounce } from './util.js';
 import { deviceTable } from './devices.js';
 import { mountPrototype } from './prototype.js';
 import { mountCanvas } from './canvas.js';
+import { SECTION_ICON } from './section-ui.js';
 import { createBoardStore } from './board-store.js';
 import { mountFlow } from './flow.js';
 import { mountCapture } from './capture.js';
@@ -350,6 +351,7 @@ function mountView(r) {
   ctx.signoff?.reset();
   ctx.design?.reset();
   ctx.live.clear();
+  ctx.view = null;
   const host = $('#view');
   host.innerHTML = '';
   host.className = 'view view-' + r.name;
@@ -423,19 +425,23 @@ function setHand(v) {
 }
 function toolsOn() {
   const design = !!ctx.design?.isOpen(), pin = !!ctx.comments?.isPinning(), hand = !!ctx.hand;
-  return { cursor: !design && !pin && !hand, hand, design, comments: !!ctx.comments?.isOpen('people'), agent: !!ctx.comments?.isOpen('agent'), tweaks: tweaksOpen };
+  return { cursor: !design && !pin && !hand && !ctx.view?.sectionToolOn?.(), section: !!ctx.view?.sectionToolOn?.(), hand, design, comments: !!ctx.comments?.isOpen('people'), agent: !!ctx.comments?.isOpen('agent'), tweaks: tweaksOpen };
 }
 function setTool(id) {
   if (id === 'design' && !ctx.design?.enabled()) return;
   if (id === 'tweaks' && !hasTweaks()) return;
-  if (id === 'cursor') { setHand(false); ctx.design?.setOpen(false); ctx.comments?.setPinning(false); } // panels stay open
+  ctx.view?.setSectionTool?.(false);
+  if (id === 'cursor' || id === 'section') { setHand(false); ctx.design?.setOpen(false); ctx.comments?.setPinning(false); } // panels stay open
   else if (id === 'hand') { ctx.design?.setOpen(false); ctx.comments?.setPinning(false); setHand(true); }
   else if (id === 'design') { setHand(false); ctx.design.setOpen(true); }
   else if (id === 'comments' || id === 'agent') { setHand(false); ctx.design?.setOpen(false); setTweaksOpen(false); ctx.comments.setOpen(true, id === 'agent' ? 'agent' : 'people', true); }
   else if (id === 'tweaks') { ctx.design?.setOpen(false); setTweaksOpen(true); }
+  if (id === 'section') ctx.view?.setSectionTool?.(true);
   renderToolbar();
 }
 function toggleTool(id) {
+  if (id === 'section') return setTool(toolsOn().section ? 'cursor' : 'section');
+  ctx.view?.setSectionTool?.(false);
   if (id === 'hand') return setTool(toolsOn().hand ? 'cursor' : 'hand');
   if (id === 'comments' || id === 'agent') {
     ctx.design?.setOpen(false); setTweaksOpen(false);
@@ -452,15 +458,17 @@ function renderToolbar() {
   const name = current?.name;
   if (name === 'capture') return;
   const on = toolsOn();
+  ctx.view?.onToolChange?.();
   const nComments = ctx.comments ? ctx.comments.count('people') : 0;
   const nAgent = ctx.comments ? ctx.comments.count('agent') : 0;
   const nDesign = ctx.design ? ctx.design.count() : 0;
   // Icons only, a fixed size: the bar never changes width. The name and key show in a tooltip on hover or focus.
-  const tool = (id, label, key, icon, count, countTitle) => h('button', { class: 'tb-btn' + (id === 'cursor' ? ' tb-cursor' : '') + (on[id] ? ' on' : ''), 'aria-pressed': String(!!on[id]), 'aria-label': `${label} (${key})`, 'data-tb': label, 'data-tbk': key, onclick: () => (id === 'cursor' ? setTool('cursor') : toggleTool(id)),
+  const tool = (id, label, key, icon, count, countTitle) => h('button', { class: 'tb-btn' + (id === 'cursor' ? ' tb-cursor' : '') + (on[id] ? ' on' : ''), 'aria-pressed': String(!!on[id]), 'aria-label': key ? `${label} (${key})` : label, 'data-tb': label, 'data-tbk': key, onclick: () => (id === 'cursor' ? setTool('cursor') : toggleTool(id)),
     html: `${icon}${count ? `<span class="tb-count" title="${countTitle}">${count > 99 ? '99+' : count}</span>` : ''}` });
   const items = [
     tool('cursor', 'Cursor', 'V', TB_ICONS.cursor),
     tool('hand', 'Hand', 'H', TB_ICONS.hand),
+    ctx.view?.sectionTool?.() ? tool('section', 'Draw section', '', SECTION_ICON) : null,
     ctx.design?.enabled() ? tool('design', 'Design', 'D', ctx.design.icon, nDesign, `${nDesign} design ${nDesign === 1 ? 'change' : 'changes'} not in your code yet`) : null,
     ctx.comments ? tool('comments', 'Comments', 'C', ctx.comments.icon, nComments, `${nComments} open ${nComments === 1 ? 'comment' : 'comments'}`) : null,
     ctx.comments && !ctx.static ? tool('agent', 'Ask agent', 'A', ctx.comments.agentIcon, nAgent, `${nAgent} open ${nAgent === 1 ? 'task' : 'tasks'} for the agent`) : null,
@@ -470,7 +478,8 @@ function renderToolbar() {
   ].filter(Boolean);
   // Cursor + a lone eye is not a toolbar.
   if (items.length < 3) return;
-  bar.append(...items.slice(0, 2), h('span', { class: 'tb-sep' }), ...items.slice(2));
+  const tools = ctx.view?.sectionTool?.() ? 3 : 2;
+  bar.append(...items.slice(0, tools), h('span', { class: 'tb-sep' }), ...items.slice(tools));
 }
 
 /** The logo sits centered over the stage; when panels and avatars crowd the header it slides into the free gap, then drops its name, then hides. */
@@ -647,6 +656,7 @@ async function boot() {
     if (ctx.recorder?.sheetOpen() || bgControl?.isOpen()) return;
     if (e.metaKey || e.ctrlKey) {
       if (!ctx.present && !e.altKey && e.key.toLowerCase() === 'z') ctx.view?.onUndo?.(e);
+      else if (!ctx.present) ctx.view?.onModifiedKey?.(e);
       return;
     }
     if (ctx.recorder?.active()) {

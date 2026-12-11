@@ -1328,3 +1328,65 @@ html.hand .cv-editable .cv-board *, html.designing .cv-editable .cv-frame { curs
 .cv-board-object.sel { outline: 3px solid var(--arrow); outline-offset: 3px; }
 .cv-unplaced { color: var(--board-sub); font-size: 18px; font-weight: 650; pointer-events: none; }
 .cv-marquee { position: absolute; border: 1px solid var(--arrow); background: color-mix(in srgb, var(--arrow) 15%, transparent); pointer-events: none; z-index: 2; }
+
+/* Named section tones are presentation tokens. The board stores the name once. */
+:root {
+  --section-gray: #798298; --section-red: #c84a55; --section-orange: #b56126; --section-yellow: #94701c;
+  --section-green: #228052; --section-blue: #326bcd; --section-purple: #7c56bd; --section-pink: #b94985;
+}
+html[data-app-theme="dark"] {
+  --section-gray: #adb6c8; --section-red: #f5949a; --section-orange: #f0ab75; --section-yellow: #e9c765;
+  --section-green: #77d6a5; --section-blue: #8eb7ff; --section-purple: #c4a6ff; --section-pink: #f097c9;
+}
+[data-tone="gray"] { --section-tone: var(--section-gray); }
+[data-tone="red"] { --section-tone: var(--section-red); }
+[data-tone="orange"] { --section-tone: var(--section-orange); }
+[data-tone="yellow"] { --section-tone: var(--section-yellow); }
+[data-tone="green"] { --section-tone: var(--section-green); }
+[data-tone="blue"] { --section-tone: var(--section-blue); }
+[data-tone="purple"] { --section-tone: var(--section-purple); }
+[data-tone="pink"] { --section-tone: var(--section-pink); }
+.cv-board-object[data-type="section"] {
+  color: color-mix(in srgb, var(--section-tone) 65%, var(--board-text));
+  border-color: color-mix(in srgb, var(--section-tone) 32%, var(--board-border));
+  background: color-mix(in srgb, var(--section-tone) 9%, var(--board-section));
+}
+.cv-section-label { color: inherit; overflow-wrap: anywhere; }
+.cv-section-title, .cv-section-name {
+  display: inline-block; padding: 3px 9px; border-radius: 5px;
+  background: color-mix(in srgb, var(--section-tone) 15%, var(--board-section));
+}
+.cv-section-name { width: 180px; border: 1px solid var(--arrow); color: inherit; outline: none; }
+.cv-section-nav:empty { display: none; }
+.cv-sections { width: auto; min-width: 90px; }
+.cv-viewport.cv-section-drawing, .cv-viewport.cv-section-drawing .cv-board * { cursor: crosshair; }
+.cv-section-overlay, .cv-section-draft { position: absolute; z-index: 2; pointer-events: none; }
+.cv-section-draft { border: 1px solid var(--arrow); border-radius: var(--radius); background: color-mix(in srgb, var(--arrow) 14%, transparent); }
+.cv-section-handle {
+  position: absolute; display: block; width: 9px; height: 9px; background: var(--board-section);
+  border: 1px solid var(--arrow); transform: translate(-50%, -50%); pointer-events: auto;
+}
+.cv-section-handle[data-edge="nw"] { top: 0; left: 0; cursor: nwse-resize; }
+.cv-section-handle[data-edge="n"] { top: 0; left: 50%; cursor: ns-resize; }
+.cv-section-handle[data-edge="ne"] { top: 0; left: 100%; cursor: nesw-resize; }
+.cv-section-handle[data-edge="e"] { top: 50%; left: 100%; cursor: ew-resize; }
+.cv-section-handle[data-edge="se"] { top: 100%; left: 100%; cursor: nwse-resize; }
+.cv-section-handle[data-edge="s"] { top: 100%; left: 50%; cursor: ns-resize; }
+.cv-section-handle[data-edge="sw"] { top: 100%; left: 0; cursor: nesw-resize; }
+.cv-section-handle[data-edge="w"] { top: 50%; left: 0; cursor: ew-resize; }
+.cv-section-size {
+  position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+  background: var(--board-section); color: var(--board-text); padding: 3px 8px; border-radius: 5px; white-space: nowrap;
+}
+.cv-section-tools {
+  position: absolute; bottom: calc(100% + 37px); display: flex; align-items: center; gap: 5px;
+  padding: 4px 6px; border-radius: 10px; background: var(--board-section); color: var(--board-text);
+  box-shadow: var(--float-shadow); width: max-content; pointer-events: auto;
+}
+.cv-section-tools[hidden] { display: none; }
+.cv-section-tools .btn { white-space: nowrap; }
+.cv-section-swatch {
+  width: 19px; height: 19px; border: 2px solid var(--board-section); border-radius: 50%; padding: 0;
+  background: var(--section-tone); cursor: pointer;
+}
+.cv-section-swatch[aria-pressed="true"], .cv-section-swatch:focus-visible { outline: 1px solid var(--board-text); }

@@ -5,6 +5,8 @@ import { mountAppBoard, CV_ICONS } from './canvas-app.js';
 import { gridHash } from './grid-core.js';
 import { adoptLayout, pruneBoard, unplacedScreens } from './board-core.js';
 import { canvasEditor } from './canvas-edit.js';
+import { sectionOrder, sectionTitle } from './section-core.js';
+import { closeMenu, menu } from './menu.js';
 
 export function mountCanvas(root, ctx, route) {
   const m = ctx.manifest;
@@ -166,12 +168,13 @@ export function mountCanvas(root, ctx, route) {
       board.append(el);
       decorations.set(item.id, el);
     }
-    el.style.width = item.w + 'px';
-    el.style.height = item.h + 'px';
+    previewSection(el, item);
     if (item.type === 'section') {
-      const label = item.title || item.note ? h('div', { class: 'cv-section-label' }, item.title ? h('span', { html: esc(item.title) }) : null,
-        item.note ? h('span', { class: 'sub', html: md(item.note) }) : null) : null;
-      el.replaceChildren(...(label ? [label] : []));
+      el.dataset.tone = item.color || 'gray';
+      const label = h('div', { class: 'cv-section-label' },
+        h('span', { class: 'cv-section-title', html: esc(sectionTitle(item)) }),
+        item.note ? h('span', { class: 'sub', html: md(item.note) }) : null);
+      el.replaceChildren(label);
     } else {
       el.replaceChildren(h('div', { html: md(item.text || '') }));
       el.classList.toggle('cv-yellow', item.color === 'yellow');
@@ -207,7 +210,9 @@ export function mountCanvas(root, ctx, route) {
       entries = [];
       activeCards = [];
       cards.clear();
-      const ranks = new Map([...items].sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).map((item, i) => [item.id, i]));
+      const sections = items.filter((item) => item.type === 'section').sort(sectionOrder);
+      const objects = items.filter((item) => item.type !== 'section').sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+      const ranks = new Map([...sections, ...objects].map((item, i) => [item.id, i]));
       for (const item of items) {
         let el;
         if (item.type === 'screen') {
@@ -224,8 +229,7 @@ export function mountCanvas(root, ctx, route) {
           added.add(item.id);
         }
         el.hidden = !!item.hidden;
-        const rank = ranks.get(item.id);
-        el.style.zIndex = item.type === 'section' ? rank : items.length + rank;
+        el.style.zIndex = ranks.get(item.id);
         position(el, item.x, item.y);
         entries.push([item, el]);
       }
@@ -238,7 +242,7 @@ export function mountCanvas(root, ctx, route) {
         if (!added.has(id)) { el.remove(); decorations.delete(id); }
       }
       // Links are drawn above all board objects, as in the automatic layout.
-      svg.style.zIndex = 2 * items.length + 1;
+      svg.style.zIndex = items.length;
     }
     if (!value) {
       for (const el of decorations.values()) el.remove();
@@ -250,6 +254,7 @@ export function mountCanvas(root, ctx, route) {
       el.classList.toggle('cv-locked', !!item.locked);
     }
     sizeBoard();
+    paintSectionMenu();
   }
 
   function sizeBoard() {
@@ -271,10 +276,38 @@ export function mountCanvas(root, ctx, route) {
     return { left, top, w: right - left, h: bottom - top };
   }
 
+  function previewSection(el, item) {
+    position(el, item.x, item.y);
+    el.style.width = item.w + 'px';
+    el.style.height = item.h + 'px';
+  }
+
+  function itemBox([item, el]) {
+    if (item.type !== 'screen') return item;
+    const frame = pool.get(item.screen)[0].frame;
+    const r = rel(el);
+    return { x: item.x, y: item.y, w: r.w || frame.outerW, h: r.h || frame.outerH };
+  }
+  function model() {
+    return ctx.board.value() ? pruneBoard(ctx.board.value(), byId.keys()) : autoBoard;
+  }
+
   let moveFrame = 0;
   const editor = canvasEditor(ctx, viewport, {
     entries: () => entries,
-    model: () => ctx.board.value() ? pruneBoard(ctx.board.value(), byId.keys()) : autoBoard,
+    model,
+    box: itemBox,
+    dropBox([item, el]) {
+      if (item.type !== 'screen' || item.hidden) return itemBox([item, el]);
+      const card = rel(el), frame = rel(el.querySelector('.cv-frame'));
+      return { x: item.x + frame.x - card.x, y: item.y + frame.y - card.y, w: frame.w, h: frame.h };
+    },
+    previewSection,
+    selection: paintSectionMenu,
+    point(clientX, clientY) {
+      const r = board.getBoundingClientRect();
+      return { x: Math.round((clientX - r.left) / z), y: Math.round((clientY - r.top) / z) };
+    },
     zoom: () => z,
     moving() {
       if (moveFrame) return;
@@ -288,6 +321,7 @@ export function mountCanvas(root, ctx, route) {
     ctx.prefs.zoom.canvas = { z, tx, ty }; ctx.savePrefs();
     mountVisible();
     ctx.comments.rescale(); ctx.design.rescale();
+    editor.paintOverlay();
   }
   function zoomAt(nz, cx, cy) {
     nz = Math.min(2, Math.max(0.05, nz));
@@ -308,6 +342,17 @@ export function mountCanvas(root, ctx, route) {
     tx = W / 2 - (r.x + r.w / 2) * z; ty = H / 2 - (r.y + r.h / 2) * z; apply();
     editor.pickScreen(id);
   }
+  function focusSection(id) {
+    const item = model()?.pages[0].items.find((item) => item.type === 'section' && item.id === id && !item.hidden);
+    if (!item) return;
+    const W = viewport.clientWidth, H = viewport.clientHeight;
+    z = Math.max(.05, Math.min(1, (W - 120) / item.w, (H - 210) / item.h));
+    tx = W / 2 - (item.x + item.w / 2) * z;
+    ty = (H + 70) / 2 - (item.y + item.h / 2) * z;
+    apply();
+    editor.pickSection(item);
+  }
+
   viewport.addEventListener('wheel', (e) => {
     e.preventDefault();
     const r = viewport.getBoundingClientRect();
@@ -465,6 +510,31 @@ export function mountCanvas(root, ctx, route) {
   }
 
   // ---------- toolbar ----------
+  const sectionNav = h('span', { class: 'cv-section-nav' });
+  let sectionMenuKey;
+  function paintSectionMenu() {
+    const sections = (model()?.pages[0].items || []).filter((item) => item.type === 'section' && !item.hidden);
+    const canWrap = editor.canWrap();
+    const key = JSON.stringify([sections.map(({ id, title }) => [id, title]), canWrap]);
+    if (key === sectionMenuKey) return;
+    sectionMenuKey = key;
+    if (sectionNav.firstChild?.getAttribute('aria-expanded') === 'true') closeMenu();
+    const items = sections.map((item) => ({ value: item.id, label: sectionTitle(item) }));
+    if (canWrap) items.push({ action: true, label: 'Section from selection', detail: '⌘/Ctrl+Alt+G' });
+    if (!items.length) { sectionNav.replaceChildren(); return; }
+    const button = menu({ items, value: null, title: 'Jump to a section', class: 'cv-sections',
+      onPick: (id, item) => {
+        if (item.action) editor.wrap();
+        else {
+          const params = new URLSearchParams({ section: id });
+          ctx.setHash('#/canvas?' + params);
+          focusSection(id);
+        }
+      } });
+    button.querySelector('.fs-menu-cur').textContent = 'Sections';
+    sectionNav.replaceChildren(button);
+  }
+
   const zoomLabel = h('span', { class: 'zl' });
   const tgl = (label, key, icon) => h('button', { class: 'tb-btn' + (ctx.prefs[key] !== false ? ' on' : ''), 'data-tb': label, 'aria-label': label, onclick: (e) => {
     ctx.prefs[key] = ctx.prefs[key] === false; ctx.savePrefs();
@@ -479,7 +549,7 @@ export function mountCanvas(root, ctx, route) {
       h('button', { class: 'btn icon ghost', title: 'Zoom out (-)', onclick: () => zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '−'),
       zoomLabel,
       h('button', { class: 'btn icon ghost', title: 'Zoom in (+)', onclick: () => zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '+'),
-      h('button', { class: 'btn ghost', title: 'Fit everything (F)', onclick: fit }, 'Fit')),
+      h('button', { class: 'btn ghost', title: 'Fit everything (F)', onclick: fit }, 'Fit'), sectionNav),
     h('div', { class: 'cv-tools cv-view' },
       tgl('Arrows', 'canvasArrows', CV_ICONS.arrows), tgl('Notes', 'canvasNotes', CV_ICONS.notes),
       pictures && !ctx.static && !ctx.guest ? h('button', { class: 'tb-btn', 'data-tb': 'Retake pictures', 'aria-label': 'Retake pictures', html: CV_ICONS.retake, onclick: () => fetch('__fs/shots/clear', { method: 'POST' }) }) : null,
@@ -493,7 +563,8 @@ export function mountCanvas(root, ctx, route) {
   paintSignoff();
   if (!savedLayout) layoutAuto();
   requestAnimationFrame(() => {
-    if (p.has('focus')) focus(p.get('focus'));
+    if (p.has('section')) focusSection(p.get('section'));
+    else if (p.has('focus')) focus(p.get('focus'));
     else if (!p.has('z') && !saved) fit();
     drawArrows();
     mountVisible();
@@ -513,6 +584,7 @@ export function mountCanvas(root, ctx, route) {
   return {
     unmount() {
       editor.unmount();
+      if (sectionNav.firstChild?.getAttribute('aria-expanded') === 'true') closeMenu();
       ro.disconnect();
       cancelAnimationFrame(moveFrame);
       mountVisible.cancel();
@@ -532,8 +604,18 @@ export function mountCanvas(root, ctx, route) {
       mountVisible();
       ctx.comments.rescale();
       ctx.design.rescale();
+      ctx.renderTopbar();
     },
     onUndo: editor.onUndo,
+    onModifiedKey(e) {
+      if (e.altKey && !e.shiftKey && (e.code === 'KeyG' || e.key.toLowerCase() === 'g')) {
+        if (editor.wrap()) e.preventDefault();
+      }
+    },
+    sectionTool: () => ctx.board.editable(),
+    sectionToolOn: editor.drawing,
+    setSectionTool: editor.setDrawing,
+    onToolChange() { editor.paintOverlay(); paintSectionMenu(); },
     onTweak() { reloadAll(); },
     onKey(e) {
       if (editor.onKey(e)) return;
@@ -541,7 +623,10 @@ export function mountCanvas(root, ctx, route) {
       else if (e.key === '-') zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
       else if (e.key === '=' || e.key === '+') zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
     },
-    onParams(q) { if (q.get('focus')) focus(q.get('focus')); },
+    onParams(q) {
+      if (q.has('section')) focusSection(q.get('section'));
+      else if (q.has('focus')) focus(q.get('focus'));
+    },
     /** The screen picked on the board (a tweak request says which screen was showing). */
     selected: editor.selected,
     // Multiplayer: the camera as the board point in the middle of the window, and the zoom.
