@@ -1,7 +1,7 @@
 // Phase C1: find and read a project's token files into the model (host/tokens-core.js), and the `flowstage tokens` command.
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildModel, cssTokenFiles, isMaterialTheme, matchLive, materialFiles, modeFilesFromDTCG, READ_CSS_VARS, toCSS, toDTCG } from '../host/tokens-core.js';
+import { buildBrands, cssTokenFiles, isMaterialTheme, matchLive, materialFiles, modeFilesFromDTCG, READ_CSS_VARS, toCSS, toDTCG } from '../host/tokens-core.js';
 
 const SKIP = new Set(['node_modules', '.git', '.flowstage', 'dist', 'build', '.next', 'coverage', 'storybook-static', 'flowstage-assets']);
 const AUTO = ['tokens/**/*.json', 'tokens/**/*.css', 'design-tokens/**/*.json', 'design-tokens/**/*.css', 'properties/**/*.json', '**/*.tokens.json', '**/*.tokens', '**/*.tokens.css', '**/material-theme.json'];
@@ -80,27 +80,39 @@ export function loadTokenFiles(dir, cfg = {}) {
     const m = /(?:^|\/)([^/]+)\.([^./]+)\.tokens\.json$/.exec(f);
     if (m) figma.set(m[1], [...(figma.get(m[1]) || []), [f, m[2]]]);
   }
+  // A collection named like "Brand" (or tokens.brandCollection) has a mode per brand, not per theme.
+  const isBrandCollection = (c) => (cfg.brandCollection ? c === cfg.brandCollection : /\b(brands?|tenants?|clients?)\b/i.test(c));
+  const collectionOf = new Map(), brandOf = new Map();
   for (const [collection, list] of figma) {
-    if (list.length < 2) { figma.delete(collection); continue; }
+    for (const [f] of list) collectionOf.set(f, collection);
+    if (list.length < 2 && !isBrandCollection(collection)) continue;
+    if (isBrandCollection(collection)) { for (const [f, mode] of list) brandOf.set(f, mode); list.brand = true; continue; }
     const first = (list.find(([, m]) => /^light$/i.test(m)) || list[0])[0];
     for (const [f, mode] of list) if (!modeOf.has(f)) modeOf.set(f, mode.toLowerCase() === 'mode 1' ? 'default' : mode.toLowerCase());
     list.base = first;
   }
-  const figmaBase = new Set([...figma.values()].map((l) => l.base));
+  const figmaBase = new Set([...figma.values()].map((l) => l.base).filter(Boolean));
+  // Brands: tokens.brands globs, or folders named brands/<name>/ (and brand/<name>/).
+  const brandGlobs = Object.entries(cfg.brands || {}).map(([b, gs]) => [b, gs.map(globRe)]);
+  const brandFor = (f) => brandOf.get(f) ?? brandGlobs.find(([, gs]) => gs.some((g) => g.test(f)))?.[0] ?? /(?:^|\/)brands?\/([^/]+)\//i.exec(f)?.[1] ?? null;
+  // Collections: tokens.collections { name: { files } } claim files; Figma's collections are named by the export.
+  const collGlobs = Object.entries(cfg.collections || {}).filter(([, c]) => c && typeof c === 'object' && c.files).map(([n, c]) => [n, c.files.map(globRe)]);
+  const collectionFor = (f) => collGlobs.find(([, gs]) => gs.some((g) => g.test(f)))?.[0] ?? collectionOf.get(f) ?? null;
+  const tag = (x, f) => { const b = brandFor(f), c = collectionFor(f); return { ...x, ...(b && { brand: b }), ...(c && { collection: c }) }; };
   for (const f of picked.sort()) {
     if (f.endsWith('.css')) {
-      try { files.push(...cssTokenFiles(fs.readFileSync(path.join(dir, f), 'utf8'), f, { prefix: cfg.cssPrefix })); }
+      try { files.push(...cssTokenFiles(fs.readFileSync(path.join(dir, f), 'utf8'), f, { prefix: cfg.cssPrefix }).map((x) => (x.brand ? { ...tag(x, f), brand: x.brand } : tag(x, f)))); }
       catch (e) { problems.push(`${f}: ${e.message}`); }
       continue;
     }
     let json;
     try { json = readJson(path.join(dir, f)); } catch (e) { problems.push(`${f}: ${e.message}`); continue; }
-    if (isMaterialTheme(json)) { files.push(...materialFiles(json, f)); continue; }
-    if (figmaBase.has(f)) files.push({ name: f, json });
+    if (isMaterialTheme(json)) { files.push(...materialFiles(json, f).map((x) => tag(x, f))); continue; }
+    if (figmaBase.has(f)) files.push(tag({ name: f, json }, f));
     // A "dark"/"light" file is that mode's values unless the config says otherwise.
     const mode = modeOf.get(f) ?? (cfg.modes ? undefined : MODE_NAME.exec(path.posix.basename(f))?.[2]?.toLowerCase());
-    files.push({ name: f, json, ...(mode && { mode }) });
-    if (!mode) files.push(...modeFilesFromDTCG(json));
+    files.push(tag({ name: f, json, ...(mode && { mode }) }, f));
+    if (!mode) files.push(...modeFilesFromDTCG(json).map((x) => tag(x, f)));
   }
   // With a dark file but no light one, the base is the light mode.
   const modes = new Set(files.map((x) => x.mode).filter(Boolean));
@@ -110,13 +122,24 @@ export function loadTokenFiles(dir, cfg = {}) {
   return { files, problems };
 }
 
-/** The whole model for a project folder. */
+/**
+ * The whole model for a project folder: the first brand's model, plus brands: [{ name, tokens, modes, problems,
+ * collections, collectionsOn }] when the project has more than one brand (one brand is shown at a time).
+ */
 export function projectTokens(dir, manifest) {
   const cfg = manifest?.tokens || {};
   const { files, problems } = loadTokenFiles(dir, cfg);
-  const model = buildModel(files.map(({ format, ...f }) => f), { format: cfg.format || 'auto' });
-  // A Tokens Studio folder was assembled: read it as Tokens Studio whatever the project's format setting is.
-  return { ...model, files: [...new Set(files.map((f) => f.name.replace(/ \(from \$extensions\)$/, '')))], problems: [...problems, ...model.problems] };
+  const kinds = Object.fromEntries(Object.entries(cfg.collections || {}).map(([n, c]) => [n, typeof c === 'string' ? c : c?.kind]).filter(([, k]) => k));
+  const { brands, models } = buildBrands(files.map(({ format, ...f }) => f), { format: cfg.format || 'auto', brandGroup: cfg.brandGroup, collectionKinds: kinds });
+  const model = models[0];
+  const list = brands.map((name, i) => ({ name, modes: models[i].modes, tokens: [...models[i].tokens.values()], problems: models[i].problems, collections: models[i].collections, collectionsOn: models[i].collectionsOn }));
+  return { ...model, brands: list, files: [...new Set(files.map((f) => f.name.replace(/ \(from \$extensions\)$/, '')))], problems: [...problems, ...model.problems] };
+}
+
+/** What /__fs/tokens and the static __fs/tokens.json serve. */
+export function tokensPayload(t, cssPrefix = '') {
+  return { files: t.files, modes: t.modes, tokens: [...t.tokens.values()], problems: t.problems, cssPrefix, collections: t.collections, collectionsOn: t.collectionsOn,
+    brands: t.brands.map((b) => ({ ...b, brand: b.name })) };
 }
 
 /** `flowstage tokens [dir] [--json] [--live] [export --format dtcg|css] [--out file]` */
@@ -144,7 +167,9 @@ export async function tokensCmd(args, { c, readManifest, startServer, launchChro
     console.log(c.dim(`No token files found in ${dir}. Add "tokens": { "files": ["tokens/**/*.json"] } to flowstage.json, or put DTCG, Tokens Studio or Style Dictionary files in tokens/.`));
   }
   if (model.tokens.size) {
-    console.log(`${c.bold(model.tokens.size + ' tokens')} from ${model.files.join(', ')}${model.modes.length ? c.dim(' · modes ' + model.modes.join(', ')) : ''}`);
+    console.log(`${c.bold(model.tokens.size + ' tokens')} from ${model.files.join(', ')}${model.modes.length ? c.dim(' · themes ' + model.modes.join(', ')) : ''}`);
+    if (model.brands.length) console.log(c.dim(`  brands ${model.brands.map((b) => b.name).join(', ')} (showing ${model.brands[0].name}; the Tokens page switches)`));
+    if (model.collectionsOn) console.log(c.dim(`  collections ${model.collections.map((x) => x.name + (x.kind ? ` (${x.kind})` : '')).join(', ')}`));
     const groups = new Map();
     for (const t of model.tokens.values()) { const g = t.path.split('.')[0]; groups.set(g, (groups.get(g) || []).concat(t)); }
     for (const [g, list] of groups) {

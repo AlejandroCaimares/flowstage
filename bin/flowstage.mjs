@@ -12,7 +12,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
 import { diffCmd } from './diff.mjs';
-import { tokensCmd, projectTokens } from './tokens.mjs';
+import { tokensCmd, projectTokens, tokensPayload } from './tokens.mjs';
 import { checkTokensConfig } from '../host/tokens-core.js';
 import { shotName } from '../host/canvas-pictures.js';
 import { LIVE_FRAME_LIMIT } from '../host/live-frames-core.js';
@@ -562,7 +562,7 @@ async function dev(args) {
       if (req.method === 'GET' && p === '/__fs/tokens') {
         const t = projectTokens(dir, manifest);
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
-        return res.end(JSON.stringify({ files: t.files, modes: t.modes, tokens: [...t.tokens.values()], problems: t.problems, cssPrefix: manifest.tokens?.cssPrefix || '' }));
+        return res.end(JSON.stringify(tokensPayload(t, manifest.tokens?.cssPrefix || '')));
       }
       // Branch-backed iterations (B5): status, create, diff, merge, drop. Nothing here pushes.
       if (req.method === 'GET' && p === '/__fs/branches') {
@@ -1397,7 +1397,7 @@ async function exportProject(dir, opts = {}) {
   // The token model, for the Tokens page of a static copy.
   {
     const t = projectTokens(dir, m);
-    if (t.tokens.size) await fsp.writeFile(path.join(out, '__fs', 'tokens.json'), JSON.stringify({ files: t.files, modes: t.modes, tokens: [...t.tokens.values()], problems: t.problems, cssPrefix: m.tokens?.cssPrefix || '' }));
+    if (t.tokens.size) await fsp.writeFile(path.join(out, '__fs', 'tokens.json'), JSON.stringify(tokensPayload(t, m.tokens?.cssPrefix || '')));
   }
   const boardAssets = path.join(dir, BOARD_ASSETS);
   if ((await fsp.lstat(boardAssets).catch((err) => { if (err.code !== 'ENOENT') throw err; }))?.isDirectory()) {

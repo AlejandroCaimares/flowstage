@@ -1,0 +1,14 @@
+{
+  "core": { "blue": { "600": { "value": "#2563eb", "type": "color" } }, "green": { "600": { "value": "#16a34a", "type": "color" } }, "white": { "value": "#ffffff", "type": "color" }, "ink": { "value": "#111111", "type": "color" } },
+  "brand/acme": { "brand": { "primary": { "value": "{blue.600}", "type": "color" } } },
+  "brand/globex": { "brand": { "primary": { "value": "{green.600}", "type": "color" } } },
+  "semantic/light": { "color": { "bg": { "value": "{white}", "type": "color" }, "action": { "value": "{brand.primary}", "type": "color" } } },
+  "semantic/dark": { "color": { "bg": { "value": "{ink}", "type": "color" }, "action": { "value": "{brand.primary}", "type": "color" } } },
+  "$themes": [
+    { "name": "Acme", "group": "Brand", "selectedTokenSets": { "core": "source", "brand/acme": "enabled" } },
+    { "name": "Globex", "group": "Brand", "selectedTokenSets": { "core": "source", "brand/globex": "enabled" } },
+    { "name": "Light", "group": "Mode", "selectedTokenSets": { "semantic/light": "enabled" } },
+    { "name": "Dark", "group": "Mode", "selectedTokenSets": { "semantic/dark": "enabled" } }
+  ],
+  "$metadata": { "tokenSetOrder": ["core", "brand/acme", "brand/globex", "semantic/light", "semantic/dark"] }
+}

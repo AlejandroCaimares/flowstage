@@ -69,7 +69,7 @@ export function readTokenFile(json, format = 'auto', name = 'tokens') {
   if (fmt === 'tokens-studio') {
     const order = Array.isArray(json.$metadata?.tokenSetOrder) ? json.$metadata.tokenSetOrder.filter((s) => isObj(json[s])) : null;
     const themes = (Array.isArray(json.$themes) ? json.$themes : []).filter((t) => isObj(t) && typeof t.name === 'string')
-      .map((t) => ({ name: t.name, sets: isObj(t.selectedTokenSets) ? t.selectedTokenSets : {} }));
+      .map((t) => ({ name: t.name, group: typeof t.group === 'string' && t.group ? t.group : null, sets: isObj(t.selectedTokenSets) ? t.selectedTokenSets : {} }));
     // With $metadata (or sets that look like sets), each top-level key is a set; otherwise the file is one set.
     const setNames = order || (Object.values(json).every((v) => isObj(v)) && themes.length ? Object.keys(json).filter((k) => !k.startsWith('$')) : null);
     if (setNames) {
@@ -155,26 +155,47 @@ function evaluate(expr) {
  * A file with mode set ('light', 'dark') gives that mode's values; others give the base. Tokens Studio $themes become modes.
  * Returns { tokens: Map(path → token), modes: [names], problems: [text] }.
  */
-export function buildModel(files, { format = 'auto' } = {}) {
+export function buildModel(files, { format = 'auto', brand = null, brandGroup = null, collectionKinds = {} } = {}) {
   const problems = [];
   const base = new Map(), byMode = new Map();
+  const explicit = new Set();
   const put = (target, leaf, source) => target.set(leaf.path, { ...leaf, source });
-  for (const f of files) {
+  // Names that say which mode or brand a file or set is for; they aren't part of a collection's name.
+  const words = new Set(['light', 'dark', 'default', 'mode 1', ...files.flatMap((f) => [f.mode, f.brand])].filter(Boolean).map((w) => String(w).toLowerCase()));
+  const reads = files.map((f) => (f.leaves ? { format: 'flat', sets: { [f.name]: f.leaves }, order: [f.name], themes: [], problems: [] } : readTokenFile(f.json, format, f.name)));
+  for (const r of reads) for (const t of r.themes) words.add(t.name.toLowerCase());
+  for (const w of [...words]) words.add(w.replace(/\s+/g, '-')).add(w.replace(/\s+/g, '_')).add(w.replace(/\s+/g, ''));
+  for (const [i, f] of files.entries()) {
     // Pre-flattened leaves (CSS files, Material Theme Builder, the app's own custom properties) skip the readers.
-    const read = f.leaves ? { format: 'flat', sets: { [f.name]: f.leaves }, order: [f.name], themes: [], problems: [] } : readTokenFile(f.json, format, f.name);
+    const read = reads[i];
     problems.push(...read.problems);
     const sets = read.order.map((s) => [s, read.sets[s]]);
+    if (f.collection) explicit.add(f.collection);
+    const src = (s) => ({ kind: f.kind || 'file', file: f.name, ...(read.order.length > 1 && { set: s }), ...(f.brand && { brand: f.brand }),
+      collection: f.collection || (read.order.length > 1 ? setCollection(s, words, read.themes) : collectionName(f.name, words)) });
     if (read.themes.length) {
-      for (const theme of read.themes) {
+      let themes = read.themes, baseSets = null;
+      // Tokens Studio theme groups: one group is the brand (one brand at a time), the others are the modes.
+      const bg = brandGroupOf(read.themes, brandGroup);
+      if (bg) {
+        const brands = themes.filter((t) => t.group === bg);
+        const b = brands.find((t) => t.name === brand) || brands[0];
+        const on = (sets) => Object.fromEntries(Object.entries(sets).filter(([, v]) => v && v !== 'disabled'));
+        themes = themes.filter((t) => t.group !== bg).map((t) => ({ name: t.name, sets: { ...on(b.sets), ...on(t.sets) } }));
+        baseSets = themes[0]?.sets || on(b.sets);
+        for (const s of Object.keys(on(b.sets))) explicit.add(setCollection(s, words, read.themes));
+      }
+      for (const theme of themes) {
         const target = byMode.get(theme.name) || new Map();
         byMode.set(theme.name, target);
-        for (const [s, list] of sets) if (theme.sets[s] && theme.sets[s] !== 'disabled') for (const leaf of list) put(target, leaf, { kind: 'file', file: f.name, set: s });
+        for (const [s, list] of sets) if (theme.sets[s] && theme.sets[s] !== 'disabled') for (const leaf of list) put(target, leaf, src(s));
       }
+      if (baseSets) for (const [s, list] of sets) { if (baseSets[s] && baseSets[s] !== 'disabled') for (const leaf of list) put(base, leaf, src(s)); }
       // Sets no theme disables, in order, also make the base (so tokens show without picking a theme).
-      for (const [s, list] of sets) if (read.themes.some((t) => t.sets[s] && t.sets[s] !== 'disabled')) for (const leaf of list) if (!base.has(leaf.path)) put(base, leaf, { kind: 'file', file: f.name, set: s });
+      else for (const [s, list] of sets) if (read.themes.some((t) => t.sets[s] && t.sets[s] !== 'disabled')) for (const leaf of list) if (!base.has(leaf.path)) put(base, leaf, src(s));
     } else {
       const target = f.mode ? (byMode.get(f.mode) || byMode.set(f.mode, new Map()).get(f.mode)) : base;
-      for (const [s, list] of sets) for (const leaf of list) put(target, leaf, { kind: f.kind || 'file', file: f.name, ...(read.order.length > 1 && { set: s }) });
+      for (const [s, list] of sets) for (const leaf of list) put(target, leaf, src(s));
     }
   }
   // Every path known anywhere; types and descriptions from the first place that says.
@@ -240,7 +261,7 @@ export function buildModel(files, { format = 'auto' } = {}) {
     const r = resolve(path, null);
     if (r.error) problems.push(`${path}: ${r.error}`);
     if (r.warning) problems.push(`${path}: ${r.warning}`);
-    const token = { path, type: r.type || leaf.type || inferType(path, r.value), value: r.error ? null : r.value, modes: {}, source: [leaf.source], ...(leaf.description && { description: leaf.description }), ...(leaf.css && { css: leaf.css }), ...(r.chain && { aliasOf: r.chain }), ...(r.error && { error: r.error }) };
+    const token = { path, type: r.type || leaf.type || inferType(path, r.value), value: r.error ? null : r.value, modes: {}, source: [leaf.source], collection: leaf.source.collection, ...(leaf.description && { description: leaf.description }), ...(leaf.css && { css: leaf.css }), ...(r.chain && { aliasOf: r.chain }), ...(r.error && { error: r.error }) };
     for (const mode of modes) {
       const m = resolve(path, mode);
       token.modes[mode] = m.error ? null : m.value;
@@ -249,7 +270,89 @@ export function buildModel(files, { format = 'auto' } = {}) {
     }
     tokens.set(path, token);
   }
-  return { tokens, modes, problems: [...new Set(problems)] };
+  const collections = collectionsOf([...tokens.values()], { explicit, kinds: collectionKinds });
+  return { tokens, modes, problems: [...new Set(problems)], ...collections };
+}
+
+// ---------- collections and brands ----------
+
+/** A collection's name from a file name: tokens/semantic.dark.tokens.json → semantic (mode and brand words dropped). */
+export function collectionName(file, words = new Set()) {
+  if (/^app css$/i.test(file)) return 'App CSS';
+  const parts = String(file).replace(/\s*\([^)]*\)\s*$/, '').split('/');
+  const base = parts.pop().replace(/\.(tokens\.json|tokens\.css|tokens|json|css)$/i, '');
+  const kept = base.split('.').filter((x) => !words.has(x.toLowerCase()));
+  if (kept.length) return kept.join('.');
+  const dir = parts.reverse().find((d) => !words.has(d.toLowerCase()) && !/^(tokens|design-tokens|brands?|themes?)$/i.test(d));
+  return dir || 'Tokens';
+}
+
+/** A Tokens Studio set's collection: "semantic/dark" → semantic; a set named only for a theme ("dark") → its group. */
+function setCollection(set, words, themes = []) {
+  const kept = set.split('/').filter((x) => !words.has(x.toLowerCase()));
+  if (kept.length) return kept.join('/');
+  const groups = [...new Set(themes.filter((t) => t.sets[set] === 'enabled').map((t) => t.group).filter(Boolean))];
+  return groups.length === 1 ? groups[0] : 'Themes';
+}
+
+/** The Tokens Studio theme group that is the brand: the configured one, or one named like "brand". */
+function brandGroupOf(themes, configured) {
+  const groups = [...new Set(themes.map((t) => t.group).filter(Boolean))];
+  if (configured && groups.includes(configured)) return configured;
+  return groups.find((g) => /\b(brands?|tenants?|clients?|products?)\b/i.test(g)) || null;
+}
+
+const PRIMITIVE = /(^|[\s/._-])(primitives?|core|globals?|foundations?|palettes?|ref|reference|raw|base)([\s/._-]|$)/i;
+const SEMANTIC = /(^|[\s/._-])(semantics?|sys|system|alias|aliases|themes?|components?|usage|brands?|tenants?|modes?)([\s/._-]|$)/i;
+export const COLLECTION_KINDS = ['primitive', 'semantic', 'component'];
+
+/**
+ * The collections tokens come from, primitives first: { collections: [{ name, kind, count }], collectionsOn }.
+ * collectionsOn: worth showing as a level on the page (named or configured collections, Figma collections, or a clear
+ * raw-values / aliases split), so a project that only splits files by category keeps its plain sections.
+ */
+export function collectionsOf(tokens, { explicit = new Set(), kinds = {} } = {}) {
+  const by = new Map();
+  for (const t of tokens) {
+    const c = t.collection || 'Tokens';
+    const e = by.get(c) || by.set(c, { name: c, count: 0, aliases: 0 }).get(c);
+    e.count++; if (t.aliasOf) e.aliases++;
+  }
+  const nameKind = (n) => kinds[n] || (/component/i.test(n) ? 'component' : PRIMITIVE.test(n) ? 'primitive' : SEMANTIC.test(n) ? 'semantic' : null);
+  const anyNamed = [...by.keys()].some((n) => nameKind(n) || explicit.has(n));
+  const list = [...by.values()].map((c) => {
+    const share = c.count ? c.aliases / c.count : 0;
+    const named = nameKind(c.name);
+    // Raw values vs aliases decides only when nothing is named (an "effects" set beside named ones is neither).
+    const kind = c.name === 'App CSS' ? 'code' : named || (share >= 0.6 ? 'semantic' : share === 0 && !anyNamed ? 'primitive' : null);
+    return { name: c.name, kind, count: c.count, named: !!named || explicit.has(c.name) };
+  });
+  const files = list.filter((c) => c.kind !== 'code');
+  const on = files.length >= 2 && (files.some((c) => c.named) || (files.some((c) => c.kind === 'primitive') && files.some((c) => c.kind === 'semantic')));
+  const rank = { primitive: 0, semantic: 2, component: 3, code: 4 };
+  const collections = list.map((c, i) => [c, i]).sort(([a, i], [b, j]) => (rank[a.kind] ?? 1) - (rank[b.kind] ?? 1) || i - j).map(([c]) => ({ name: c.name, kind: c.kind, count: c.count }));
+  return { collections, collectionsOn: on };
+}
+
+/** The brands in a set of token files: files marked with a brand, and Tokens Studio themes in a brand group. */
+export function brandNames(files, { format = 'auto', brandGroup = null } = {}) {
+  const names = [];
+  const add = (n) => { if (n && !names.includes(n)) names.push(n); };
+  for (const f of files) {
+    add(f.brand);
+    if (f.leaves || !isObj(f.json) || !(f.json.$themes || f.json.$metadata)) continue;
+    const r = readTokenFile(f.json, format, f.name);
+    const bg = brandGroupOf(r.themes, brandGroup);
+    if (bg) for (const t of r.themes) if (t.group === bg) add(t.name);
+  }
+  return names;
+}
+
+/** One model per brand (files without a brand are shared). No brands: { brands: [], models: [one model] }. */
+export function buildBrands(files, opts = {}) {
+  const brands = brandNames(files, opts);
+  if (!brands.length) return { brands: [], models: [buildModel(files, opts)] };
+  return { brands, models: brands.map((b) => buildModel(files.filter((f) => !f.brand || f.brand === b), { ...opts, brand: b })) };
 }
 
 /** A type for an untyped token (Style Dictionary), from its path or value. */
@@ -275,6 +378,12 @@ export function pathFromCss(name, prefix = '') {
   return n.split(/-+/).filter(Boolean).join('.') || n;
 }
 
+/** Which brand a CSS selector is for ([data-brand=acme], .brand-acme), or null. */
+export function cssBrand(selector) {
+  const m = /\[data-(?:brand|tenant|client)\s*=\s*["']?([\w-]+)["']?\s*\]/i.exec(selector) || /\.brand-([\w-]+)/i.exec(selector);
+  return m ? m[1] : null;
+}
+
 /** Which mode a CSS selector or at-rule is for: 'dark', 'light', a named theme, or null for the base. */
 export function cssMode(selector) {
   const s = selector.toLowerCase();
@@ -294,8 +403,9 @@ export function cssMode(selector) {
 export function cssTokenFiles(text, name, { prefix = '' } = {}) {
   const css = String(text).replace(/\/\*[\s\S]*?\*\//g, '');
   const byMode = new Map();
-  const add = (mode, decls) => {
-    const list = byMode.get(mode) || byMode.set(mode, []).get(mode);
+  const add = (mode, decls, brand) => {
+    const key = (brand || '') + '\u0000' + (mode || '');
+    const list = byMode.get(key) || byMode.set(key, []).get(key);
     for (const [, prop, raw] of decls.matchAll(/(--[\w-]+)\s*:\s*([^;}]+)/g)) {
       const value = raw.trim();
       const alias = /^var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)$/.exec(value);
@@ -303,7 +413,7 @@ export function cssTokenFiles(text, name, { prefix = '' } = {}) {
     }
   };
   // Walk blocks with a small brace matcher (nested @media / @theme / @layer).
-  (function walk(src, outer) {
+  (function walk(src, outer, outerBrand) {
     let i = 0;
     while (i < src.length) {
       const open = src.indexOf('{', i);
@@ -313,18 +423,21 @@ export function cssTokenFiles(text, name, { prefix = '' } = {}) {
       while (j < src.length && depth) { if (src[j] === '{') depth++; else if (src[j] === '}') depth--; j++; }
       const body = src.slice(open + 1, j - 1);
       const sel = head;
-      if (/^@(media|supports|layer|container)/i.test(sel)) walk(body, cssMode(sel) ?? outer);
-      else if (/^@theme\b/i.test(sel) || /(^|,)\s*(:root|html|:host|\*)\b/.test(sel) || cssMode(sel)) {
-        const mode = cssMode(sel) ?? outer;
+      if (/^@(media|supports|layer|container)/i.test(sel)) walk(body, cssMode(sel) ?? outer, outerBrand);
+      else if (/^@theme\b/i.test(sel) || /(^|,)\s*(:root|html|:host|\*)\b/.test(sel) || cssMode(sel) || cssBrand(sel)) {
+        const mode = cssMode(sel) ?? outer, brand = cssBrand(sel) ?? outerBrand;
         // Only the declarations directly in this block (nested rules are walked separately).
-        add(mode, body.replace(/\{[^{}]*\}/g, ''));
-        if (/\{/.test(body)) walk(body, mode);
+        add(mode, body.replace(/\{[^{}]*\}/g, ''), brand);
+        if (/\{/.test(body)) walk(body, mode, brand);
       }
       i = j;
     }
-  })(css, null);
+  })(css, null, null);
   const files = [];
-  for (const [mode, leaves] of byMode) if (leaves.length) files.push({ name, leaves, kind: 'file', ...(mode && { mode }) });
+  for (const [key, leaves] of byMode) {
+    const [brand, mode] = key.split('\u0000');
+    if (leaves.length) files.push({ name, leaves, kind: 'file', ...(mode && { mode }), ...(brand && { brand }) });
+  }
   return files;
 }
 
@@ -476,6 +589,11 @@ export function checkTokensConfig(cfg) {
   if (cfg.format !== undefined && !TOKEN_FORMATS.includes(cfg.format)) errs.push(`tokens.format must be one of ${TOKEN_FORMATS.join(', ')}`);
   if (cfg.modes !== undefined && (!isObj(cfg.modes) || Object.values(cfg.modes).some((f) => typeof f !== 'string'))) errs.push('tokens.modes must map a theme name to a token file');
   if (cfg.cssPrefix !== undefined && (typeof cfg.cssPrefix !== 'string' || !/^[a-z0-9-]*$/i.test(cfg.cssPrefix))) errs.push('tokens.cssPrefix must be letters, digits and dashes');
+  const globList = (v) => Array.isArray(v) && v.length && v.every((f) => typeof f === 'string' && f);
+  if (cfg.brands !== undefined && (!isObj(cfg.brands) || !Object.values(cfg.brands).every(globList))) errs.push('tokens.brands must map a brand name to a list of paths or globs');
+  if (cfg.collections !== undefined && (!isObj(cfg.collections) || !Object.values(cfg.collections).every((c) => COLLECTION_KINDS.includes(c) || (isObj(c) && (c.kind === undefined || COLLECTION_KINDS.includes(c.kind)) && (c.files === undefined || globList(c.files))))))
+    errs.push(`tokens.collections must map a collection name to a kind (${COLLECTION_KINDS.join(', ')}) or { "kind", "files": [globs] }`);
+  for (const k of ['brandGroup', 'brandCollection']) if (cfg[k] !== undefined && (typeof cfg[k] !== 'string' || !cfg[k])) errs.push(`tokens.${k} must be a name`);
   return errs;
 }
 
@@ -502,7 +620,7 @@ export const READ_CSS_VARS = `(function () {
 
 export const TOKEN_SECTIONS = [
   ['color', 'Colours'], ['type', 'Typography'], ['spacing', 'Spacing & sizes'], ['radius', 'Radius'],
-  ['border', 'Borders'], ['shadow', 'Shadows'], ['motion', 'Motion'], ['other', 'Other'],
+  ['border', 'Borders'], ['effect', 'Effects'], ['motion', 'Motion'], ['other', 'Other'],
 ];
 
 /** Which section of the Tokens page a token belongs in. */
@@ -510,7 +628,7 @@ export function tokenSection(t) {
   const p = t.path.toLowerCase(), type = t.type, v = typeof t.value === 'string' ? t.value : '';
   if (type === 'color' || (!type && parseColor(v))) return 'color';
   if (['typography', 'fontFamily', 'fontWeight'].includes(type) || /(^|\.)(font|fonts|text|type|typography|leading|line-?height|letter-?spacing|tracking|font-?size)(\.|$)/.test(p)) return 'type';
-  if (type === 'shadow' || /(^|\.)(shadow|shadows|elevation)(\.|$)/.test(p)) return 'shadow';
+  if (type === 'shadow' || type === 'blur' || /(^|\.)(shadow|shadows|elevation|effect|effects|blur|blurs|backdrop|backdrop-blur)(\.|$)/.test(p)) return 'effect';
   if (/(^|\.)(radius|radii|rounded|corner|corners)(\.|$)/.test(p)) return 'radius';
   if (type === 'border' || type === 'strokeStyle' || /(^|\.)(border|stroke)(\.|$)/.test(p)) return 'border';
   if (['duration', 'cubicBezier', 'transition'].includes(type) || /(^|\.)(duration|easing|ease|motion|animation|transition)(\.|$)/.test(p)) return 'motion';
@@ -546,11 +664,48 @@ export function lengthPx(v) {
   return parseFloat(m[1]) * (m[2] === 'rem' || m[2] === 'em' ? 16 : 1);
 }
 
-/** A shadow token value (DTCG object, a list of them, or a CSS string) → CSS box-shadow. */
+const isInset = (s) => (s && typeof s === 'object' ? s.inset === true || s.inset === 'true' || s.type === 'innerShadow' : /^\s*inset\b/.test(String(s)));
+const px = (x) => (typeof x === 'number' || /^-?\d*\.?\d+$/.test(String(x).trim()) ? (+x ? +x + 'px' : '0') : x); // Tokens Studio writes "8" for 8px
+/** CSS layers split on top-level commas (not the ones inside rgba()). */
+const cssLayers = (s) => { const out = []; let depth = 0, cur = ''; for (const ch of String(s)) { if (ch === '(') depth++; if (ch === ')') depth--; if (ch === ',' && !depth) { out.push(cur.trim()); cur = ''; } else cur += ch; } if (cur.trim()) out.push(cur.trim()); return out; };
+
+/** A shadow token value (DTCG object, a list of them, or a CSS string) → CSS box-shadow. Tokens Studio innerShadow is inset. */
 export function shadowCss(v) {
   if (typeof v === 'string') return v;
-  const one = (s) => (s && typeof s === 'object' ? `${s.inset === true || s.inset === 'true' ? 'inset ' : ''}${s.offsetX ?? s.x ?? 0} ${s.offsetY ?? s.y ?? 0} ${s.blur ?? 0} ${s.spread ?? 0} ${s.color ?? 'rgba(0,0,0,.2)'}` : '');
+  const one = (s) => (s && typeof s === 'object' ? `${isInset(s) ? 'inset ' : ''}${px(s.offsetX ?? s.x ?? 0)} ${px(s.offsetY ?? s.y ?? 0)} ${px(s.blur ?? 0)} ${px(s.spread ?? 0)} ${s.color ?? 'rgba(0,0,0,.2)'}` : String(s ?? ''));
   return Array.isArray(v) ? v.map(one).join(', ') : one(v);
+}
+
+/** A shadow's layers as objects { x, y, blur, spread, color, inset } (for the detail panel and the layer editor). */
+export function shadowLayers(v) {
+  const list = Array.isArray(v) ? v : typeof v === 'string' ? cssLayers(v) : v ? [v] : [];
+  return list.map((s) => {
+    if (s && typeof s === 'object') return { x: px(s.offsetX ?? s.x ?? 0), y: px(s.offsetY ?? s.y ?? 0), blur: px(s.blur ?? 0), spread: px(s.spread ?? 0), color: s.color ?? 'rgba(0,0,0,.2)', inset: isInset(s) };
+    const inset = /^\s*inset\b/.test(s);
+    const rest = String(s).replace(/^\s*inset\s+/, '');
+    const color = /(#[0-9a-f]{3,8}|(?:rgba?|hsla?|oklch|oklab|color)\([^)]*\)|\b[a-z]+$)/i.exec(rest)?.[0] ?? 'currentColor';
+    const [x = '0', y = '0', blur = '0', spread = '0'] = rest.replace(color, '').trim().split(/\s+/).filter(Boolean);
+    return { x, y, blur, spread, color, inset };
+  });
+}
+
+export const EFFECT_KINDS = [['drop-shadow', 'Drop shadows'], ['inner-shadow', 'Inner shadows'], ['layer-blur', 'Layer blur'], ['background-blur', 'Background blur']];
+
+/** Which kind of effect a token is: drop shadow, inner shadow, layer blur or background blur (Figma's four). */
+export function effectKind(t) {
+  const p = t.path.toLowerCase();
+  if (/(backdrop|background-?blur|bg-?blur|frost|glass)/.test(p)) return 'background-blur';
+  if (t.type === 'blur' || (/blur/.test(p) && t.type !== 'shadow')) return 'layer-blur';
+  const layers = Array.isArray(t.value) ? t.value : typeof t.value === 'string' ? cssLayers(t.value) : [t.value];
+  return layers.length && layers.every(isInset) ? 'inner-shadow' : 'drop-shadow';
+}
+
+/** A blur token value (8, "8px", "blur(8px)") → CSS filter. */
+export const blurCss = (v) => (/^\s*blur\(/.test(String(v)) ? String(v).trim() : `blur(${px(typeof v === 'number' ? v : String(v ?? '0').trim())})`);
+
+/** Effects grouped by kind, in Figma's order. */
+export function groupEffects(tokens) {
+  return EFFECT_KINDS.map(([key, title]) => ({ key, title, kind: key, tokens: tokens.filter((t) => effectKind(t) === key), ramp: false })).filter((g) => g.tokens.length);
 }
 
 /** A typography value (composite object) → CSS properties for a specimen. */
@@ -647,11 +802,12 @@ export function applyTokenEdits(tokens, edits) {
 export function describeTokenEdit(e) {
   const v = (x) => (x && typeof x === 'object' ? JSON.stringify(x) : String(x));
   const to = e.to || {}, from = e.from || {};
-  const where = e.file ? ` in ${e.file}` : e.css ? ` (CSS ${e.css})` : '';
+  const where = (e.brand ? ` for the ${e.brand} brand` : '') + (e.file ? ` in ${e.file}` : e.css ? ` (CSS ${e.css})` : '');
   if (e.op === 'create') {
     const modes = Object.entries(to.modes || {}).filter(([, x]) => x != null);
     const vals = modes.length ? modes.map(([m, x]) => `${m} ${v(x)}`).join(', ') : v(to.value);
-    return `Add ${to.path || e.path}${to.type ? ` (${to.type})` : ''} = ${vals}${to.description ? ` — “${to.description}”` : ''}`;
+    const into = to.collection ? ` to the ${to.collection} collection${e.file ? ` (${e.file})` : ''}` : e.file ? ` in ${e.file}` : '';
+    return `Add ${to.path || e.path}${to.type ? ` (${to.type})` : ''}${e.brand ? ` for the ${e.brand} brand` : ''}${into} = ${vals}${to.description ? ` — “${to.description}”` : ''}`;
   }
   if (e.op === 'delete') return `Remove ${e.path}${where}${e.usedOn?.length ? ` (used on ${e.usedOn.length} screen${e.usedOn.length === 1 ? '' : 's'}: replace those uses)` : ''}`;
   const parts = [];

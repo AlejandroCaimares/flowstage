@@ -1,0 +1,2 @@
+{ "blue": { "600": { "$type": "color", "$value": "#2563eb" } }, "green": { "600": { "$type": "color", "$value": "#16a34a" } },
+  "gray": { "50": { "$type": "color", "$value": "#f8fafc" }, "900": { "$type": "color", "$value": "#0f172a" }, "1000": { "$type": "color", "$value": "#000000" } } }

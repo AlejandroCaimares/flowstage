@@ -1,0 +1,1 @@
+{ "color": { "action": { "$type": "color", "$value": "{brand.primary}" }, "bg": { "$type": "color", "$value": "{gray.900}" } } }

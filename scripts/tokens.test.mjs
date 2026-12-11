@@ -143,7 +143,7 @@ test('Tokens page sections, ramps and previews', async () => {
   assert.equal(tokenSection(tk('font.size.body', 'dimension', '15px')), 'type');
   assert.equal(tokenSection(tk('radius.md', 'dimension', '12px')), 'radius');
   assert.equal(tokenSection(tk('space.sm', 'dimension', '8px')), 'spacing');
-  assert.equal(tokenSection(tk('shadow.card', 'shadow', {})), 'shadow');
+  assert.equal(tokenSection(tk('shadow.card', 'shadow', {})), 'effect');
   assert.equal(tokenSection(tk('motion.fast', 'duration', '120ms')), 'motion');
   assert.equal(tokenSection(tk('z.modal', 'number', '100')), 'other');
   const groups = groupTokens([tk('color.gray.900', 'color', '#111'), tk('color.gray.50', 'color', '#fafafa'), tk('color.gray.500', 'color', '#888'), tk('color.bg', 'color', '#fff'), tk('color.text', 'color', '#000')]);
@@ -197,4 +197,69 @@ test('token suggestions: check, upsert, apply, describe', async () => {
   assert.match(text, /^Make these 3 token changes/);
   assert.match(text, /1\. Change color\.accent/);
   assert.match(text, /flowstage tokens --live and flowstage check/);
+});
+
+test('brands: Figma brand collection and Tokens Studio theme groups give one model per brand, any number of themes', async () => {
+  const { projectTokens } = await import('../bin/tokens.mjs');
+  const fig = projectTokens(path.join(FIX, 'figma-brands'), {});
+  assert.deepEqual(fig.brands.map((b) => b.name), ['Acme', 'Globex']);
+  for (const b of fig.brands) assert.deepEqual(b.problems, []);
+  const [acme, globex] = fig.brands.map((b) => new Map(b.tokens.map((t) => [t.path, t])));
+  assert.deepEqual(fig.brands[0].modes.sort(), ['dark', 'high contrast', 'light']);
+  assert.equal(acme.get('color.action').modes.dark, '#2563eb');
+  assert.equal(globex.get('color.action').modes.dark, '#16a34a', 'a semantic token resolves through the brand');
+  assert.equal(acme.get('color.bg').modes['high contrast'], '#000000');
+  assert.deepEqual(acme.get('color.action').aliasOf, ['brand.primary', 'blue.600']);
+  assert.deepEqual(fig.brands[0].collections.map((c) => [c.name, c.kind]), [['Primitives', 'primitive'], ['Brand', 'semantic'], ['Semantic', 'semantic']]);
+  assert.equal(fig.brands[0].collectionsOn, true);
+  assert.equal(acme.get('blue.600').collection, 'Primitives');
+
+  const ts = projectTokens(path.join(FIX, 'studio-brands'), {});
+  assert.deepEqual(ts.brands.map((b) => b.name), ['Acme', 'Globex']);
+  const [a, g] = ts.brands.map((b) => new Map(b.tokens.map((t) => [t.path, t])));
+  assert.deepEqual(ts.brands[0].modes, ['Light', 'Dark']);
+  assert.deepEqual([a.get('color.action').modes.Dark, g.get('color.action').modes.Dark, g.get('color.bg').modes.Dark], ['#2563eb', '#16a34a', '#111111']);
+  assert.deepEqual(ts.brands[0].collections.map((c) => [c.name, c.kind]), [['core', 'primitive'], ['brand', 'semantic'], ['semantic', 'semantic']]);
+  assert.deepEqual(ts.brands[0].problems, []);
+});
+
+test('collections: named or split by aliases show as a level; files split by category do not', async () => {
+  const { collectionsOf, collectionName, buildModel: bm } = await import('../host/tokens-core.js');
+  assert.equal(collectionName('tokens/semantic.dark.tokens.json', new Set(['dark'])), 'semantic');
+  assert.equal(collectionName('tokens/brands/acme/colors.json', new Set(['acme'])), 'colors');
+  assert.equal(collectionName('app CSS'), 'App CSS');
+  const byCategory = bm([{ name: 'tokens/color.json', json: { c: { a: { $value: '#fff', $type: 'color' } } } }, { name: 'tokens/space.json', json: { s: { a: { $value: '4px', $type: 'dimension' } } } }]);
+  assert.equal(byCategory.collectionsOn, false);
+  const split = bm([{ name: 'tokens/palette.json', json: { blue: { $value: '#00f', $type: 'color' } } }, { name: 'tokens/ui.json', json: { action: { $value: '{blue}', $type: 'color' } } }]);
+  assert.deepEqual([split.collectionsOn, split.collections.map((c) => c.kind)], [true, ['primitive', 'semantic']]);
+  const kinds = collectionsOf([{ path: 'a', collection: 'X' }, { path: 'b', collection: 'Y', aliasOf: ['a'] }], { kinds: { X: 'component' } });
+  assert.deepEqual(kinds.collections.map((c) => c.kind), ['semantic', 'component']);
+  const { checkTokensConfig: chk } = await import('../host/tokens-core.js');
+  assert.deepEqual(chk({ brands: { acme: ['tokens/acme/**'] }, collections: { core: 'primitive', ui: { kind: 'semantic', files: ['tokens/ui/**'] } }, brandGroup: 'Brand' }), []);
+  assert.equal(chk({ brands: { acme: 'x' }, collections: { a: 'nope' } }).length, 2);
+});
+
+test('CSS [data-brand] blocks become brands; config brands and collections claim files', async () => {
+  const { cssTokenFiles, buildBrands } = await import('../host/tokens-core.js');
+  const files = cssTokenFiles(':root { --bg: #fff; --action: var(--brand) } [data-brand="acme"] { --brand: #2563eb } [data-brand=globex] { --brand: #16a34a } [data-brand="globex"][data-theme="dark"] { --bg: #000 }', 'theme.css');
+  const { brands, models } = buildBrands(files);
+  assert.deepEqual(brands, ['acme', 'globex']);
+  assert.deepEqual([models[0].tokens.get('action').value, models[1].tokens.get('action').value, models[1].tokens.get('bg').modes.dark], ['#2563eb', '#16a34a', '#000']);
+});
+
+test('effects: drop and inner shadows, layer and background blur', async () => {
+  const { effectKind, groupEffects, shadowLayers, shadowCss: sc, blurCss, tokenSection: ts } = await import('../host/tokens-core.js');
+  const toks = [
+    { path: 'shadow.md', type: 'shadow', value: [{ offsetX: '0px', offsetY: '2px', blur: '8px', spread: '0px', color: '#0003' }] },
+    { path: 'shadow.inset', type: 'shadow', value: { x: 0, y: 1, blur: 2, spread: 0, color: '#0002', type: 'innerShadow' } },
+    { path: 'shadow.well', type: 'shadow', value: 'inset 0 1px 2px rgba(0, 0, 0, .2), inset 0 0 0 1px #0001' },
+    { path: 'blur.sm', type: null, value: '4px' },
+    { path: 'effect.backdrop-blur', type: null, value: 'blur(12px)' },
+  ];
+  assert.deepEqual(toks.map(effectKind), ['drop-shadow', 'inner-shadow', 'inner-shadow', 'layer-blur', 'background-blur']);
+  assert.ok(toks.every((t) => ts(t) === 'effect'));
+  assert.deepEqual(groupEffects(toks).map((g) => [g.title, g.tokens.length]), [['Drop shadows', 1], ['Inner shadows', 2], ['Layer blur', 1], ['Background blur', 1]]);
+  assert.equal(sc(toks[1].value), 'inset 0 1px 2px 0 #0002');
+  assert.deepEqual(shadowLayers(toks[2].value), [{ x: '0', y: '1px', blur: '2px', spread: '0', color: 'rgba(0, 0, 0, .2)', inset: true }, { x: '0', y: '0', blur: '0', spread: '1px', color: '#0001', inset: true }]);
+  assert.deepEqual([blurCss('4px'), blurCss(8), blurCss('blur(12px)')], ['blur(4px)', 'blur(8px)', 'blur(12px)']);
 });
