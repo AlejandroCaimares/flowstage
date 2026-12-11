@@ -756,6 +756,7 @@ function listen() {
   es.addEventListener('open', () => ctx.board.refresh());
   es.addEventListener('app', () => ctx.view?.reload?.({ soft: true }));
   es.addEventListener('branches', () => ctx.view?.onBranches?.());
+  es.addEventListener('tokens', () => ctx.view?.onTokens?.());
   es.addEventListener('shots', () => ctx.view?.onShots?.());
   es.addEventListener('comments', () => ctx.comments.reload());
   es.addEventListener('edits', (e) => { try { ctx.design?.onServer(JSON.parse(e.data)); } catch {} });

@@ -273,6 +273,18 @@ async function dev(args) {
     }, 120);
   });
 
+  // Token files (Phase C) anywhere in the project: the Tokens page reloads them.
+  let tokensWatch = 0;
+  if (!captureCache) {
+    try {
+      fs.watch(dir, { recursive: true }, (ev, name) => {
+        if (!name || /(^|[\\/])(node_modules|\.git|\.flowstage)([\\/]|$)/.test(name)) return;
+        if (!/(^|[\\/])(tokens|design-tokens|properties)[\\/]|\.tokens(\.json|\.css)?$|material-theme\.json$|\$(themes|metadata)\.json$/.test(name) &&
+            !(manifest.tokens?.files || []).some((f) => name.split(path.sep).join('/').startsWith(f.split('*')[0]))) return;
+        clearTimeout(tokensWatch); tokensWatch = setTimeout(() => broadcast('tokens'), 150);
+      });
+    } catch {}
+  }
   const staticDir = manifest.app && manifest.app.serve ? path.resolve(dir, manifest.app.serve) : null;
   // "app.watch": a build output to watch when the app runs elsewhere (a wasm or dist folder): same as a static edit.
   const watchDir = staticDir || (manifest.app && manifest.app.watch ? path.resolve(dir, manifest.app.watch) : null);
@@ -522,6 +534,12 @@ async function dev(args) {
         return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : `Covers need ${BROWSER_NAMES} (or CHROME_PATH pointing at one).` });
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
+      // The project's design tokens (Phase C): the model from its token files, for the Tokens page.
+      if (req.method === 'GET' && p === '/__fs/tokens') {
+        const t = projectTokens(dir, manifest);
+        res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ files: t.files, modes: t.modes, tokens: [...t.tokens.values()], problems: t.problems, cssPrefix: manifest.tokens?.cssPrefix || '' }));
+      }
       // Branch-backed iterations (B5): status, create, diff, merge, drop. Nothing here pushes.
       if (req.method === 'GET' && p === '/__fs/branches') {
         const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
@@ -1351,6 +1369,11 @@ async function exportProject(dir, opts = {}) {
   if (board.board) {
     em.__board = true;
     await fsp.writeFile(path.join(out, BOARD_FILE), board.text);
+  }
+  // The token model, for the Tokens page of a static copy.
+  {
+    const t = projectTokens(dir, m);
+    if (t.tokens.size) await fsp.writeFile(path.join(out, '__fs', 'tokens.json'), JSON.stringify({ files: t.files, modes: t.modes, tokens: [...t.tokens.values()], problems: t.problems, cssPrefix: m.tokens?.cssPrefix || '' }));
   }
   const boardAssets = path.join(dir, BOARD_ASSETS);
   if ((await fsp.lstat(boardAssets).catch((err) => { if (err.code !== 'ENOENT') throw err; }))?.isDirectory()) {

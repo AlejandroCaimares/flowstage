@@ -119,6 +119,10 @@ The command uses Chrome and supports `app.serve` projects. It uses the baseline 
 
 ## Design tokens
 
+Add a **Tokens page** from the **+** beside Pages (in Layers): your design tokens laid out like a design-system doc. Colours (ramps and semantic colours with light and dark side by side), typography specimens, spacing and radius drawn to size, shadows and motion. Click a token for its CSS variable, values per mode, alias chain, contrast and the screens that use it (**Find where tokens are used** loads each screen once). Filters show what differs between the token files and the app's CSS, and what is only in one of them. Cmd+K finds tokens by name.
+
+It reads W3C DTCG, Tokens Studio, Style Dictionary, Figma's variables export (`Collection.Mode.tokens.json`), Material Theme Builder (`material-theme.json`) and CSS files (`:root`, Tailwind v4 `@theme`, `.dark` / `[data-theme]` / `prefers-color-scheme`), and the running app's own CSS custom properties: design systems that ship only CSS variables (Polaris, Primer, Radix, Open Props…) show up without any token file.
+
 Point Flowstage at your token files (W3C DTCG, Tokens Studio or Style Dictionary) with `"tokens"` in `flowstage.json`, or keep them in `tokens/`. `flowstage tokens` lists them with their light and dark values; `flowstage tokens --live` checks them against the CSS custom properties the running app actually uses, and lists what is only in code and only in files. `flowstage tokens export --format css` writes them as custom properties.
 
 ## Present

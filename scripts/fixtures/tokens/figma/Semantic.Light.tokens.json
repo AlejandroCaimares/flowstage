@@ -1,0 +1,21 @@
+{
+  "color": {
+    "bg": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.984,
+          0.973,
+          0.957
+        ],
+        "alpha": 1,
+        "hex": "#FBF8F4"
+      }
+    },
+    "brand": {
+      "$type": "color",
+      "$value": "{color.brown.700}"
+    }
+  }
+}

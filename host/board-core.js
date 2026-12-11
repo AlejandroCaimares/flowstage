@@ -42,7 +42,7 @@ export function checkBoard(board, screenIds) {
     if (!object(page)) { add(at, 'expected an object'); continue; }
     unique(page.id, pageIds, at + '.id');
     if (typeof page.name !== 'string') add(at + '.name', 'expected text');
-    if (page.kind !== undefined && page.kind !== 'board') add(at + '.kind', 'expected "board"');
+    if (page.kind !== undefined && !['board', 'tokens'].includes(page.kind)) add(at + '.kind', 'expected "board" or "tokens"');
     if (page.archived !== undefined && typeof page.archived !== 'boolean') add(at + '.archived', 'expected true or false');
     if (page.iteration !== undefined) {
       const it = page.iteration;

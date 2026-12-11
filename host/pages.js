@@ -152,7 +152,7 @@ export function createPages(ctx, opts) {
       commit(before, copy.board);
       opts.open(copy.page.id);
     });
-    if (opts.items(page, board).some((i) => i.type === 'screen')) add('Duplicate as iteration', () => duplicateIteration(getPage(page.id), false));
+    if (page.kind !== 'tokens' && opts.items(page, board).some((i) => i.type === 'screen')) add('Duplicate as iteration', () => duplicateIteration(getPage(page.id), false));
     const group = board.pages.filter((p) => !!p.archived === !!page.archived);
     const index = group.indexOf(page);
     const move = (target, after) => {
@@ -320,7 +320,7 @@ export function createPages(ctx, opts) {
     const branchChip = page.branch ? h('span', { class: 'chip cv-branch-chip', title: b?.path ? `${b.branch} in ${b.path}` : `flowstage/${page.branch.slug}` },
       BRANCH(), b?.missing ? 'folder missing' : b?.app && b.app.state !== 'ready' && b.app.state !== 'stopped' ? b.app.state
         : `${b?.ahead ?? 0} ahead${b?.changed ? ` · ${b.changed} changed` : ''}`) : null;
-    const row = h('div', { class: 'cv-page-row' + (current ? ' on' : ''), 'data-page': page.id },
+    const row = h('div', { class: 'cv-page-row' + (current ? ' on' : '') + (page.kind === 'tokens' ? ' tokens' : ''), 'data-page': page.id },
       button, branchChip, status ? h('span', { class: 'chip' }, status) : null);
     if (editable()) {
       const more = menu({ title: `Actions for ${page.name}`, class: 'ds-ib cv-page-more', items: pageActions(board, page, button, row),
@@ -344,12 +344,21 @@ export function createPages(ctx, opts) {
     if (key === nextKey) return;
     key = nextKey;
     if (panel.querySelector('[aria-expanded="true"]') || switcher.querySelector('[aria-expanded="true"]')) closeMenu();
-    const add = editable() ? h('button', { class: 'ds-ib', title: 'Add page', 'aria-label': 'Add page', html: PLUS, onclick: () => {
-      const before = opts.model();
-      const next = addPage(before);
-      commit(before, next.board);
-      opts.open(next.page.id);
-    } }) : null;
+    // + : a board page, or a Tokens page (Phase C) that shows the project's design tokens.
+    let add = null;
+    if (editable()) {
+      add = menu({ title: 'Add page', class: 'ds-ib cv-page-add', value: null, items: [
+        { value: 'board', label: 'Board page', action: true },
+        { value: 'tokens', label: 'Tokens page', action: true },
+      ], onPick: (kind) => {
+        const before = opts.model();
+        const next = addPage(before, kind);
+        commit(before, next.board);
+        opts.open(next.page.id);
+      } });
+      add.replaceChildren(h('span', { html: PLUS }));
+      add.setAttribute('aria-label', 'Add page');
+    }
     const list = h('div', { class: 'cv-page-list' });
     let archive = false;
     for (const page of pages) {

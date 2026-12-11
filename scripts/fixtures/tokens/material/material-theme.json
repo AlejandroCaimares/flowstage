@@ -1,0 +1,26 @@
+{
+  "description": "TYPE: CUSTOM",
+  "seed": "#6B3F1D",
+  "coreColors": {
+    "primary": "#6B3F1D"
+  },
+  "schemes": {
+    "light": {
+      "primary": "#8B4E2A",
+      "onPrimary": "#FFFFFF",
+      "surface": "#FFF8F5"
+    },
+    "dark": {
+      "primary": "#FFB68F",
+      "onPrimary": "#532200",
+      "surface": "#1A120E"
+    }
+  },
+  "palettes": {
+    "primary": {
+      "0": "#000000",
+      "40": "#8B4E2A",
+      "100": "#FFFFFF"
+    }
+  }
+}

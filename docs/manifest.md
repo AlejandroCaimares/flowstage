@@ -252,7 +252,7 @@ Optional. Where the project's design tokens are, for `flowstage tokens` (and the
 "tokens": { "files": ["tokens/**/*.json"], "format": "auto", "modes": { "dark": "tokens/brew.dark.tokens.json" }, "cssPrefix": "" }
 ```
 
-- **files**: paths or globs, relative to the manifest. Without `tokens`, Flowstage looks in `tokens/`, `design-tokens/`, `properties/` and at any `*.tokens.json`, and finds Tokens Studio folders (with `$metadata.json` or `$themes.json`) wherever they are.
+- **files**: paths or globs, relative to the manifest. JSON token files and CSS files (custom properties on `:root`, Tailwind v4 `@theme`, theme selectors and `prefers-color-scheme`) both work. Figma's variables export (`<Collection>.<Mode>.tokens.json`) gives one mode per file; Material Theme Builder's `material-theme.json` gives a mode per scheme. Without `tokens`, Flowstage looks in `tokens/`, `design-tokens/`, `properties/` and at any `*.tokens.json`, and finds Tokens Studio folders (with `$metadata.json` or `$themes.json`) wherever they are.
 - **format**: `auto` (default), `dtcg` (W3C Design Tokens: `$value`, `$type`, group `$type` inherited, `{a.b}` aliases), `tokens-studio` (`value`/`type`, sets and `$themes`, simple math like `{space.sm} * 2`) or `style-dictionary` (`value`, `{a.b}` references; types inferred from paths and values). All three read into one model.
 - **modes**: a theme name → the file with that theme's values. Without it, a file named `…dark…` or `…light…` is that mode, and with only a dark file the base is light. Tokens Studio `$themes` are modes.
 - **cssPrefix**: when the app's custom properties carry a prefix (`--ds-color-bg` for `color.bg`).

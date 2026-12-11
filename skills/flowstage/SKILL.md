@@ -77,7 +77,7 @@ Seeded screens keep their state in memory, apart from the shared store (see the 
 Follow `references/authoring.md`: screens (one per state, with notes and links), canvas sections (one row per story or actor), flows (steps that read like a script) and tweaks. "Polish the recorded flow" is in there too.
 The user also writes to the manifest from the UI (**Record**, tweaks' **Save as defaults**): read it again before editing it.
 
-Design tokens: `flowstage tokens [dir]` lists the project's tokens from DTCG, Tokens Studio or Style Dictionary files (`"tokens"` in the manifest, or `tokens/`), with their modes; `--live` checks them against the app's CSS custom properties and lists what is only in code or only in files. Edit the token files, not generated CSS, and run `flowstage check` after (alias cycles and broken references fail it).
+Design tokens: a **Tokens page** (Pages + → Tokens page) shows them laid out with where each is used. `flowstage tokens [dir]` lists the project's tokens from DTCG, Tokens Studio or Style Dictionary files (`"tokens"` in the manifest, or `tokens/`), with their modes; `--live` checks them against the app's CSS custom properties and lists what is only in code or only in files. Edit the token files, not generated CSS, and run `flowstage check` after (alias cycles and broken references fail it).
 
 For a demo, set `present.background` to a named preset or hex color, or use `?present=1&bg=light` on the review link. The Present picker remembers the browser choice and can save the project default. Pass `--background light` to `flowstage video` to override that default for a recording and its title card.
 

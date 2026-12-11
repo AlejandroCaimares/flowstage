@@ -1,0 +1,15 @@
+/* Tailwind v4 style @theme, plus a dark override and an alias */
+@theme {
+  --color-brown-700: #6b3f1d;
+  --color-cream-50: #fbf8f4;
+  --spacing-sm: 8px;
+  --radius-md: 12px;
+}
+:root {
+  --color-brand-primary: var(--color-brown-700);
+  --color-bg: var(--color-cream-50);
+  --color-text: #22160d;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --color-bg: #14100d; --color-text: #f6eee6; }
+}

@@ -907,6 +907,33 @@
     return out;
   }
   ops.cssVars = function () { return cssVars(); };
+  // Which of these custom properties this screen uses: a rule that reads var(--x) and matches an element here, or an
+  // inline style that does (Phase C, "where is this token used").
+  ops.varUsage = function (m) {
+    var names = (m && m.names) || [], used = {}, seen = 0;
+    function scan(rules) {
+      for (var i = 0; i < rules.length && seen < 20000; i++) {
+        var r = rules[i];
+        if (r.cssRules && !r.selectorText) { try { scan(r.cssRules); } catch (e) {} continue; }
+        if (!r.style || !r.selectorText) continue;
+        seen++;
+        var text = r.style.cssText;
+        if (text.indexOf('var(--') < 0) continue;
+        var hits = names.filter(function (n) { return !used[n] && text.indexOf('var(' + n) >= 0; });
+        if (!hits.length) continue;
+        var present = false;
+        try { present = !!document.querySelector(r.selectorText.replace(/::?(before|after|placeholder|selection|marker)\b/g, '')); } catch (e) {}
+        if (present) hits.forEach(function (n) { used[n] = 1; });
+      }
+    }
+    for (var s = 0; s < document.styleSheets.length; s++) { try { scan(document.styleSheets[s].cssRules); } catch (e) {} }
+    var inline = document.querySelectorAll('[style*="var(--"]');
+    for (var k = 0; k < inline.length && k < 2000; k++) {
+      var st = inline[k].getAttribute('style');
+      names.forEach(function (n) { if (st.indexOf('var(' + n) >= 0) used[n] = 1; });
+    }
+    return Object.keys(used);
+  };
 
   ops.editTree = function (m) {
     var open = {};

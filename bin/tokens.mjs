@@ -1,10 +1,10 @@
 // Phase C1: find and read a project's token files into the model (host/tokens-core.js), and the `flowstage tokens` command.
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildModel, matchLive, modeFilesFromDTCG, READ_CSS_VARS, toCSS, toDTCG } from '../host/tokens-core.js';
+import { buildModel, cssTokenFiles, isMaterialTheme, matchLive, materialFiles, modeFilesFromDTCG, READ_CSS_VARS, toCSS, toDTCG } from '../host/tokens-core.js';
 
 const SKIP = new Set(['node_modules', '.git', '.flowstage', 'dist', 'build', '.next', 'coverage', 'storybook-static', 'flowstage-assets']);
-const AUTO = ['tokens/**/*.json', 'design-tokens/**/*.json', 'properties/**/*.json', '**/*.tokens.json', '**/*.tokens'];
+const AUTO = ['tokens/**/*.json', 'tokens/**/*.css', 'design-tokens/**/*.json', 'design-tokens/**/*.css', 'properties/**/*.json', '**/*.tokens.json', '**/*.tokens', '**/*.tokens.css', '**/material-theme.json'];
 const MODE_NAME = /(^|[._-])(light|dark)([._-]|$)/i;
 
 /** A glob ('tokens/**' + '/*.json', '*.tokens.json') → RegExp over /-separated relative paths. */
@@ -43,7 +43,7 @@ export function loadTokenFiles(dir, cfg = {}) {
   const problems = [];
   const all = walk(dir);
   const globs = (cfg.files?.length ? cfg.files : AUTO).map(globRe);
-  let picked = all.filter((f) => f.endsWith('.json') || f.endsWith('.tokens')).filter((f) => globs.some((g) => g.test(f)));
+  let picked = all.filter((f) => /\.(json|tokens|css)$/.test(f)).filter((f) => globs.some((g) => g.test(f)));
   const modeFiles = Object.entries(cfg.modes || {});
   for (const [, f] of modeFiles) if (!picked.includes(f) && fs.existsSync(path.join(dir, f))) picked.push(f);
 
@@ -74,9 +74,29 @@ export function loadTokenFiles(dir, cfg = {}) {
   picked = picked.filter((f) => ![...studio].some((s) => (s === '.' ? !f.includes('/') : f.startsWith(s + '/'))));
 
   const modeOf = new Map(modeFiles.map(([mode, f]) => [f, mode]));
+  // Figma's own variables export: one file per collection and mode, "<Collection>.<Mode>.tokens.json".
+  const figma = new Map();
+  for (const f of picked) {
+    const m = /(?:^|\/)([^/]+)\.([^./]+)\.tokens\.json$/.exec(f);
+    if (m) figma.set(m[1], [...(figma.get(m[1]) || []), [f, m[2]]]);
+  }
+  for (const [collection, list] of figma) {
+    if (list.length < 2) { figma.delete(collection); continue; }
+    const first = (list.find(([, m]) => /^light$/i.test(m)) || list[0])[0];
+    for (const [f, mode] of list) if (!modeOf.has(f)) modeOf.set(f, mode.toLowerCase() === 'mode 1' ? 'default' : mode.toLowerCase());
+    list.base = first;
+  }
+  const figmaBase = new Set([...figma.values()].map((l) => l.base));
   for (const f of picked.sort()) {
+    if (f.endsWith('.css')) {
+      try { files.push(...cssTokenFiles(fs.readFileSync(path.join(dir, f), 'utf8'), f, { prefix: cfg.cssPrefix })); }
+      catch (e) { problems.push(`${f}: ${e.message}`); }
+      continue;
+    }
     let json;
     try { json = readJson(path.join(dir, f)); } catch (e) { problems.push(`${f}: ${e.message}`); continue; }
+    if (isMaterialTheme(json)) { files.push(...materialFiles(json, f)); continue; }
+    if (figmaBase.has(f)) files.push({ name: f, json });
     // A "dark"/"light" file is that mode's values unless the config says otherwise.
     const mode = modeOf.get(f) ?? (cfg.modes ? undefined : MODE_NAME.exec(path.posix.basename(f))?.[2]?.toLowerCase());
     files.push({ name: f, json, ...(mode && { mode }) });

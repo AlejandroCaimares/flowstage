@@ -2,6 +2,7 @@ import { canvasFrames } from './canvas-frames.js';
 import { createPages } from './pages.js';
 import { paintVariationCard, variationMenu } from './variations.js';
 import { canvasPageHash } from './pages-core.js';
+import { createTokensView } from './tokens-view.js';
 // Canvas: screen cards on a pan/zoom board, notes under each, arrows from touch points.
 import { h, md, esc, debounce, waitFor } from './util.js';
 import { createFrame } from './frame.js';
@@ -846,8 +847,29 @@ export function mountCanvas(root, ctx, route) {
       soSummary,
       count, designCount));
 
+  // ---------- a Tokens page (Phase C) shows the design tokens instead of a board ----------
+  let tokensView = null;
+  function paintTokensPage(params) {
+    const isTokens = pageOf(model())?.kind === 'tokens';
+    root.classList.toggle('cv-tokens-page', isTokens);
+    if (!isTokens) return;
+    if (!tokensView) {
+      tokensView = createTokensView(ctx, {
+        screens: () => screens,
+        device: (id) => ctx.device(id),
+        openScreen(id) {
+          const page = model()?.pages.find((p) => p.kind !== 'tokens' && p.items.some((i) => i.type === 'screen' && i.screen === id));
+          ctx.go(canvasPageHash(page?.id || 'main', { focus: id }));
+        },
+      });
+      root.append(tokensView.el);
+    }
+    tokensView.open(params);
+  }
+
   function repaintPage() {
     applyBranch();
+    paintTokensPage();
     renderLayout();
     paintSignoff();
     editor.paint();
@@ -907,6 +929,7 @@ export function mountCanvas(root, ctx, route) {
 
   refreshBranches();
   pollBranches();
+  paintTokensPage(p);
   const reloadAll = () => {
     resolved.clear();
     frames.reload([...pool.values()].flat());
@@ -916,6 +939,7 @@ export function mountCanvas(root, ctx, route) {
     unmount() {
       clearTimeout(branchTimer);
       ctx.appOverride = null;
+      tokensView?.close();
       editor.unmount();
       pages.close();
       if (sectionNav.firstChild?.getAttribute('aria-expanded') === 'true') closeMenu();
@@ -978,6 +1002,7 @@ export function mountCanvas(root, ctx, route) {
     },
     onTweak() { reloadAll(); },
     onBranches: () => refreshBranches(),
+    onTokens: () => tokensView?.refresh(),
     onKey(e) {
       if (editor.onKey(e)) return;
       if (e.key === 'f' || e.key === 'F' || (e.shiftKey && (e.code === 'Digit1' || e.key === '!'))) fit();
@@ -989,6 +1014,7 @@ export function mountCanvas(root, ctx, route) {
     onParams(q) {
       const data = model();
       switchPage(pageFor(data, q) ?? 'main');
+      paintTokensPage(q);
       pageIndex = data?.pages.findIndex((p) => p.id === pageId) ?? 0;
       if (q.has('section')) focusSection(q.get('section'));
       else if (q.has('focus')) focus(q.get('focus'));

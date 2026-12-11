@@ -55,6 +55,23 @@ function flows(ctx) {
 const plain = (text) => String(text || '').split('\n').find((line) => line.trim())?.replace(/[*_`#>\[\]]/g, '').trim() || '';
 
 /** Stickies and board text, by what they say. Off the Canvas, picking one opens the Canvas first. */
+/** Design tokens (Phase C): "brand primary" → the Tokens page, that token selected. */
+function tokens(ctx) {
+  if (!ctx.tokenList && !ctx.tokenListLoading && !ctx.manifest.canvas?.render) {
+    ctx.tokenListLoading = fetch(ctx.static ? '__fs/tokens.json' : '__fs/tokens').then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d && !ctx.tokenList) ctx.tokenList = d.tokens; }).catch(() => {});
+  }
+  const page = ctx.board.value()?.pages.find((p) => p.kind === 'tokens');
+  return (ctx.tokenList || []).map((t) => ({
+    // The detail also has the path with spaces, so "brand primary" finds color.brand.primary.
+    id: 'token:' + t.path, group: 'Tokens', label: t.path, detail: [t.path.replace(/[.\-_/]+/g, ' '), t.css, typeof t.value === 'string' ? t.value : ''].filter(Boolean).join(' '),
+    run: () => {
+      if (!page) { ctx.toast('Add a Tokens page first: the + beside Pages in Layers.', 'info', 5000); return; }
+      ctx.go('#/canvas?' + new URLSearchParams({ token: t.path, page: page.id }));
+    },
+  }));
+}
+
 function notes(ctx) {
   if (ctx.manifest.canvas?.render === 'app') return [];
   const page = pageOf(ctx);
@@ -97,7 +114,7 @@ function actions(ctx, { setTool, setPresent, canPresent, hasTweaks }) {
 }
 
 // Providers return available items with a stable id, group, label, run, and optional detail/key.
-export const paletteProviders = [screens, pages, sections, flows, notes, actions];
+export const paletteProviders = [screens, pages, sections, flows, notes, tokens, actions];
 
 function highlighted(text, ranges = []) {
   const parts = [];

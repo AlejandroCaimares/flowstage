@@ -11,8 +11,13 @@ function insertPage(board, name, fields, after) {
   return { board: { ...board, pages }, page };
 }
 
-export function addPage(board) {
+export function addPage(board, kind = 'board') {
   const names = new Set(board.pages.map((p) => p.name));
+  if (kind === 'tokens') {
+    let name = 'Tokens';
+    for (let n = 2; names.has(name); n++) name = `Tokens ${n}`;
+    return insertPage(board, name, { kind: 'tokens', items: [] });
+  }
   let n = board.pages.length + 1;
   while (names.has(`Page ${n}`)) n++;
   return insertPage(board, `Page ${n}`, { items: [] });

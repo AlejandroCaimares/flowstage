@@ -84,3 +84,78 @@ test('colours, globs and config checks', () => {
   assert.deepEqual(checkTokensConfig(undefined), []);
   assert.equal(checkTokensConfig({ files: 'x', format: 'yaml', cssPrefix: 'a b' }).length, 3);
 });
+
+test('CSS files: Tailwind v4 @theme, :root, prefers-color-scheme dark, var() aliases', () => {
+  const { model, problems } = load('css', { files: ['*.css'] });
+  assert.deepEqual([problems, model.problems], [[], []]);
+  const t = model.tokens;
+  assert.equal(t.get('color.brand.primary').value, '#6b3f1d');
+  assert.deepEqual(t.get('color.brand.primary').aliasOf, ['color.brown.700']);
+  assert.equal(t.get('color.brand.primary').css, '--color-brand-primary');
+  assert.deepEqual([t.get('color.bg').modes.light, t.get('color.bg').modes.dark], ['#fbf8f4', '#14100d']);
+  assert.equal(t.get('spacing.sm').type, 'dimension');
+  assert.equal(t.get('color.brown.700').type, 'color');
+});
+
+test('CSS mode selectors', async () => {
+  const { cssMode } = await import('../host/tokens-core.js');
+  assert.equal(cssMode('[data-theme="dark"]'), 'dark');
+  assert.equal(cssMode('html[data-color-mode=light]'), 'light');
+  assert.equal(cssMode('.dark'), 'dark');
+  assert.equal(cssMode('.theme-dark'), 'dark');
+  assert.equal(cssMode('@media (prefers-color-scheme: dark)'), 'dark');
+  assert.equal(cssMode(':root'), null);
+});
+
+test("Figma's variables export (Collection.Mode.tokens.json, colour objects, com.figma extensions)", () => {
+  const { model, problems } = load('figma');
+  assert.deepEqual([problems, model.problems], [[], []]);
+  const t = model.tokens;
+  assert.equal(t.get('color.brown.700').value, '#6b3f1d');
+  assert.deepEqual([t.get('color.bg').modes.light, t.get('color.bg').modes.dark], ['#fbf8f4', '#14100d']);
+  assert.equal(t.get('color.brand').value, '#6b3f1d', 'an alias into another collection');
+});
+
+test('Material Theme Builder: schemes become modes, palettes become ramps', () => {
+  const { model } = load('material');
+  const t = model.tokens;
+  assert.deepEqual([t.get('color.scheme.primary').modes.light, t.get('color.scheme.primary').modes.dark], ['#8B4E2A', '#FFB68F'].map((x) => x));
+  assert.equal(t.get('color.scheme.on-primary').value, '#FFFFFF');
+  assert.equal(t.get('color.palette.primary.40').value, '#8B4E2A');
+  assert.ok(model.modes.includes('dark') && model.modes.includes('light'));
+});
+
+test("the app's own custom properties become tokens when no file claims them", async () => {
+  const { liveTokenFiles } = await import('../host/tokens-core.js');
+  const live = { '--p-color-bg': { light: '#fff', dark: '#000' }, '--p-space-4': { light: '16px', dark: '16px' }, '--p-color-text': { light: 'var(--p-color-ink)' }, '--p-color-ink': { light: '#111' }, '--fs-safe-top': { light: '0px' } };
+  const m = buildModel(liveTokenFiles(live, { prefix: 'p' }));
+  assert.deepEqual([...m.tokens.keys()].sort(), ['color.bg', 'color.ink', 'color.text', 'space.4']);
+  assert.deepEqual([m.tokens.get('color.bg').modes.dark, m.tokens.get('color.bg').source[0].kind], ['#000', 'code']);
+  assert.equal(m.tokens.get('color.text').value, '#111');
+  assert.equal(m.tokens.get('space.4').type, 'dimension');
+});
+
+test('Tokens page sections, ramps and previews', async () => {
+  const { tokenSection, groupTokens, lengthPx, shadowCss, typographyCss, contrast } = await import('../host/tokens-core.js');
+  const tk = (path, type, value) => ({ path, type, value });
+  assert.equal(tokenSection(tk('color.bg', 'color', '#fff')), 'color');
+  assert.equal(tokenSection(tk('brand', null, '#fff')), 'color');
+  assert.equal(tokenSection(tk('font.size.body', 'dimension', '15px')), 'type');
+  assert.equal(tokenSection(tk('radius.md', 'dimension', '12px')), 'radius');
+  assert.equal(tokenSection(tk('space.sm', 'dimension', '8px')), 'spacing');
+  assert.equal(tokenSection(tk('shadow.card', 'shadow', {})), 'shadow');
+  assert.equal(tokenSection(tk('motion.fast', 'duration', '120ms')), 'motion');
+  assert.equal(tokenSection(tk('z.modal', 'number', '100')), 'other');
+  const groups = groupTokens([tk('color.gray.900', 'color', '#111'), tk('color.gray.50', 'color', '#fafafa'), tk('color.gray.500', 'color', '#888'), tk('color.bg', 'color', '#fff'), tk('color.text', 'color', '#000')]);
+  assert.deepEqual(groups.map((g) => [g.key, g.ramp, g.tokens.map((t) => t.path.split('.').at(-1))]), [['color.gray', true, ['50', '500', '900']], ['color', false, ['bg', 'text']]]);
+  assert.deepEqual([lengthPx('1.5rem'), lengthPx('8px'), lengthPx('calc(1px)')], [24, 8, null]);
+  assert.equal(shadowCss({ offsetX: '0px', offsetY: '2px', blur: '8px', spread: '0px', color: '#0003' }), '0px 2px 8px 0px #0003');
+  assert.equal(typographyCss({ fontFamily: 'Inter', fontSize: '16px', fontWeight: '600' }).fontWeight, '600');
+  assert.equal(contrast('#000', '#fff'), 21);
+});
+
+test('layered shadows stay a list of layers; aliases inside layers resolve', () => {
+  const m = buildModel([{ name: 'x', json: { c: { $type: 'color', $value: '#000' }, s: { $type: 'shadow', $value: [{ color: '{c}', offsetX: '0px', offsetY: '1px', blur: '2px', spread: '0px' }, { color: '#0001', offsetX: 0, offsetY: '8px', blur: '16px', spread: '-4px' }] }, e: { $type: 'cubicBezier', $value: [0.2, 0, 0, 1] } } }]);
+  assert.deepEqual(m.tokens.get('s').value, [{ color: '#000', offsetX: '0px', offsetY: '1px', blur: '2px', spread: '0px' }, { color: '#0001', offsetX: '0', offsetY: '8px', blur: '16px', spread: '-4px' }]);
+  assert.equal(m.tokens.get('e').value, 'cubic-bezier(0.2, 0, 0, 1)');
+});
