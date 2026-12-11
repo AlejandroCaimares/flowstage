@@ -856,6 +856,7 @@ export function mountCanvas(root, ctx, route) {
     if (!tokensView) {
       tokensView = createTokensView(ctx, {
         screens: () => screens,
+        pageId: () => pageId,
         device: (id) => ctx.device(id),
         openScreen(id) {
           const page = model()?.pages.find((p) => p.kind !== 'tokens' && p.items.some((i) => i.type === 'screen' && i.screen === id));
@@ -953,7 +954,7 @@ export function mountCanvas(root, ctx, route) {
     reload: reloadAll,
     onTheme: reloadAll,
     onShots: reloadAll,
-    onComments() { paintSignoff(); pages.paint(); },
+    onComments() { paintSignoff(); pages.paint(); tokensView?.onComments(); },
     onBoard(source) {
       if (source === 'disk') editor.diskChanged();
       const board = model();
@@ -1003,6 +1004,7 @@ export function mountCanvas(root, ctx, route) {
     onTweak() { reloadAll(); },
     onBranches: () => refreshBranches(),
     onTokens: () => tokensView?.refresh(),
+    onTokenEdits: () => tokensView?.editsChanged(),
     onKey(e) {
       if (editor.onKey(e)) return;
       if (e.key === 'f' || e.key === 'F' || (e.shiftKey && (e.code === 'Digit1' || e.key === '!'))) fit();

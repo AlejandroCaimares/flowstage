@@ -368,7 +368,7 @@ async function dev(args) {
       if (gate(req, res, u)) return;
       if (!local) {
         // Guests look and comment; only this machine writes the project.
-        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes', '/__fs/variants', '/__fs/branch', '/__fs/variations'].includes(p)) {
+        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes', '/__fs/variants', '/__fs/branch', '/__fs/variations', '/__fs/token-edits'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
         }
       }
@@ -499,6 +499,30 @@ async function dev(args) {
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         // Guests name themselves; the host's git name is only for the host.
         return res.end(JSON.stringify({ store, me: local ? me ?? (me = gitName(dir) || '') : '' }));
+      }
+      // Suggested token changes (Phase C): .flowstage/token-edits.json. A preview on the Tokens page until an agent makes them.
+      if (p === '/__fs/token-edits') {
+        const file = path.join(assetsDir, 'token-edits.json');
+        if (req.method === 'POST') {
+          let body;
+          try { body = JSON.parse((await readBody(req)) || '{}'); } catch {}
+          if (!Array.isArray(body?.edits) || body.edits.length > 2000 || body.edits.some((e) => !e || typeof e.path !== 'string' || !['create', 'update', 'delete'].includes(e.op))) {
+            res.writeHead(400, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'edits must be a list of { path, op }' }));
+          }
+          await fsp.mkdir(assetsDir, { recursive: true });
+          const ig = path.join(assetsDir, '.gitignore');
+          if (!fs.existsSync(ig)) await fsp.writeFile(ig, '*\n');
+          const temp = file + '.' + crypto.randomUUID() + '.tmp';
+          try { await fsp.writeFile(temp, JSON.stringify({ edits: body.edits }, null, 2) + '\n', { flag: 'wx' }); await fsp.rename(temp, file); }
+          finally { await fsp.rm(temp, { force: true }); }
+          broadcast('tokenedits', { from: body.from || null });
+          res.writeHead(200, { 'Content-Type': MIME['.json'] });
+          return res.end(JSON.stringify({ ok: true }));
+        }
+        let edits = [];
+        try { edits = JSON.parse(await fsp.readFile(file, 'utf8')).edits || []; } catch {}
+        res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ edits }));
       }
       // Design mode's changes: .flowstage/edits.json. A preview laid over the app, never the app's code.
       if (p === '/__fs/edits') {
@@ -1738,6 +1762,13 @@ function describeContext(x) {
       if (e.source) lines.push(['source', `${e.source.framework}${e.source.components?.length ? ' · ' + e.source.components.map((n) => `<${n}>`).join(' in ') : ''}${e.source.file ? ' · ' + e.source.file : ''}`]);
       for (const x of e.changes || []) lines.push(['  change', `${x.prop}: ${c.dim(String(x.from))} → ${c.bold(String(x.to))}${x.token ? c.dim(`  (token ${x.token})`) : ''}`]);
     }
+    return lines;
+  }
+  if (k.kind === 'tokens') {
+    // Suggested on the Tokens page: make each change in the token source files (or the CSS, for code-only tokens).
+    lines.push(['tokens', c.yellow('Token changes suggested on the Tokens page. Make them in the token source files, in their own format; keep aliases as aliases.')]);
+    if (k.files?.length) lines.push(['files', k.files.join(' · ')]);
+    lines.push(['check', 'flowstage tokens --live, then flowstage check']);
     return lines;
   }
   if (k.kind === 'tweak') {

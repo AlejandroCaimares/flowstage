@@ -7,12 +7,15 @@
 // properties, read in a hidden frame through the bridge, in each theme. Properties no file claims become tokens too.
 import { h } from './util.js';
 import { createFrame } from './frame.js';
-import { TOKEN_SECTIONS, buildModel, contrast, groupTokens, lengthPx, liveTokenFiles, matchLive, sameValue, shadowCss, tokenSection, typographyCss } from './tokens-core.js';
+import { TOKEN_SECTIONS, applyTokenEdits, buildModel, contrast, groupTokens, lengthPx, liveTokenFiles, matchLive, sameValue, shadowCss, tokenSection, tokenTaskText, typographyCss, upsertTokenEdit, describeTokenEdit } from './tokens-core.js';
+import { suggestionTray, tokenForm } from './tokens-edit.js';
+import { newId } from './comments-core.js';
 
 const COPY = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>';
 const CLOSE = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 const SEARCH = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7" cy="7" r="4.25"/><path d="m10 10 3.5 3.5"/></svg>';
-const FILTERS = [['all', 'All'], ['differs', 'Differs'], ['code', 'Only in code'], ['files', 'Only in files']];
+const FILTERS = [['all', 'All'], ['suggested', 'Suggested'], ['differs', 'Differs'], ['code', 'Only in code'], ['files', 'Only in files']];
+const PLUS = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>';
 
 const label = (seg) => String(seg).replace(/[-_]/g, ' ');
 /** "from tokens/brew.tokens.json and the app's CSS", or "from 3 files and the app's CSS". */
@@ -45,17 +48,81 @@ export function createTokensView(ctx, opts) {
   const state = {
     model: null, live: null, match: null, tokens: [], modes: [], files: [], problems: [], loading: true,
     query: '', filter: 'all', selected: null, usage: null, scanning: null, error: null,
+    edits: [], note: '', editing: null, trayOpen: false,
   };
+  const canEdit = () => !ctx.static && !ctx.guest;
+  /** The tokens with the pending suggestions applied (what the page shows). */
+  const shown = () => applyTokenEdits(state.tokens, state.edits);
   const el = h('div', { class: 'tk-view', role: 'region', 'aria-label': 'Design tokens' });
+  const tray = h('div', { class: 'tk-tray-slot' });
   const nav = h('nav', { class: 'tk-nav', 'aria-label': 'Token sections' });
   const main = h('div', { class: 'tk-main' });
   const detail = h('aside', { class: 'tk-detail', 'aria-label': 'Token details', hidden: true });
   const head = h('header', { class: 'tk-head' });
   const body = h('div', { class: 'tk-body' }, nav, main, detail);
-  el.append(head, body);
+  el.append(head, body, tray);
   const hidden = h('div', { class: 'tk-probe', 'aria-hidden': 'true' });
   el.append(hidden);
   let probe = null, alive = true;
+
+  // ---------- suggested changes ----------
+  async function loadEdits() {
+    if (ctx.static) return;
+    const data = await fetch('__fs/token-edits', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    state.edits = Array.isArray(data?.edits) ? data.edits : [];
+    tidy();
+  }
+  async function saveEdits() {
+    paint();
+    if (!canEdit()) return;
+    const ok = await fetch('__fs/token-edits', { method: 'POST', body: JSON.stringify({ edits: state.edits }) }).then((r) => r.ok).catch(() => false);
+    if (!ok) ctx.toast('Could not save the suggestion.', 'error');
+  }
+  /** Sent suggestions go once their task is accepted; a deleted task frees them again. */
+  function tidy() {
+    if (!ctx.comments?.loaded?.()) return false;
+    let changed = false;
+    state.edits = state.edits.filter((e) => {
+      if (!e.task) return true;
+      const c = ctx.comments.find(e.task);
+      if (!c) { delete e.task; changed = true; return true; }
+      if (c.resolved) { changed = true; return false; }
+      return true;
+    });
+    return changed;
+  }
+  function suggest(edit) {
+    const token = state.tokens.find((t) => t.path === edit.path);
+    const src = token?.source?.find((s) => s.kind === 'file');
+    const full = { ...edit, ...(src && { file: src.file }), ...(token?.css && { css: token.css }),
+      ...(edit.op === 'delete' && state.usage && token?.css && { usedOn: state.usage[token.css] || [] }),
+      by: ctx.comments?.author?.() || null, at: new Date().toISOString() };
+    state.edits = upsertTokenEdit(state.edits, full);
+    state.editing = null;
+    state.selected = edit.op === 'delete' ? edit.path : edit.to?.path || edit.path;
+    saveEdits();
+  }
+  function undo(path) {
+    state.edits = state.edits.filter((e) => e.path !== path && (e.to?.path || e.path) !== path);
+    state.editing = null;
+    saveEdits();
+  }
+  async function sendToAgent(note) {
+    const list = state.edits.filter((e) => !e.task);
+    if (!list.length || !ctx.comments) return;
+    const author = ctx.comments.author() || null, at = new Date().toISOString();
+    const files = [...new Set(list.map((e) => e.file).filter(Boolean))];
+    const c = {
+      id: newId(), anchor: { view: 'tokens', ...(opts.pageId?.() && { page: opts.pageId() }) }, author, created: at,
+      text: tokenTaskText(list, note), context: { kind: 'tokens', edits: list, files }, task: { to: 'agent' },
+    };
+    const ok = await ctx.comments.apply([{ op: 'add', comment: c }, { op: 'send', id: c.id, to: 'agent', by: author, at }]);
+    if (!ok) { ctx.toast('Could not send it to the agent.', 'error'); return; }
+    for (const e of list) e.task = c.id;
+    state.note = '';
+    await saveEdits();
+    ctx.comments.sentToast?.(1, `${list.length} token ${list.length === 1 ? 'change' : 'changes'} sent`, ctx.mp?.listening?.() || []);
+  }
 
   // ---------- data ----------
   async function loadModel() {
@@ -124,6 +191,7 @@ export function createTokensView(ctx, opts) {
   async function refresh() {
     state.loading = true;
     paint();
+    await loadEdits();
     state.model = await loadModel();
     state.files = state.model.files;
     state.problems = state.model.problems || [];
@@ -173,11 +241,12 @@ export function createTokensView(ctx, opts) {
   }
 
   // ---------- filtering ----------
-  const statusOf = (t) => (t.differs ? 'differs' : t.origin === 'code' ? 'code' : state.live && !t.inCode ? 'files' : null);
+  const statusOf = (t) => (t.differs ? 'differs' : t.origin === 'code' ? 'code' : t.origin === 'suggested' ? null : state.live && !t.inCode ? 'files' : null);
   function visible() {
     const q = state.query.trim().toLowerCase();
-    return state.tokens.filter((t) => {
-      if (state.filter !== 'all' && statusOf(t) !== state.filter) return false;
+    return shown().filter((t) => {
+      if (state.filter === 'suggested') { if (!t.edit) return false; }
+      else if (state.filter !== 'all' && statusOf(t) !== state.filter) return false;
       if (!q) return true;
       return t.path.toLowerCase().includes(q) || (t.css || '').toLowerCase().includes(q) ||
         show(t.value).toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q);
@@ -186,12 +255,19 @@ export function createTokensView(ctx, opts) {
 
   // ---------- painting ----------
   function badge(t) {
+    if (t.edit) {
+      const sent = t.pending?.task;
+      const text = { create: 'New', update: 'Edited', rename: 'Renamed', delete: 'Removed' }[t.edit];
+      return h('span', { class: 'tk-badge tk-sug tk-sug-' + t.edit + (sent ? ' sent' : ''), title: sent ? 'Suggested and sent to the agent' : 'Suggested: not in the files yet' }, sent ? `${text} · sent` : text);
+    }
     const s = statusOf(t);
     if (!s) return null;
     const text = { differs: 'Differs', code: 'Only in code', files: 'Only in files' }[s];
     const why = { differs: 'The app’s CSS value differs from the token file', code: 'A custom property in the app’s CSS that no token file defines', files: 'In the token files, but the app’s CSS doesn’t use it' }[s];
     return h('span', { class: 'tk-badge tk-' + s, title: why }, text);
   }
+  /** The value before a suggested edit, struck through. */
+  const was = (t) => (t.edit === 'update' && t.was && show(t.was.value) !== show(t.value) ? h('s', { class: 'tk-was', title: 'Before' }, brief({ ...t, value: t.was.value })) : null);
   const swatch = (value, size = '') => {
     const sw = h('span', { class: 'tk-swatch' + (size ? ' ' + size : ''), title: show(value) });
     if (value != null) sw.style.setProperty('--sw', String(value));
@@ -206,18 +282,19 @@ export function createTokensView(ctx, opts) {
 
   function select(path, scroll = false) {
     state.selected = path;
+    state.editing = null;
     for (const r of main.querySelectorAll('[data-token]')) r.classList.toggle('on', r.dataset.token === path);
     paintDetail();
     if (scroll) main.querySelector(`[data-token="${CSS.escape(path)}"]`)?.scrollIntoView({ block: 'center' });
   }
   const rowAttrs = (t, cls) => ({
-    class: cls + (state.selected === t.path ? ' on' : ''), 'data-token': t.path, role: 'button', tabindex: '0',
+    class: cls + (state.selected === t.path ? ' on' : '') + (t.edit ? ' tk-e-' + t.edit : ''), 'data-token': t.path, role: 'button', tabindex: '0',
     'aria-label': `${t.path} ${show(t.value)}`, onclick: () => select(t.path),
     onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(t.path); } },
   });
 
   /** One status for a whole group (shown once on its heading), or null when tokens differ. */
-  const groupStatus = (g) => { const s = g.tokens.map(statusOf); return s.every((x) => x === s[0]) ? s[0] : null; };
+  const groupStatus = (g) => { if (g.tokens.some((t) => t.edit)) return null; const s = g.tokens.map(statusOf); return s.every((x) => x === s[0]) ? s[0] : null; };
 
   function colourGroup(g) {
     let modes = state.modes.length ? state.modes : [null];
@@ -239,7 +316,7 @@ export function createTokensView(ctx, opts) {
       h('div', { class: 'tk-th' }, h('span', null, 'Name'), ...modes.map((m) => h('span', { class: 'tk-col' }, m || 'Value')), h('span', null, 'Value')),
       ...g.tokens.map((t) => h('div', rowAttrs(t, 'tk-tr'), name(t, g.key),
         ...modes.map((m) => h('span', { class: 'tk-col' }, swatch(valueIn(t, m)))),
-        h('span', { class: 'tk-val' }, h('code', null, show(t.value)), t.aliasOf ? h('span', { class: 'tk-alias', title: 'Alias of ' + t.aliasOf.join(' → ') }, '→ ' + t.aliasOf[0]) : null, shared ? null : badge(t)))));
+        h('span', { class: 'tk-val' }, was(t), h('code', null, show(t.value)), t.aliasOf ? h('span', { class: 'tk-alias', title: 'Alias of ' + t.aliasOf.join(' → ') }, '→ ' + t.aliasOf[0]) : null, shared ? null : badge(t)))));
   }
 
   function previewOf(t, section) {
@@ -284,11 +361,12 @@ export function createTokensView(ctx, opts) {
     return h('div', { class: 'tk-table tk-list tk-sec-' + section },
       ...g.tokens.map((t) => h('div', rowAttrs(t, 'tk-tr'), name(t, g.key),
         h('span', { class: 'tk-preview' }, previewOf(t, section)),
-        h('span', { class: 'tk-val' }, h('code', { title: show(t.value) }, brief(t)), t.aliasOf ? h('span', { class: 'tk-alias' }, '→ ' + t.aliasOf[0]) : null, shared ? null : badge(t)))));
+        h('span', { class: 'tk-val' }, was(t), h('code', { title: show(t.value) }, brief(t)), t.aliasOf ? h('span', { class: 'tk-alias' }, '→ ' + t.aliasOf[0]) : null, shared ? null : badge(t)))));
   }
 
   function paintHead() {
-    const counts = Object.fromEntries(FILTERS.map(([k]) => [k, k === 'all' ? state.tokens.length : state.tokens.filter((t) => statusOf(t) === k).length]));
+    const all = shown();
+    const counts = Object.fromEntries(FILTERS.map(([k]) => [k, k === 'all' ? all.length : k === 'suggested' ? all.filter((t) => t.edit).length : all.filter((t) => statusOf(t) === k).length]));
     const sources = [...state.files, ...(state.tokens.some((t) => t.origin === 'code') || state.match?.matched.length ? ['app CSS'] : [])];
     const search = h('input', { class: 'tk-search', type: 'search', placeholder: 'Search tokens', 'aria-label': 'Search tokens', value: state.query,
       oninput: (e) => { state.query = e.target.value; paintMain(); } });
@@ -302,7 +380,8 @@ export function createTokensView(ctx, opts) {
       h('div', { class: 'tk-title' }, h('h1', null, 'Tokens'),
         h('p', { class: 'muted', title: sources.join('\n') }, state.loading ? 'Reading tokens…'
           : `${state.tokens.length} tokens${state.modes.length ? ` · ${state.modes.join(' / ')}` : ''} · ${summary(sources)}${!state.liveRead ? ' · reading the app’s CSS…' : ''}`)),
-      h('div', { class: 'tk-tools' }, h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), seg, scan));
+      h('div', { class: 'tk-tools' }, h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), seg, scan,
+        canEdit() ? h('button', { class: 'btn primary tk-new', onclick: () => { state.editing = 'new'; paintDetail(true); } }, h('span', { html: PLUS, 'aria-hidden': 'true' }), 'New token') : null));
     if (document.activeElement?.classList?.contains('tk-search')) { const s = head.querySelector('.tk-search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
   }
 
@@ -345,8 +424,38 @@ export function createTokensView(ctx, opts) {
     } });
   }
 
-  function paintDetail() {
-    const t = state.tokens.find((x) => x.path === state.selected);
+  /** Save from the form: a change is always described against the token as it is in the files. */
+  function saveForm(edit, t) {
+    if (edit.op === 'create') return suggest(edit);
+    const origPath = t.pending?.path || t.path;
+    const original = state.tokens.find((x) => x.path === origPath);
+    const prior = state.edits.find((e) => e.path === origPath);
+    const to = { ...(prior?.to || {}), ...edit.to, ...((prior?.to?.modes || edit.to.modes) && { modes: { ...(prior?.to?.modes || {}), ...(edit.to.modes || {}) } }) };
+    if (prior?.op === 'create') return suggest({ ...prior, to: { ...to, path: edit.to.path || prior.to?.path || prior.path } });
+    const from = { path: original.path, type: original.type, value: original.value, modes: original.modes, description: original.description || '' };
+    return suggest({ op: 'update', path: origPath, from, to });
+  }
+
+  function paintDetail(force = false) {
+    // Don't throw away what someone is typing when something else repaints.
+    if (!force && state.editing && detail.querySelector('form.tk-form')?.dataset.for === String(state.editing)) return;
+    if (state.editing) {
+      const t = state.editing === 'new' ? null : shown().find((x) => x.path === state.editing);
+      const near = shown().find((x) => x.path === state.selected);
+      const group = near ? near.path.split('.').slice(0, -1).join('.') : 'color';
+      detail.hidden = false;
+      el.classList.add('tk-has-detail');
+      const form = tokenForm({
+        token: t, modes: state.modes, tokens: shown(),
+        defaults: { path: group ? group + '.' : '', type: near?.type || 'color' },
+        onSave: (edit) => saveForm(edit, t),
+        onCancel: () => { state.editing = null; paintDetail(); },
+      });
+      form.dataset.for = String(state.editing);
+      detail.replaceChildren(form);
+      return;
+    }
+    const t = shown().find((x) => x.path === state.selected);
     detail.hidden = !t;
     el.classList.toggle('tk-has-detail', !!t);
     if (!t) { detail.replaceChildren(); return; }
@@ -355,6 +464,17 @@ export function createTokensView(ctx, opts) {
     const rows = [];
     rows.push(h('div', { class: 'tk-d-head' }, h('div', null, h('small', { class: 'muted' }, TOKEN_SECTIONS.find(([k]) => k === section)?.[1]), h('h2', null, t.path)),
       h('button', { class: 'tk-copy', 'aria-label': 'Close', title: 'Close (Esc)', html: CLOSE, onclick: () => select(null) })));
+    if (canEdit()) {
+      const sent = !!t.pending?.task;
+      rows.push(h('div', { class: 'tk-d-actions' },
+        t.edit !== 'delete' && !sent ? h('button', { class: 'btn', onclick: () => { state.editing = t.path; paintDetail(true); } }, 'Edit') : null,
+        t.edit && !sent ? h('button', { class: 'btn ghost', onclick: () => undo(t.pending.path) }, t.edit === 'delete' ? 'Keep it' : t.edit === 'create' ? 'Remove suggestion' : 'Undo changes') : null,
+        !t.edit && t.origin !== 'suggested' ? h('button', { class: 'btn ghost tk-danger', onclick: () => suggest({ op: 'delete', path: t.path, from: { value: t.value, modes: t.modes } }) }, 'Suggest removing') : null,
+        sent ? h('span', { class: 'muted' }, 'Sent to the agent') : null));
+      if (t.edit === 'update' || t.edit === 'rename') {
+        rows.push(h('div', { class: 'tk-d-diff' }, h('b', null, 'Suggested'), ...describeTokenEdit(t.pending).split(': ').slice(1).join(': ').split('; ').map((p) => h('span', null, p))));
+      }
+    }
     if (t.description) rows.push(h('p', { class: 'tk-d-desc' }, t.description));
     const badgeEl = badge(t);
     if (badgeEl) rows.push(h('p', null, badgeEl));
@@ -367,11 +487,11 @@ export function createTokensView(ctx, opts) {
       const liveV = t.live && mode ? t.live[mode] : null;
       rows.push(h('div', { class: 'tk-d-row' }, h('span', { class: 'muted' }, mode || 'Value'),
         h('span', { class: 'tk-d-v' }, section === 'color' ? swatch(v) : null, h('code', null, section === 'shadow' ? shadowCss(v) : show(v)),
-          liveV != null && t.origin !== 'code' && !sameValue(String(liveV), String(v ?? ''), 1) ? h('span', { class: 'tk-badge tk-differs', title: 'The app’s CSS has this value' }, 'app: ' + liveV) : null),
+          liveV != null && t.origin !== 'code' && !t.edit && !sameValue(String(liveV), String(v ?? ''), 1) ? h('span', { class: 'tk-badge tk-differs', title: 'The app’s CSS has this value' }, 'app: ' + liveV) : null),
         copyBtn(show(v), 'the value')));
     }
     if (section === 'color' && modes.length) {
-      const bg = state.tokens.find((x) => /(^|\.)(bg|background|surface|canvas)$/.test(x.path));
+      const bg = shown().find((x) => /(^|\.)(bg|background|surface|canvas)$/.test(x.path));
       if (bg && bg.path !== t.path) {
         const r = contrast(String(valueIn(t, modes[0]) ?? ''), String(valueIn(bg, modes[0]) ?? ''));
         if (r) rows.push(field(`Contrast on ${bg.path}`, h('span', null, `${r}:1`, h('span', { class: 'tk-badge ' + (r >= 4.5 ? 'tk-ok' : r >= 3 ? 'tk-files' : 'tk-differs') }, r >= 4.5 ? 'AA text' : r >= 3 ? 'AA large' : 'Low'))));
@@ -381,7 +501,7 @@ export function createTokensView(ctx, opts) {
       rows.push(h('h3', null, 'Alias of'));
       rows.push(h('div', { class: 'tk-d-chain' }, ...t.aliasOf.flatMap((p, i) => [i ? h('span', { class: 'muted' }, '→') : null, h('button', { class: 'chip', onclick: () => select(p, true) }, p)])));
     }
-    const usedBy = state.tokens.filter((x) => x.aliasOf?.[0] === t.path);
+    const usedBy = shown().filter((x) => x.aliasOf?.[0] === t.path);
     if (usedBy.length) {
       rows.push(h('h3', null, 'Referenced by'));
       rows.push(h('div', { class: 'tk-d-chain' }, ...usedBy.map((x) => h('button', { class: 'chip', onclick: () => select(x.path, true) }, x.path))));
@@ -401,11 +521,29 @@ export function createTokensView(ctx, opts) {
     detail.replaceChildren(...rows);
   }
 
+  function paintTray() {
+    const t = canEdit() ? suggestionTray(state.edits, {
+      note: state.note, onNote: (v) => { state.note = v; }, expanded: state.trayOpen, onExpand: (v) => { state.trayOpen = v; },
+      canSend: !!ctx.comments, sent: (id) => { const c = ctx.comments?.find(id); return c?.task?.status === 'done' ? 'done' : 'open'; },
+      onSend: (note) => sendToAgent(note), onOpen: (path) => select(path, true), onUndo: (path) => undo(path),
+      onDiscard: () => {
+        const n = state.edits.filter((e) => !e.task).length;
+        if (!n || !confirm(`Discard ${n} suggested ${n === 1 ? 'change' : 'changes'}?`)) return;
+        state.edits = state.edits.filter((e) => e.task);
+        state.note = '';
+        saveEdits();
+      },
+    }) : null;
+    tray.replaceChildren(...(t ? [t] : []));
+    el.classList.toggle('tk-has-tray', !!t);
+  }
+
   function paint() {
     if (!alive) return;
     paintHead();
     paintMain();
     paintDetail();
+    paintTray();
   }
 
   el.addEventListener('keydown', (e) => {
@@ -422,6 +560,10 @@ export function createTokensView(ctx, opts) {
     },
     refresh,
     tokens: () => state.tokens,
+    /** Someone else (or another tab) changed the suggestions. */
+    async editsChanged() { await loadEdits(); paint(); },
+    /** Comments changed: an accepted task clears its suggestions. */
+    onComments() { if (tidy()) saveEdits(); else paintTray(); },
     close() { alive = false; probe?.frame.destroy(); probe = null; },
   };
 }

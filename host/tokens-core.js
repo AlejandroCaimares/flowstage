@@ -572,3 +572,105 @@ export function contrast(a, b) {
   const [x, y] = [lum(ca), lum(cb)].sort((p, q) => q - p);
   return +((x + 0.05) / (y + 0.05)).toFixed(2);
 }
+
+// ---------- suggested token changes (create, edit, rename, delete → one agent task) ----------
+//
+// An edit: { path, op: 'create'|'update'|'delete', to?: { path?, type?, value?, modes?, description? }, from?: {…}, file?, task?, by?, at? }
+// One edit per token path (the latest suggestion wins). to.path ≠ path is a rename. Nothing here writes token files: the
+// edits are a preview on the Tokens page until an agent makes them in the source.
+
+export const TOKEN_PATH = /^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+)*$/;
+
+/** Problems with an edit before it is saved: a bad or taken name, a missing value, a colour that isn't one. */
+export function checkTokenEdit(edit, tokens) {
+  const errs = [];
+  const to = edit.to || {};
+  const target = to.path ?? edit.path;
+  if (edit.op !== 'delete') {
+    if (!TOKEN_PATH.test(target || '')) errs.push('Use a dotted name like color.brand.primary (letters, numbers, - and _).');
+    const taken = tokens.some((t) => t.path === target && (edit.op === 'create' || t.path !== edit.path));
+    if (taken) errs.push(`${target} already exists.`);
+    const values = [to.value, ...Object.values(to.modes || {})].filter((v) => v != null && v !== '');
+    if (edit.op === 'create' && !values.length) errs.push('Give it a value.');
+    const type = to.type ?? tokens.find((t) => t.path === edit.path)?.type;
+    if (type === 'color') for (const v of values) if (typeof v === 'string' && !/^\{.+\}$/.test(v) && !parseColor(v) && !/^(oklch|oklab|lab|lch|color|hwb|color-mix)\(/i.test(v.trim()) && !/^(transparent|currentcolor|inherit)$/i.test(v.trim())) errs.push(`${v} isn’t a colour (use #hex, rgb(), hsl(), oklch() or an alias like {color.base.blue}).`);
+  }
+  return [...new Set(errs)];
+}
+
+/** Add or replace a suggestion. A create then deleted disappears; an update back to the original disappears. */
+export function upsertTokenEdit(edits, edit) {
+  const rest = edits.filter((e) => e.path !== edit.path);
+  const prior = edits.find((e) => e.path === edit.path);
+  if (edit.op === 'delete' && prior?.op === 'create') return rest;
+  const merged = prior && prior.op === 'create' && edit.op === 'update' ? { ...prior, to: { ...prior.to, ...edit.to } } : edit;
+  if (merged.op === 'update') {
+    const f = merged.from || {}, t = merged.to || {};
+    const same = (t.path == null || t.path === merged.path) && (t.value == null || t.value === f.value) && (t.type == null || t.type === f.type) &&
+      (t.description == null || t.description === (f.description || '')) &&
+      Object.entries(t.modes || {}).every(([m, v]) => v == null || v === f.modes?.[m]);
+    if (same) return rest;
+  }
+  return [...rest, merged];
+}
+
+/**
+ * The token list with suggestions applied, for display: each token gets `edit` ('create'|'update'|'delete'|'rename'),
+ * `was` (its values before) and the suggested values; created tokens are added. Tokens stay in their order; new ones go last.
+ */
+export function applyTokenEdits(tokens, edits) {
+  const byPath = new Map(edits.map((e) => [e.path, e]));
+  const out = tokens.map((t) => {
+    const e = byPath.get(t.path);
+    if (!e || e.op === 'create') return t;
+    const was = { path: t.path, value: t.value, modes: t.modes, description: t.description, type: t.type };
+    if (e.op === 'delete') return { ...t, edit: 'delete', was, pending: e };
+    const to = e.to || {};
+    const renamed = to.path && to.path !== t.path;
+    return {
+      ...t, ...(renamed && { path: to.path }), ...(to.type && { type: to.type }),
+      ...(to.value != null && { value: to.value }), modes: { ...t.modes, ...(to.modes || {}) },
+      ...(to.description != null && { description: to.description }),
+      edit: renamed && to.value == null && !to.modes && to.description == null ? 'rename' : 'update', was, pending: e,
+    };
+  });
+  for (const e of edits) {
+    if (e.op !== 'create' || tokens.some((t) => t.path === e.path)) continue;
+    const to = e.to || {};
+    out.push({ path: to.path || e.path, type: to.type || inferType(e.path, to.value), value: to.value ?? Object.values(to.modes || {})[0] ?? null,
+      modes: to.modes || {}, ...(to.description && { description: to.description }), source: [], origin: 'suggested', edit: 'create', pending: e });
+  }
+  return out;
+}
+
+/** One line per suggestion, for the agent's task (and the tray). */
+export function describeTokenEdit(e) {
+  const v = (x) => (x && typeof x === 'object' ? JSON.stringify(x) : String(x));
+  const to = e.to || {}, from = e.from || {};
+  const where = e.file ? ` in ${e.file}` : e.css ? ` (CSS ${e.css})` : '';
+  if (e.op === 'create') {
+    const modes = Object.entries(to.modes || {}).filter(([, x]) => x != null);
+    const vals = modes.length ? modes.map(([m, x]) => `${m} ${v(x)}`).join(', ') : v(to.value);
+    return `Add ${to.path || e.path}${to.type ? ` (${to.type})` : ''} = ${vals}${to.description ? ` — “${to.description}”` : ''}`;
+  }
+  if (e.op === 'delete') return `Remove ${e.path}${where}${e.usedOn?.length ? ` (used on ${e.usedOn.length} screen${e.usedOn.length === 1 ? '' : 's'}: replace those uses)` : ''}`;
+  const parts = [];
+  if (to.path && to.path !== e.path) parts.push(`rename to ${to.path} and update every reference ({${e.path}} aliases${e.css ? `, var(${e.css})` : ''})`);
+  if (to.type && to.type !== from.type) parts.push(`type ${from.type || '—'} → ${to.type}`);
+  if (to.value != null && to.value !== from.value) parts.push(`value ${v(from.value)} → ${v(to.value)}`);
+  for (const [m, x] of Object.entries(to.modes || {})) if (x != null && x !== from.modes?.[m]) parts.push(`${m} ${v(from.modes?.[m])} → ${v(x)}`);
+  if (to.description != null && to.description !== (from.description || '')) parts.push(`description “${to.description}”`);
+  return `Change ${e.path}${where}: ${parts.join('; ')}`;
+}
+
+/** The text of the agent task for a batch of suggestions. */
+export function tokenTaskText(edits, note = '') {
+  const n = edits.length;
+  return [
+    note.trim() || `Make ${n === 1 ? 'this token change' : `these ${n} token changes`} I suggested on the Tokens page.`,
+    '',
+    ...edits.map((e, i) => `${i + 1}. ${describeTokenEdit(e)}`),
+    '',
+    'Edit the token source files in their own format (DTCG, Tokens Studio, Style Dictionary, CSS…), keeping aliases as aliases. For a token that only exists in the app\'s CSS, change the CSS custom property. For a rename, update every alias and var() that uses the old name. Run flowstage tokens --live and flowstage check, then mark the task done.',
+  ].join('\n');
+}

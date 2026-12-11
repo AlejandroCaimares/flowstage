@@ -159,3 +159,42 @@ test('layered shadows stay a list of layers; aliases inside layers resolve', () 
   assert.deepEqual(m.tokens.get('s').value, [{ color: '#000', offsetX: '0px', offsetY: '1px', blur: '2px', spread: '0px' }, { color: '#0001', offsetX: '0', offsetY: '8px', blur: '16px', spread: '-4px' }]);
   assert.equal(m.tokens.get('e').value, 'cubic-bezier(0.2, 0, 0, 1)');
 });
+
+test('token suggestions: check, upsert, apply, describe', async () => {
+  const { checkTokenEdit, upsertTokenEdit, applyTokenEdits, describeTokenEdit, tokenTaskText } = await import('../host/tokens-core.js');
+  const tokens = [
+    { path: 'color.accent', type: 'color', value: '#6b3f1d', modes: { light: '#6b3f1d', dark: '#6b3f1d' }, source: [{ kind: 'file', file: 'tokens/brew.tokens.json' }] },
+    { path: 'space.sm', type: 'dimension', value: '8px', modes: {} },
+  ];
+  assert.deepEqual(checkTokenEdit({ op: 'create', path: 'color.new', to: { path: 'color.new', type: 'color', value: '#123456' } }, tokens), []);
+  assert.match(checkTokenEdit({ op: 'create', path: 'color.accent', to: { path: 'color.accent', type: 'color', value: '#123' } }, tokens)[0], /already exists/);
+  assert.match(checkTokenEdit({ op: 'create', path: 'bad name', to: { path: 'bad name', value: '1' } }, tokens)[0], /dotted name/);
+  assert.match(checkTokenEdit({ op: 'update', path: 'color.accent', to: { value: 'blue-ish' } }, tokens)[0], /isn’t a colour/);
+  assert.deepEqual(checkTokenEdit({ op: 'update', path: 'color.accent', to: { value: '{color.base.brown}' } }, tokens), [], 'aliases are fine');
+  assert.deepEqual(checkTokenEdit({ op: 'update', path: 'color.accent', to: { value: 'oklch(60% .1 40)' } }, tokens), []);
+
+  let edits = [];
+  const from = { value: '#6b3f1d', modes: { light: '#6b3f1d', dark: '#6b3f1d' }, type: 'color' };
+  edits = upsertTokenEdit(edits, { op: 'update', path: 'color.accent', from, to: { modes: { dark: '#c08457' } }, file: 'tokens/brew.tokens.json' });
+  edits = upsertTokenEdit(edits, { op: 'create', path: 'color.focus', to: { path: 'color.focus', type: 'color', value: '#2563eb' } });
+  edits = upsertTokenEdit(edits, { op: 'update', path: 'space.sm', from: { value: '8px' }, to: { path: 'space.small' } });
+  assert.equal(edits.length, 3);
+  assert.equal(upsertTokenEdit(edits, { op: 'update', path: 'color.accent', from, to: { modes: { dark: '#6b3f1d' } } }).length, 2, 'back to the original: the suggestion goes');
+  assert.equal(upsertTokenEdit(edits, { op: 'delete', path: 'color.focus' }).length, 2, 'deleting a suggested token just drops the suggestion');
+
+  const shown = applyTokenEdits(tokens, edits);
+  assert.deepEqual(shown.map((t) => [t.path, t.edit]), [['color.accent', 'update'], ['space.small', 'rename'], ['color.focus', 'create']]);
+  assert.equal(shown[0].modes.dark, '#c08457');
+  assert.equal(shown[0].was.modes.dark, '#6b3f1d');
+  assert.equal(applyTokenEdits(tokens, [{ op: 'delete', path: 'space.sm' }])[1].edit, 'delete');
+
+  assert.equal(describeTokenEdit(edits[0]), 'Change color.accent in tokens/brew.tokens.json: dark #6b3f1d → #c08457');
+  assert.equal(describeTokenEdit(edits[1]), 'Add color.focus (color) = #2563eb');
+  assert.equal(describeTokenEdit({ op: 'create', path: 'c.f', to: { path: 'c.f', type: 'color', value: '#111', modes: { light: '#111', dark: '#eee' } } }), 'Add c.f (color) = light #111, dark #eee');
+  assert.match(describeTokenEdit(edits[2]), /rename to space.small and update every reference \(\{space\.sm\} aliases\)/);
+  assert.match(describeTokenEdit({ op: 'delete', path: 'color.x', css: '--x', usedOn: ['menu', 'cart'] }), /Remove color.x \(CSS --x\) \(used on 2 screens/);
+  const text = tokenTaskText(edits);
+  assert.match(text, /^Make these 3 token changes/);
+  assert.match(text, /1\. Change color\.accent/);
+  assert.match(text, /flowstage tokens --live and flowstage check/);
+});
