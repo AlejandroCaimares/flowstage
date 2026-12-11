@@ -9,6 +9,8 @@ import { canvasEditor } from './canvas-edit.js';
 import { sectionOrder, sectionTitle } from './section-core.js';
 import { paintAnnotation } from './annotation-ui.js';
 import { drawConnectors, paintShape, previewConnector } from './shape-ui.js';
+import { createLayers, layerName, LAYERS_ICON } from './layers.js';
+import { unionBox } from './snap-core.js';
 import { closeMenu, menu } from './menu.js';
 
 export function mountCanvas(root, ctx, route) {
@@ -28,7 +30,11 @@ export function mountCanvas(root, ctx, route) {
   conLayer.setAttribute('class', 'cv-connectors');
   board.append(conLayer);
   viewport.append(board);
-  root.append(viewport);
+  // The layers panel floats on the left like States and Flows (app.js moves the aside into #dock-left).
+  const side = h('aside', { class: 'side left cv-layers' });
+  root.append(side, viewport);
+  let layers = null;
+  const screenTitle = (id) => byId.get(id)?.title;
 
   const showArrows = () => ctx.prefs.canvasArrows !== false;
   // "render": "image": pictures taken once by the server instead of a live app per screen (smooth with heavy apps).
@@ -275,6 +281,13 @@ export function mountCanvas(root, ctx, route) {
     for (const [item, el] of entries) {
       el.dataset.boardId = item.id;
       el.classList.toggle('cv-locked', !!item.locked);
+      // Screen-reader basics: every item is focusable, with its kind and name.
+      if (savedLayout || ctx.board.editable()) {
+        el.tabIndex = 0;
+        el.setAttribute('role', 'group');
+        el.setAttribute('aria-roledescription', item.type);
+        el.setAttribute('aria-label', layerName(item, screenTitle));
+      }
     }
     sizeBoard();
     paintSectionMenu();
@@ -361,8 +374,33 @@ export function mountCanvas(root, ctx, route) {
     },
   });
 
+  // ---------- layers panel (L) ----------
+  function layersOpen() { return !!ctx.prefs.canvasLayers && !ctx.design?.isOpen(); }
+  function setLayersOpen(v) {
+    ctx.prefs.canvasLayers = !!v; ctx.savePrefs();
+    side.classList.toggle('gone', !layersOpen());
+    if (layersOpen()) layers.paint();
+    layersBtn?.setAttribute('aria-pressed', String(layersOpen()));
+  }
+  layers = createLayers(side, {
+    model,
+    selected: () => editor.selectionRaw(),
+    select(id) {
+      editor.pickAny(id);
+      const conn = connectors.some((c) => c.id === id);
+      if (!conn) focusItem(id) || editor.pickAny(id);
+      layers.paint();
+    },
+    commit: (before, next) => ctx.board.commit(before, next),
+    editable: () => ctx.board.editable() && !ctx.present,
+    screenTitle,
+    close: () => setLayersOpen(false),
+  });
+  side.classList.toggle('gone', !layersOpen());
+
   function apply() {
     board.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
+    board.style.setProperty('--cv-z', z); // section titles keep their size on screen
     zoomLabel.textContent = Math.round(z * 100) + '%';
     ctx.prefs.zoom.canvas = { z, tx, ty }; ctx.savePrefs();
     mountVisible();
@@ -419,6 +457,15 @@ export function mountCanvas(root, ctx, route) {
     tx = W / 2 - (b.x + b.w / 2) * z; ty = H / 2 - (b.y + b.h / 2) * z; apply();
     editor.pickSection(entry[0]);
     return true;
+  }
+  /** Shift+2: zoom to the selection. */
+  function zoomToSelection() {
+    const ids = editor.selectedIds();
+    const boxes = entries.filter(([item]) => ids.has(item.id)).map(itemBox);
+    if (!boxes.length) return;
+    const b = unionBox(boxes), W = viewport.clientWidth, H = viewport.clientHeight;
+    z = Math.max(.05, Math.min(2, (W - 200) / b.w, (H - 220) / b.h));
+    tx = W / 2 - (b.x + b.w / 2) * z; ty = H / 2 - (b.y + b.h / 2) * z; apply();
   }
   function focusSection(id) {
     const item = model()?.pages[0].items.find((item) => item.type === 'section' && item.id === id && !item.hidden);
@@ -591,6 +638,7 @@ export function mountCanvas(root, ctx, route) {
   const sectionNav = h('span', { class: 'cv-section-nav' });
   let sectionMenuKey;
   function paintSectionMenu() {
+    if (layersOpen()) layers?.paint();
     const sections = (model()?.pages[0].items || []).filter((item) => item.type === 'section' && !item.hidden);
     const canWrap = editor.canWrap();
     const key = JSON.stringify([sections.map(({ id, title }) => [id, title]), canWrap]);
@@ -623,6 +671,7 @@ export function mountCanvas(root, ctx, route) {
   }, html: icon, 'aria-pressed': String(ctx.prefs[key] !== false) });
   const arrowsToggle = tgl('Arrows', 'canvasArrows', CV_ICONS.arrows);
   const notesToggle = tgl('Notes', 'canvasNotes', CV_ICONS.notes);
+  const layersBtn = h('button', { class: 'tb-btn', 'data-tb': 'Layers', 'data-tbk': 'L', 'aria-label': 'Layers (L)', 'aria-pressed': String(layersOpen()), html: LAYERS_ICON, onclick: () => setLayersOpen(!layersOpen()) });
   // Two floating pieces, so neither runs into the tool bar in the middle: zoom (bottom left), view options (bottom right).
   root.append(
     h('div', { class: 'cv-tools' },
@@ -631,6 +680,7 @@ export function mountCanvas(root, ctx, route) {
       h('button', { class: 'btn icon ghost', title: 'Zoom in (+)', onclick: () => zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '+'),
       h('button', { class: 'btn ghost', title: 'Fit everything (F or Shift+1)', onclick: fit }, 'Fit'),
       ctx.board.editable() ? h('button', { class: 'btn ghost', title: 'Tidy up the selection, or with nothing selected the whole page (Ctrl+Alt+T)', onclick: tidy }, 'Tidy up') : null,
+      layersBtn,
       sectionNav),
     h('div', { class: 'cv-tools cv-view' },
       arrowsToggle, notesToggle,
@@ -703,11 +753,13 @@ export function mountCanvas(root, ctx, route) {
     annotationToolOn: editor.placement,
     setAnnotationTool: editor.setPlacement,
     setSectionTool: editor.setDrawing,
-    onToolChange() { editor.paintOverlay(); paintSectionMenu(); },
+    onToolChange() { editor.paintOverlay(); side.classList.toggle('gone', !layersOpen()); paintSectionMenu(); },
     onTweak() { reloadAll(); },
     onKey(e) {
       if (editor.onKey(e)) return;
       if (e.key === 'f' || e.key === 'F' || (e.shiftKey && (e.code === 'Digit1' || e.key === '!'))) fit();
+      else if (e.shiftKey && (e.code === 'Digit2' || e.key === '@')) zoomToSelection();
+      else if ((e.key === 'l' || e.key === 'L') && !e.shiftKey) setLayersOpen(!layersOpen());
       else if (e.key === '-') zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
       else if (e.key === '=' || e.key === '+') zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
     },

@@ -4,6 +4,7 @@ import { MIN_SECTION_SIZE, moveTargets, resizeSection, sectionBounds, sectionTit
 import { resizeAnnotation } from './annotation-core.js';
 import { CONNECTOR_DEFAULTS, resizeShape } from './connector-core.js';
 import { connectorToolbar } from './shape-ui.js';
+import { snapMove, snapToGrid, unionBox } from './snap-core.js';
 import { annotationTextarea, isTextAnnotation, paintAnnotation, uploadImage } from './annotation-ui.js';
 import { sectionOverlay } from './section-ui.js';
 
@@ -14,7 +15,16 @@ const controls = `button, a, ${textFields}, .cm-pin, .ds-layer`;
 export function canvasEditor(ctx, viewport, layout) {
   const store = ctx.board;
   const marquee = h('div', { class: 'cv-marquee', hidden: true });
-  viewport.append(marquee);
+  const guideLayer = h('div', { class: 'cv-guides', 'aria-hidden': 'true' });
+  viewport.append(marquee, guideLayer);
+  function drawGuides(guides = []) {
+    guideLayer.replaceChildren(...guides.map((g) => {
+      const a = layout.toView(g.axis === 'x' ? { x: g.at, y: g.from } : { x: g.from, y: g.at });
+      const b = layout.toView(g.axis === 'x' ? { x: g.at, y: g.to } : { x: g.to, y: g.at });
+      return h('div', { class: 'cv-guide ' + g.axis, style: g.axis === 'x'
+        ? `left:${a.x}px;top:${a.y}px;height:${b.y - a.y}px` : `left:${a.x}px;top:${a.y}px;width:${b.x - a.x}px` });
+    }));
+  }
   let selection = new Set(), gesture = null, space = false, selectedScreen = null;
   let suppressClick = false, drawing = false, rename = null;
   let placement = null, pointer = null, edit = null, mounted = true;
@@ -304,6 +314,10 @@ export function canvasEditor(ctx, viewport, layout) {
     void insertImages(files, layout.point(e.clientX, e.clientY));
   });
 
+  /** A section label under the pointer, even when another item covers it. */
+  function coveredLabel(e) {
+    return document.elementsFromPoint(e.clientX, e.clientY).find((el) => el.closest?.('.cv-section-label'))?.closest('.cv-section-label') || null;
+  }
   function pickScreen(screen) {
     selectedScreen = screen;
     if (!active()) return;
@@ -314,7 +328,8 @@ export function canvasEditor(ctx, viewport, layout) {
     store.commit(before, moveSelection(before, entries().map((entry) => [entry[0], layout.dropBox(entry)]), selected, dx, dy));
   }
   viewport.addEventListener('dblclick', (e) => {
-    const title = e.target.closest('.cv-section-title');
+    // A section title can sit under another item: find it under the pointer anyway.
+    const title = e.target.closest('.cv-section-title') || coveredLabel(e)?.querySelector('.cv-section-title');
     const entry = title && entries().find(([, el]) => el.contains(title));
     if (entry) editTitle(entry[0], title);
     else if (!placement && !e.target.closest(controls)) {
@@ -351,14 +366,15 @@ export function canvasEditor(ctx, viewport, layout) {
     if (con) { selectConnector(con.dataset.connector); return; }
     if (connector) selectConnector(null);
     const edge = e.target.closest('[data-edge]')?.dataset.edge;
-    const hit = e.target.closest('[data-board-id]');
+    const labelEl = e.target.closest('.cv-section-label') || (!edge && coveredLabel(e));
+    const hit = labelEl ? labelEl.closest('[data-board-id]') : e.target.closest('[data-board-id]');
     const entry = edge ? singleResizable() : entries().find(([, el]) => el === hit);
     const item = entry?.[0];
     if (!drawing && item?.locked) return;
     const previous = new Set(selection);
     if (!drawing && item && !edge) {
       if (e.shiftKey && !selection.has(item.id)) select(new Set([...selection, item.id]));
-      else if (item.type !== 'section' || e.target.closest('.cv-section-label')) {
+      else if (item.type !== 'section' || labelEl) {
         if (!selection.has(item.id)) select(new Set([item.id]));
       }
       if (item.type === 'screen') selectedScreen = item.screen;
@@ -367,7 +383,7 @@ export function canvasEditor(ctx, viewport, layout) {
     gesture = {
       x: e.clientX, y: e.clientY, left: vr.left, top: vr.top, pointer: e.pointerId,
       item, entry, edge, draw: drawing, previous, shift: e.shiftKey, moved: false, dx: 0, dy: 0,
-      moving: !edge && item && (item.type !== 'section' || previous.has(item.id) || e.target.closest('.cv-section-label')),
+      moving: !edge && item && (item.type !== 'section' || previous.has(item.id) || !!labelEl),
       origin: drawing ? layout.point(e.clientX, e.clientY) : null,
       before: layout.model(),
     };
@@ -393,6 +409,11 @@ export function canvasEditor(ctx, viewport, layout) {
         const ids = new Set(moveTargets(entries().map(([item]) => item), selection).map((item) => item.id));
         g.targets = entries().filter(([item]) => ids.has(item.id) && !item.hidden);
         viewport.classList.add('cv-moving');
+        // Snap candidates: everything visible that isn't moving.
+        if (g.targets.length) {
+          g.startBox = unionBox(g.targets.map(layout.box));
+          g.others = entries().filter(([item]) => !ids.has(item.id) && !item.hidden).map(layout.box);
+        }
       }
     }
     g.dx = Math.round(dx / layout.zoom());
@@ -407,6 +428,14 @@ export function canvasEditor(ctx, viewport, layout) {
       layout.previewBox(g.entry[1], { ...g.item, ...g.resize });
       paintOverlay();
     } else if (g.moving) {
+      // Snap to other items' edges and centres within 6 screen px; Cmd/Ctrl turns it off. The 8 px grid is a pref.
+      if (g.startBox && !e.metaKey && !e.ctrlKey) {
+        if (ctx.prefs.canvasGrid) ({ dx: g.dx, dy: g.dy } = snapToGrid(g.startBox, g.dx, g.dy));
+        const snap = snapMove({ ...g.startBox, x: g.startBox.x + g.dx, y: g.startBox.y + g.dy }, g.others, 6 / layout.zoom());
+        g.dx = Math.round(g.dx + snap.dx);
+        g.dy = Math.round(g.dy + snap.dy);
+        drawGuides(snap.guides);
+      } else drawGuides();
       for (const [, el] of g.targets) el.style.translate = `${g.dx}px ${g.dy}px`;
       layout.moving();
       paintOverlay();
@@ -447,6 +476,7 @@ export function canvasEditor(ctx, viewport, layout) {
       return;
     }
     marquee.hidden = true;
+    drawGuides();
     viewport.classList.remove('cv-moving');
     for (const [, el] of g.targets || []) el.style.translate = '';
     overlays.draw(null);
@@ -491,6 +521,12 @@ export function canvasEditor(ctx, viewport, layout) {
     selectedIds: () => new Set(selected().map(([item]) => item.id)),
     canWrap: () => active() && selected().some(([item]) => item.type !== 'section'),
     pickSection(item) { if (active() && usable(item)) select(new Set([item.id])); },
+    /** From the layers panel: any item, locked ones too (they can't be picked on the board). */
+    pickAny(id) {
+      if (layout.connectors().some((c) => c.id === id)) { selectConnector(id); layout.selection(); return; }
+      select(new Set([id]));
+    },
+    selectionRaw: () => new Set(connector ? [...selection, connector] : selection),
     drawing: () => drawing,
     setDrawing, setPlacement, placement: () => placement,
     selected: () => selectedScreen, panAllowed: (e) => !active() || space || e.button === 1,
