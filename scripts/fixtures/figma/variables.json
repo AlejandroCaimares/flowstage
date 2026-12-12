@@ -1,0 +1,156 @@
+{
+  "status": 200,
+  "error": false,
+  "meta": {
+    "variableCollections": {
+      "VC_PRIM": {
+        "id": "VC_PRIM",
+        "name": "Primitives",
+        "key": "prim",
+        "hiddenFromPublishing": false,
+        "remote": false,
+        "modes": [{ "modeId": "M_VALUE", "name": "Value" }],
+        "defaultModeId": "M_VALUE",
+        "variableIds": ["V_BROWN", "V_CREAM", "V_SPACE_1", "V_SPACE_2", "V_SPACE_4"]
+      },
+      "VC_SEM": {
+        "id": "VC_SEM",
+        "name": "Semantic",
+        "key": "sem",
+        "hiddenFromPublishing": false,
+        "remote": false,
+        "modes": [
+          { "modeId": "M_LIGHT", "name": "Light" },
+          { "modeId": "M_DARK", "name": "Dark" }
+        ],
+        "defaultModeId": "M_LIGHT",
+        "variableIds": ["V_BG", "V_TEXT", "V_BRAND", "V_ACCENT", "V_SPACE_MD", "V_RADIUS_MD", "V_OPACITY", "V_FONT_FAMILY", "V_FONT_WEIGHT", "V_LINE_HEIGHT"]
+      }
+    },
+    "variables": {
+      "V_BROWN": {
+        "id": "V_BROWN",
+        "name": "color/base/brown",
+        "description": "Roasted bean, the brand colour.",
+        "variableCollectionId": "VC_PRIM",
+        "resolvedType": "COLOR",
+        "valuesByMode": { "M_VALUE": { "r": 0.4196, "g": 0.2471, "b": 0.1137, "a": 1 } },
+        "codeSyntax": { "WEB": "var(--color-base-brown)" }
+      },
+      "V_CREAM": {
+        "id": "V_CREAM",
+        "name": "color/base/cream",
+        "variableCollectionId": "VC_PRIM",
+        "resolvedType": "COLOR",
+        "valuesByMode": { "M_VALUE": { "r": 0.9843, "g": 0.9725, "b": 0.9569, "a": 1 } }
+      },
+      "V_SPACE_1": {
+        "id": "V_SPACE_1",
+        "name": "space/1",
+        "variableCollectionId": "VC_PRIM",
+        "resolvedType": "FLOAT",
+        "valuesByMode": { "M_VALUE": 4 }
+      },
+      "V_SPACE_2": {
+        "id": "V_SPACE_2",
+        "name": "space/2",
+        "variableCollectionId": "VC_PRIM",
+        "resolvedType": "FLOAT",
+        "valuesByMode": { "M_VALUE": 8 }
+      },
+      "V_SPACE_4": {
+        "id": "V_SPACE_4",
+        "name": "space/4",
+        "variableCollectionId": "VC_PRIM",
+        "resolvedType": "FLOAT",
+        "valuesByMode": { "M_VALUE": 16 }
+      },
+      "V_BG": {
+        "id": "V_BG",
+        "name": "color/bg",
+        "description": "The page background.",
+        "variableCollectionId": "VC_SEM",
+        "resolvedType": "COLOR",
+        "valuesByMode": {
+          "M_LIGHT": { "r": 0.9843, "g": 0.9725, "b": 0.9569, "a": 1 },
+          "M_DARK": { "r": 0.0784, "g": 0.0627, "b": 0.051, "a": 1 }
+        }
+      },
+      "V_TEXT": {
+        "id": "V_TEXT",
+        "name": "color/text",
+        "variableCollectionId": "VC_SEM",
+        "resolvedType": "COLOR",
+        "valuesByMode": {
+          "M_LIGHT": { "type": "VARIABLE_ALIAS", "id": "V_BROWN" },
+          "M_DARK": { "type": "VARIABLE_ALIAS", "id": "V_CREAM" }
+        }
+      },
+      "V_BRAND": {
+        "id": "V_BRAND",
+        "name": "color/brand",
+        "variableCollectionId": "VC_SEM",
+        "resolvedType": "COLOR",
+        "valuesByMode": {
+          "M_LIGHT": { "type": "VARIABLE_ALIAS", "id": "V_BROWN" },
+          "M_DARK": { "type": "VARIABLE_ALIAS", "id": "V_BROWN" }
+        }
+      },
+      "V_ACCENT": {
+        "id": "V_ACCENT",
+        "name": "color/accent",
+        "variableCollectionId": "VC_SEM",
+        "resolvedType": "COLOR",
+        "valuesByMode": {
+          "M_LIGHT": { "r": 0.85, "g": 0.47, "b": 0.2, "a": 1 },
+          "M_DARK": { "r": 0.95, "g": 0.62, "b": 0.31, "a": 1 }
+        }
+      },
+      "V_SPACE_MD": {
+        "id": "V_SPACE_MD",
+        "name": "space/md",
+        "variableCollectionId": "VC_SEM",
+        "resolvedType": "FLOAT",
+        "valuesByMode": {
+          "M_LIGHT": { "type": "VARIABLE_ALIAS", "id": "V_SPACE_4" },
+          "M_DARK": { "type": "VARIABLE_ALIAS", "id": "V_SPACE_4" }
+        }
+      },
+      "V_RADIUS_MD": {
+        "id": "V_RADIUS_MD",
+        "name": "radius/md",
+        "variableCollectionId": "VC_SEM",
+        "resolvedType": "FLOAT",
+        "valuesByMode": { "M_LIGHT": 12, "M_DARK": 12 }
+      },
+      "V_OPACITY": {
+        "id": "V_OPACITY",
+        "name": "opacity/disabled",
+        "variableCollectionId": "VC_SEM",
+        "resolvedType": "FLOAT",
+        "valuesByMode": { "M_LIGHT": 0.4, "M_DARK": 0.4 }
+      },
+      "V_FONT_FAMILY": {
+        "id": "V_FONT_FAMILY",
+        "name": "font/family/base",
+        "variableCollectionId": "VC_SEM",
+        "resolvedType": "STRING",
+        "valuesByMode": { "M_LIGHT": "Inter, sans-serif", "M_DARK": "Inter, sans-serif" }
+      },
+      "V_FONT_WEIGHT": {
+        "id": "V_FONT_WEIGHT",
+        "name": "font/weight/medium",
+        "variableCollectionId": "VC_SEM",
+        "resolvedType": "FLOAT",
+        "valuesByMode": { "M_LIGHT": 500, "M_DARK": 500 }
+      },
+      "V_LINE_HEIGHT": {
+        "id": "V_LINE_HEIGHT",
+        "name": "line-height/body",
+        "variableCollectionId": "VC_SEM",
+        "resolvedType": "FLOAT",
+        "valuesByMode": { "M_LIGHT": 1.5, "M_DARK": 1.5 }
+      }
+    }
+  }
+}

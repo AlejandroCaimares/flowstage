@@ -18,6 +18,8 @@ import { tokensCmd, projectTokens, tokensPayload, loadTokenFiles } from './token
 import { checkTokensConfig } from '../host/tokens-core.js';
 import { checkManifestType, isDesignSystem, starterBoard, starterDoc, starterManifest, starterTokens } from '../host/docs-core.js';
 import { docsPayload } from './docs.mjs';
+import { attachFigma, checkFigmaConfig } from '../host/figma-core.js';
+import { createFigma, figmaCmd } from './figma.mjs';
 import { shotName } from '../host/canvas-pictures.js';
 import { LIVE_FRAME_LIMIT } from '../host/live-frames-core.js';
 import { launchChrome, firstPage, connect } from './cdp.mjs';
@@ -107,7 +109,7 @@ function checkManifest(m) {
     }
     if (m.cover && !screens.has(m.cover)) errs.push(`cover is unknown screen "${m.cover}"`);
   }
-  errs.push(...checkGrids(m), ...checkPresent(m.present), ...checkTokensConfig(m.tokens), ...checkComponentsConfig(m.components));
+  errs.push(...checkGrids(m), ...checkPresent(m.present), ...checkTokensConfig(m.tokens), ...checkComponentsConfig(m.components), ...checkFigmaConfig(m.figma));
   const ACTIONS = ['goto', 'tap', 'type', 'drag', 'scroll', 'cmd', 'wait', 'tweak', 'reset', 'point'];
   if (!designSystem) (m.flows || []).forEach((f) => {
     if (!f.id) errs.push('a flow has no id');
@@ -246,6 +248,9 @@ async function dev(args) {
   const components = createComponents({ dir, getManifest: () => manifest, freePort,
     noApp: args['no-app'], log: (message) => console.log(c.dim('  ' + message)) });
   process.on('exit', components.close);
+  // Figma (C6): the token stays in this process; only file keys, cached data and local picture paths leave it.
+  const figma = createFigma({ dir, getManifest: () => manifest, log: (message) => console.log(c.dim('  ' + message)) });
+  process.on('exit', figma.close);
   let branchesApi = null;
   const branchApi = () => branchesApi;
   const report = (m) => {
@@ -583,6 +588,8 @@ async function dev(args) {
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
       if (req.method === 'GET' && p === '/__fs/components') {
         const data = await components.catalog({ refresh: u.searchParams.has('refresh') });
+        if (data.stories?.length) data.stories = await figma.stories(data.stories).catch(() => data.stories);
+        data.figma = figma.info();
         res.writeHead(data.error ? 503 : 200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(data));
       }
@@ -602,9 +609,47 @@ async function dev(args) {
 
       // The project's design tokens (Phase C): the model from its token files, for the Tokens page.
       if (req.method === 'GET' && p === '/__fs/tokens') {
-        const t = projectTokens(dir, manifest);
+        // figma.tokens.file is the Figma side, not a second copy of the code tokens.
+        let loaded;
+        const figmaFile = manifest.figma?.tokens?.file;
+        if (figmaFile) {
+          loaded = loadTokenFiles(dir, manifest.tokens || {});
+          const rel = path.posix.normalize(figmaFile);
+          loaded.files = loaded.files.filter((f) => f.name !== rel);
+        }
+        const t = projectTokens(dir, manifest, loaded);
+        const payload = tokensPayload(t, manifest.tokens?.cssPrefix || '');
+        try {
+          const fx = await figma.tokens();
+          if (fx?.model) attachFigma(payload, fx.model, { file: fx.file, source: fx.source, fetchedAt: fx.fetchedAt, lastModified: fx.lastModified, stale: fx.stale });
+          if (fx?.message) payload.figmaMessage = fx.message;
+          if (fx && !fx.model && !fx.message) payload.figmaMessage = 'Figma is configured but no token model could be read.';
+        } catch (e) { payload.figmaMessage = e.message; }
+        payload.figmaInfo = figma.info();
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
-        return res.end(JSON.stringify(tokensPayload(t, manifest.tokens?.cssPrefix || '')));
+        return res.end(JSON.stringify(payload));
+      }
+      // Figma (C6): Refresh re-reads the Variables API or the export file. Only this computer can ask for a fetch.
+      if (req.method === 'POST' && p === '/__fs/figma/refresh') {
+        if (!local) { res.writeHead(403); return res.end(); }
+        if (!manifest.figma) { res.writeHead(404, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'This project has no "figma" in flowstage.json.' })); }
+        const r = await figma.tokens({ refresh: true });
+        broadcast('tokens');
+        res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ ok: !!r?.model, message: r?.message || null, source: r?.source || null,
+          lastModified: r?.lastModified || null, tokens: r?.model?.tokens.size || 0, problems: r?.model?.problems || [] }));
+      }
+      if (req.method === 'GET' && p === '/__fs/figma/images') {
+        const ids = String(u.searchParams.get('ids') || '').split(',').map((x) => x.trim()).filter(Boolean);
+        const r = await figma.images(ids, { refresh: local && u.searchParams.has('refresh'), allowNetwork: local });
+        res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify(r));
+      }
+      if (req.method === 'GET' && p.startsWith('/__fs/figma/image/')) {
+        const file = figma.imageFile(decodeURIComponent(p.slice('/__fs/figma/image/'.length)));
+        if (!file) { res.writeHead(404); return res.end('No such Figma picture.'); }
+        res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'image/png', 'Cache-Control': 'max-age=300', 'X-Content-Type-Options': 'nosniff' });
+        return res.end(await fsp.readFile(file));
       }
       // The project's Markdown docs (Phase C7): cards for a Docs page. Read-only and limited to docs/**/*.md.
       if (req.method === 'GET' && p === '/__fs/docs') {
@@ -1488,10 +1533,24 @@ async function exportProject(dir, opts = {}) {
     em.__board = true;
     await fsp.writeFile(path.join(out, BOARD_FILE), board.text);
   }
-  // The token model, for the Tokens page of a static copy.
+  // The token model, for the Tokens page of a static copy. Figma data comes from the export file or the local
+  // cache only: never a token, never a request from a copy.
   {
-    const t = projectTokens(dir, m);
-    if (t.tokens.size) await fsp.writeFile(path.join(out, '__fs', 'tokens.json'), JSON.stringify(tokensPayload(t, m.tokens?.cssPrefix || '')));
+    let loaded;
+    const figmaFile = m.figma?.tokens?.file;
+    if (figmaFile) {
+      loaded = loadTokenFiles(dir, m.tokens || {});
+      const rel = path.posix.normalize(figmaFile);
+      loaded.files = loaded.files.filter((f) => f.name !== rel);
+    }
+    const t = projectTokens(dir, m, loaded);
+    if (t.tokens.size) {
+      const payload = tokensPayload(t, m.tokens?.cssPrefix || '');
+      const fig = createFigma({ dir, getManifest: () => m, token: () => null });
+      const fx = await fig.tokens().catch(() => null);
+      if (fx?.model) attachFigma(payload, fx.model, { file: fx.file, source: fx.source, fetchedAt: fx.fetchedAt, lastModified: fx.lastModified, stale: true });
+      await fsp.writeFile(path.join(out, '__fs', 'tokens.json'), JSON.stringify(payload));
+    }
   }
   // Markdown docs, for the Docs page of a static copy.
   await fsp.writeFile(path.join(out, '__fs', 'docs.json'), JSON.stringify(await docsPayload(dir)));
@@ -1864,6 +1923,18 @@ function describeContext(x) {
     lines.push(['components', 'Add a components gallery route to the app and configure it in flowstage.json. See docs/manifest.md#components.']);
   }
   if (k.kind === 'tokens') {
+    if (k.figmaSync) {
+      lines.push(['figma', c.yellow(`Sync the design tokens from Figma${k.figmaFile ? ` (file ${k.figmaFile})` : ''} with the Figma MCP tool get_variable_defs.`)]);
+      if (k.output) lines.push(['write', `a W3C DTCG token file at ${k.output}`]);
+      lines.push(['check', 'flowstage check, then look at the Tokens page']);
+      return lines;
+    }
+    if (k.figmaDrift) {
+      lines.push(['figma', c.yellow('Figma drift on the Tokens page. Bring the code tokens in line with Figma, or say which side is right where you can not tell.')]);
+      if (k.file) lines.push(['figma file', k.file]);
+      lines.push(['check', 'flowstage tokens --live, then flowstage check']);
+      return lines;
+    }
     if (Array.isArray(k.findings)) return [['check', 'flowstage tokens lint, then flowstage check']];
     // Suggested on the Tokens page: make each change in the token source files (or the CSS, for code-only tokens).
     lines.push(['tokens', c.yellow('Token changes suggested on the Tokens page. Make them in the token source files, in their own format; keep aliases as aliases.')]);
@@ -2137,6 +2208,12 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
   flowstage components [dir] [--json]
       Every named component in the app and the screens that use it, read from each screen's live React, Vue or
       Svelte tree (needs Chrome). Renames in components.renames are applied; canvas-rendered apps report unavailable.
+  flowstage figma login|logout|status|pull|sync [dir]
+      Connect a Figma file (configure "figma" in flowstage.json). login reads a personal access token from stdin and
+      saves it in ~/.flowstage/credentials.json (mode 0600); FIGMA_TOKEN wins. The token stays on this computer's
+      server: it is never written to the project, exports, published copies, logs or the browser. pull reads the
+      Variables API (Enterprise-only) or figma.tokens.file; sync asks the agent, through the Figma MCP, to write that
+      file as DTCG. On a 403 the Tokens page offers the export-file and agent routes.
   flowstage video <flow-id> [dir] [--out file] [--size 1920x1080] [--format mp4|webm|gif] [--speed 1] [--theme light|dark] [--iteration 2] [--background preset|hex] [--no-card] [--port <n>] [--all]
       Record a flow as a video for people who won't open Flowstage: headless Chrome plays it in Present, ffmpeg encodes it
       (mp4 with a chapter per step; gif ≤ 960 wide). Starts its own server on localhost (or --port: use a running one).
@@ -2189,6 +2266,6 @@ async function componentsCmdRun(a) {
   const { launchChrome, connect, firstPage } = await import('./cdp.mjs');
   return componentsCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage });
 }
-const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, 'install-skill': installSkill }[cmd];
+const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(e.exitCode || 1); });

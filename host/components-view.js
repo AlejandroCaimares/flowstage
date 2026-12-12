@@ -76,18 +76,41 @@ export function createComponentsView(ctx, { pageId }) {
       onclick: (event) => { event.stopPropagation(); openUsage(card); } });
     const bridge = h('span', { class: 'cp-bridge', hidden: true }, 'URL only');
     const signoff = h('span', { class: 'cp-signoff' });
+    const figmaImg = h('img', { alt: `Figma render of ${screen.title}` });
+    const figmaCap = h('figcaption', null, h('span', { class: 'cp-figma-label' }, 'Figma'), screen.figmaVia === 'code-connect' ? h('span', { class: 'muted' }, ' · Code Connect') : null);
+    const figmaFig = h('figure', { class: 'cp-figma-shot', hidden: true }, figmaImg, figmaCap);
+    const body = h('div', { class: 'cp-card-body' }, frameBox, figmaFig);
+    const openFigma = screen.figma
+      ? h('a', { class: 'cp-figma-open', href: screen.figma, target: '_blank', rel: 'noopener', title: 'Open this story in Figma' }, 'Open in Figma') : null;
     const actions = menu({ title: 'Story actions', align: 'right', items: [
       ...(screen.storyId ? [{ value: 'args', label: 'Edit args' }, { value: 'grid', label: 'State grid' }] : []),
+      ...(screen.figma ? [{ value: 'figma', label: 'Open in Figma' }] : []),
+      ...(screen.figmaNodeId ? [{ value: 'figma-compare', label: 'Compare with Figma' }] : []),
       ...(data.stories.length > 1 ? [{ value: 'compare', label: 'Compare with…' }] : []),
       { value: 'preview', label: 'Open preview' },
     ], value: 'actions', onPick: (value) => action(value, card) });
     actions.querySelector('.fs-menu-cur').textContent = '⋯';
     actions.setAttribute('aria-label', 'Story actions');
     const cardEl = h('article', { class: 'cp-card', 'data-story': screen.id },
-      h('div', { class: 'cp-card-head' }, name, usage, signoff, actions), frameBox, bridge);
-    const card = { el: cardEl, name, usage, bridge, signoff, designLayer, screen, frame: f, pic, frameBox };
+      h('div', { class: 'cp-card-head' }, name, usage, openFigma, signoff, actions), body, bridge);
+    const card = { el: cardEl, name, usage, bridge, signoff, designLayer, screen, frame: f, pic, frameBox, figmaFig, figmaImg };
     frameBox.addEventListener('pointerdown', () => setSelection(card), true);
+    if (screen.figmaNodeId) void loadFigmaPicture(card);
     return card;
+  }
+
+  /** The Figma render is a cache-backed local picture; without one the story keeps its full width. */
+  async function loadFigmaPicture(card) {
+    const node = card.screen.figmaNodeId;
+    try {
+      const r = await fetch('__fs/figma/images?ids=' + encodeURIComponent(node)).then((x) => x.json());
+      const src = r?.images?.[node];
+      if (!src) { card.figmaFig.title = r?.error || r?.message || 'No Figma picture yet. Refresh Figma on the Tokens page.'; return; }
+      await new Promise((resolve, reject) => { card.figmaImg.onload = resolve; card.figmaImg.onerror = reject; card.figmaImg.src = src; });
+      card.figmaFig.hidden = false;
+      card.el.classList.add('has-figma');
+      scheduler?.schedule();
+    } catch { /* the Figma link still works without a picture */ }
   }
 
   function paintBridge(card) {
@@ -151,6 +174,8 @@ export function createComponentsView(ctx, { pageId }) {
     setSelection(card);
     if (value === 'args') ctx.openTweaks();
     if (value === 'preview') window.open(catalog.url(sc, card.frame.device), '_blank', 'noopener');
+    if (value === 'figma') window.open(sc.figma, '_blank', 'noopener');
+    if (value === 'figma-compare') ctx.go(compareHash([sc.id, 'figma:' + sc.id], pageId()));
     if (value === 'grid') {
       const controls = catalog.controls(sc);
       const axis = controls.find((t) => t.type === 'toggle' || t.options?.length) || controls[0];

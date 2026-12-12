@@ -8,6 +8,16 @@ const MODES = ['Side by side', 'Onion', 'Swipe', 'Highlight'];
 const title = (screen) => screen.title || screen.id;
 
 async function picture(screen, settings, signal) {
+  if (screen.figmaPicture) {
+    const response = await fetch(`__fs/figma/images?ids=${encodeURIComponent(screen.figmaNodeId)}`, { signal, cache: 'no-store' });
+    if (!response.ok) throw new Error((await response.text()).split('\n', 1)[0].slice(0, 160));
+    const data = await response.json();
+    const url = data?.images?.[screen.figmaNodeId];
+    if (!url) throw new Error(data?.error || 'No Figma picture for this component yet.');
+    const image = await fetch(url, { signal, cache: 'no-store' });
+    if (!image.ok) throw new Error('Could not read the cached Figma picture.');
+    return createImageBitmap(await image.blob());
+  }
   const query = new URLSearchParams({ screen: screen.id, device: settings.device.id,
     theme: settings.theme, tweaks: JSON.stringify(screen.controls ? settings.componentValues(screen.id) : settings.tweaks) });
   const response = await fetch(`__fs/shot.png?${query}`, { signal, cache: 'no-store' });
@@ -15,8 +25,15 @@ async function picture(screen, settings, signal) {
   return createImageBitmap(await response.blob());
 }
 
+/** A story can be compared with its Figma render: the pseudo screen id is figma:<story id>. */
+function withFigmaScreens(stories) {
+  return stories.flatMap((story) => story.figmaNodeId
+    ? [story, { id: 'figma:' + story.id, title: `${story.title} (Figma)`, device: story.device, controls: [], figmaOf: story.id,
+      figmaNodeId: story.figmaNodeId, figmaPicture: true }] : [story]);
+}
+
 export function mountCompare(root, ctx, route) {
-  const screens = compareScreens([...(ctx.manifest.screens || []), ...(ctx.components.data?.stories || [])], compareIds(route.params));
+  const screens = compareScreens([...(ctx.manifest.screens || []), ...withFigmaScreens(ctx.components.data?.stories || [])], compareIds(route.params));
   const page = route.params.get('page');
   const back = h('a', { class: 'btn ghost', href: '#/canvas' + (page ? '?page=' + encodeURIComponent(page) : '') }, 'Back to Canvas');
   const header = h('header', { class: 'compare-header' }, back, h('h1', null, 'Compare'));
@@ -36,6 +53,18 @@ export function mountCompare(root, ctx, route) {
   root.append(side, diff);
   let mode = MODES[0], position = 50, request, dialog, images, failed, swipeGesture;
   const frames = screens.map((screen) => {
+    if (screen.figmaPicture) {
+      const img = h('img', { class: 'compare-figma', alt: `Figma render of ${title(screen)}` });
+      const box = h('div', { class: 'fs-scaled compare-figma-box', style: `width:${device.w * 0.3}px;height:${device.h * 0.3}px` }, img);
+      box.setScale = (scale) => { box.style.width = `${device.w * scale}px`; box.style.height = `${device.h * scale}px`; };
+      const label = h('div', { class: 'compare-card-label' });
+      const stage = h('div', { class: 'compare-card-stage' }, box);
+      side.append(h('article', { class: 'compare-card' }, label, stage));
+      fetch(`__fs/figma/images?ids=${encodeURIComponent(screen.figmaNodeId)}`, { cache: 'no-store' })
+        .then((r) => r.json()).then((data) => { const url = data?.images?.[screen.figmaNodeId]; if (url) img.src = url; })
+        .catch(() => {});
+      return { screen, label, stage, frame: null, box, figma: true };
+    }
     const frame = createFrame({ device, theme: ctx.prefs.theme, chrome: !screen.controls, readyTimeout: ctx.manifest.app.readyTimeout });
     const box = scaled(frame, 0.3);
     const label = h('div', { class: 'compare-card-label' });
@@ -47,15 +76,15 @@ export function mountCompare(root, ctx, route) {
   const ro = new ResizeObserver(() => {
     if (side.hidden) return;
     const scale = Math.min(1, ...frames.map(({ frame, stage }) =>
-      Math.min(stage.clientWidth / frame.outerW, stage.clientHeight / frame.outerH)));
+      Math.min(stage.clientWidth / (frame?.outerW || device.w), stage.clientHeight / (frame?.outerH || device.h))));
     if (scale > 0) frames.forEach(({ box }) => box.setScale(scale));
   });
   frames.forEach(({ stage }) => ro.observe(stage));
 
   function paintLabels() {
-    for (const { label, screen } of frames) {
-      const iteration = iterationForScreen(ctx.board.value(), screen, page);
-      label.replaceChildren(h('b', { title: title(screen) }, title(screen)), ctx.signoff.pill('screen', screen.id, { compact: true }));
+    for (const { label, screen, figma } of frames) {
+      const iteration = figma ? null : iterationForScreen(ctx.board.value(), screen, page);
+      label.replaceChildren(h('b', { title: title(screen) }, title(screen)), ...(figma ? [] : [ctx.signoff.pill('screen', screen.id, { compact: true })]));
       if (iteration?.iteration.status === 'final') label.append(h('span', { class: 'chip' }, 'Final'));
       else if (iteration && ctx.board.editable()) label.append(h('button', {
         class: 'btn', 'data-fs': 'pick-iteration', onclick: () => { dialog = confirmMarkFinal(ctx, iteration); },
@@ -71,6 +100,7 @@ export function mountCompare(root, ctx, route) {
     const current = settings();
     setting.textContent = `${device.label || device.id} · ${current.theme}`;
     for (const { screen, frame } of frames) {
+      if (!frame) continue;
       frame.envExtra = { variant: screen.variant ?? null };
       frame.setTheme(current.theme);
       frame.load(screen.controls ? ctx.components.url(screen, device, null, current) : ctx.url(screen.path, device, null, screen.variant, current), ctx.env(device, frame.envExtra));
@@ -87,11 +117,25 @@ export function mountCompare(root, ctx, route) {
     const results = await Promise.allSettled(screens.map((screen) => picture(screen, current, controller.signal)));
     try {
       if (controller.signal.aborted) return;
-      const [before, after] = results.map((result) => {
+      let [before, after] = results.map((result) => {
         if (result.status === 'rejected') throw result.reason;
         return result.value;
       });
-      if (before.width !== after.width || before.height !== after.height) throw new Error('The pictures have different dimensions.');
+      // A Figma render is exported at its own size; scale it to the story screenshot before diffing.
+      const figmaIndex = screens.findIndex((screen) => screen.figmaPicture);
+      if (before.width !== after.width || before.height !== after.height) {
+        if (figmaIndex < 0) throw new Error('The pictures have different dimensions.');
+        const target = figmaIndex === 0 ? after : before;
+        const fit = (source) => {
+          const canvas = h('canvas', { width: target.width, height: target.height, 'aria-hidden': 'true' });
+          canvas.getContext('2d').drawImage(source, 0, 0, target.width, target.height);
+          return createImageBitmap(canvas);
+        };
+        if (figmaIndex === 0) { const fitted = await fit(before); before.close(); results[0].value = fitted; }
+        else { const fitted = await fit(after); after.close(); results[1].value = fitted; }
+        before = figmaIndex === 0 ? results[0].value : before;
+        after = figmaIndex === 1 ? results[1].value : after;
+      }
       const toCanvas = (source) => {
         const canvas = h('canvas', { width: source.width, height: source.height, 'aria-hidden': 'true' });
         const context = canvas.getContext('2d');
@@ -209,7 +253,7 @@ export function mountCompare(root, ctx, route) {
       swipeGesture?.abort();
       dialog?.close();
       ro.disconnect();
-      for (const { frame } of frames) frame.destroy();
+      for (const { frame } of frames) frame?.destroy();
     },
     reload, onShots: reload, onTheme: reload, onTweak: reload, onBoard: paintLabels, onComments: paintLabels,
     onUndo(e) { if (ctx.board.editable()) { e.preventDefault(); ctx.board.undo(e.shiftKey); } },

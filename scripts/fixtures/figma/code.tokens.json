@@ -1,0 +1,31 @@
+{
+  "color": {
+    "bg": {
+      "$type": "color",
+      "$value": "#f0e8dc",
+      "$extensions": { "dev.flowstage.modes": { "dark": "#14100d" } }
+    },
+    "brand": { "$type": "color", "$value": "{color.base.brown}" },
+    "text": {
+      "$type": "color",
+      "$value": "{color.base.brown}",
+      "$extensions": { "dev.flowstage.modes": { "dark": "{color.base.cream}" } }
+    },
+    "base": {
+      "brown": { "$type": "color", "$value": "#6b3f1d" },
+      "cream": { "$type": "color", "$value": "#fbf8f4" }
+    },
+    "legacy": { "$type": "color", "$value": "#123456" }
+  },
+  "space": {
+    "4": { "$type": "dimension", "$value": "16px" },
+    "md": { "$type": "dimension", "$value": "1rem" }
+  },
+  "radius": { "md": { "$type": "dimension", "$value": "14px" } },
+  "opacity": { "disabled": { "$type": "number", "$value": 0.4 } },
+  "font": {
+    "family": { "base": { "$type": "fontFamily", "$value": "Inter, sans-serif" } },
+    "weight": { "medium": { "$type": "fontWeight", "$value": 500 } }
+  },
+  "line-height": { "body": { "$type": "number", "$value": 1.5 } }
+}

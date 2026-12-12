@@ -10,6 +10,7 @@ import { createFrame } from './frame.js';
 import { TOKEN_SECTIONS, applyTokenEdits, blurCss, buildModel, collectionsOf, contrast, effectKind, groupEffects, groupTokens, shadowLayers, lengthPx, liveTokenFiles, matchLive, sameValue, shadowCss, tokenSection, tokenTaskText, typographyCss, upsertTokenEdit, describeTokenEdit } from './tokens-core.js';
 import { suggestionTray, tokenForm } from './tokens-edit.js';
 import { newId } from './comments-core.js';
+import { FIGMA_DEFAULT_TOKEN_FILE, figmaDriftTaskText, figmaSyncTaskText } from './figma-core.js';
 
 const COPY = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>';
 const CLOSE = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
@@ -26,7 +27,7 @@ const SECTION_ICON = {
   icon: ico('<path d="M8 2.2l1.7 3.6 3.8.5-2.8 2.6.7 3.8L8 10.9l-3.4 1.8.7-3.8-2.8-2.6 3.8-.5z"/>'),
   other: ico('<circle cx="4" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12" cy="8" r="1"/>'),
 };
-const FILTERS = [['all', 'All'], ['suggested', 'Suggested'], ['differs', 'Differs'], ['code', 'Only in code'], ['files', 'Only in files']];
+const FILTERS = [['all', 'All'], ['suggested', 'Suggested'], ['differs', 'Differs'], ['drift', 'Drift'], ['code', 'Only in code'], ['files', 'Only in files']];
 const PLUS = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>';
 
 const label = (seg) => String(seg).replace(/[-_]/g, ' ');
@@ -35,11 +36,12 @@ const KIND = { primitive: ['Primitives', 'Raw values. Other tokens point at thes
 const title2 = (s) => String(s).replace(/^\w/, (c) => c.toUpperCase());
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';
 const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
-/** "from tokens/brew.tokens.json and the app's CSS", or "from 3 files and the app's CSS". */
+/** "from tokens/brew.tokens.json, Figma and the app's CSS", or "from 3 files, Figma and the app's CSS". */
 const summary = (sources) => {
-  const files = sources.filter((s) => s !== 'app CSS'), app = sources.includes('app CSS');
-  const f = files.length === 1 ? files[0] : files.length ? `${files.length} files` : '';
-  return f || app ? 'from ' + [f, app ? 'the app’s CSS' : ''].filter(Boolean).join(' and ') : 'no sources yet';
+  const files = sources.filter((s) => s !== 'app CSS' && s !== 'Figma');
+  const named = [...(files.length === 1 ? files : files.length ? [`${files.length} files`] : []),
+    ...(sources.includes('Figma') ? ['Figma'] : []), ...(sources.includes('app CSS') ? ['the app’s CSS'] : [])];
+  return named.length ? 'from ' + named.join(named.length > 2 ? ', ' : ' and ').replace(/, ([^,]*)$/, named.length > 2 ? ' and $1' : ' and $1') : 'no sources yet';
 };
 const show = (v) => (v == null ? '—' : Array.isArray(v) ? v.map(show).join(' , ') : typeof v === 'object' ? Object.entries(v).map(([k, x]) => `${k}: ${x}`).join(' · ') : String(v));
 /** A font stack → its first family, "+N" for the rest. */
@@ -70,6 +72,7 @@ export function createTokensView(ctx, opts) {
     query: '', filter: 'all', selected: null, usage: null, scanning: null, error: null,
     edits: [], note: '', editing: null, trayOpen: false,
     data: null, brands: [], brand: null, collections: [], collectionsOn: false, icons: [], iconSize: 24,
+    figma: null, figmaDrift: new Map(), figmaMessage: null, figmaInfo: null, figmaBusy: false, figmaTask: null, syncTask: null,
   };
   const brandKey = () => 'fs.tokens.brand:' + (ctx.manifest?.name || location.pathname);
   const sectionKey = () => 'fs.tokens.section:' + (ctx.manifest?.name || location.pathname);
@@ -151,6 +154,55 @@ export function createTokensView(ctx, opts) {
     ctx.comments.sentToast?.(1, `${list.length} token ${list.length === 1 ? 'change' : 'changes'} sent`, ctx.mp?.listening?.() || []);
   }
 
+  // ---------- Figma drift and sync ----------
+  /** One task for every difference, so the agent sees the whole drift at once. */
+  async function sendDrift() {
+    const fig = state.figma;
+    if (!fig?.drift?.length || !ctx.comments || !canEdit()) return;
+    const author = ctx.comments.author() || null, at = new Date().toISOString();
+    const c = {
+      id: newId(), anchor: { view: 'tokens', ...(opts.pageId?.() && { page: opts.pageId() }) }, author, created: at,
+      text: figmaDriftTaskText(fig.drift, { file: fig.file }),
+      context: { kind: 'tokens', figmaDrift: true, drift: fig.drift, file: fig.file, figmaSource: fig.source },
+      task: { to: 'agent' },
+    };
+    const ok = await ctx.comments.apply([{ op: 'add', comment: c }, { op: 'send', id: c.id, to: 'agent', by: author, at }]);
+    if (!ok) { ctx.toast('Could not send the drift to the agent.', 'error'); return; }
+    state.figmaTask = c.id;
+    paint();
+    ctx.comments.sentToast?.(1, `Figma drift sent (${new Set(fig.drift.map((d) => d.path)).size} tokens)`, ctx.mp?.listening?.() || []);
+  }
+  /** The agent route: it writes figma.tokens.file as DTCG through the Figma MCP. */
+  async function syncFromFigma() {
+    const cfg = ctx.manifest?.figma || {};
+    if (!ctx.comments || !canEdit()) return;
+    const output = cfg.tokens?.file || FIGMA_DEFAULT_TOKEN_FILE;
+    const author = ctx.comments.author() || null, at = new Date().toISOString();
+    const c = {
+      id: newId(), anchor: { view: 'tokens', ...(opts.pageId?.() && { page: opts.pageId() }) }, author, created: at,
+      text: figmaSyncTaskText({ file: cfg.file || null, output, collections: cfg.tokens?.collections || [], modes: cfg.tokens?.modes || {} }),
+      context: { kind: 'tokens', figmaSync: true, output, ...(cfg.file && { figmaFile: cfg.file }) }, task: { to: 'agent' },
+    };
+    const ok = await ctx.comments.apply([{ op: 'add', comment: c }, { op: 'send', id: c.id, to: 'agent', by: author, at }]);
+    if (!ok) { ctx.toast('Could not send the Figma sync task.', 'error'); return; }
+    state.syncTask = c.id;
+    paint();
+    ctx.comments.sentToast?.(1, 'Figma sync task sent', ctx.mp?.listening?.() || []);
+  }
+  /** Re-read the REST variables or the export file now. */
+  async function refreshFigma() {
+    if (state.figmaBusy || !canEdit()) return;
+    state.figmaBusy = true;
+    paintHead();
+    const r = await fetch('__fs/figma/refresh', { method: 'POST' }).then((x) => x.json()).catch(() => null);
+    state.figmaBusy = false;
+    if (!r?.ok) { ctx.toast(r?.message || 'Could not refresh from Figma.', 'error'); paint(); return; }
+    state.data = await loadModel();
+    pickBrand(state.brand);
+    paint();
+    ctx.toast(r.source === 'file' ? `Read ${state.figmaInfo?.tokensFile || 'the Figma export'} again` : r.lastModified ? `Figma variables updated (${r.lastModified})` : 'Figma variables updated', 'info');
+  }
+
   // ---------- data ----------
   async function loadModel() {
     const url = ctx.static ? '__fs/tokens.json' : '__fs/tokens';
@@ -199,6 +251,16 @@ export function createTokensView(ctx, opts) {
     state.files = d.files || [];
     state.icons = d.icons || [];
     state.problems = state.model.problems || [];
+    state.figmaInfo = d.figmaInfo || null;
+    state.figmaMessage = d.figmaMessage || null;
+    const fig = d.figma || b?.figma ? { ...(d.figma || {}), ...(b?.figma?.drift && { drift: b.figma.drift }) } : null;
+    state.figma = fig?.drift?.length || fig?.file ? fig : null;
+    state.figmaDrift = new Map();
+    for (const row of state.figma?.drift || []) {
+      const rows = state.figmaDrift.get(row.path) || [];
+      rows.push(row);
+      state.figmaDrift.set(row.path, rows);
+    }
     combine();
   }
   function setBrand(name) {
@@ -212,7 +274,7 @@ export function createTokensView(ctx, opts) {
     const base = state.model;
     // The app's CSS shows one brand; compare it with the first (the one a project ships by default).
     const compare = !state.brands.length || state.brand === state.brands[0];
-    const tokens = base.tokens.map((t) => ({ ...t, origin: 'files' }));
+    const tokens = base.tokens.map((t) => ({ ...t, origin: t.origin === 'figma' ? 'figma' : 'files' }));
     let modes = [...base.modes];
     // The app's themes are named by the project (light, dark); the files may say Light, Dark. Same theme, one column.
     const liveAs = (name) => modes.find((m) => m.toLowerCase().replace(/[\s_-]+/g, '') === name.toLowerCase().replace(/[\s_-]+/g, '')) || name;
@@ -295,11 +357,13 @@ export function createTokensView(ctx, opts) {
   // ---------- filtering ----------
   // Primitives are meant to be used through semantic tokens, so "only in files" says nothing about them.
   const primitive = (t) => state.collectionsOn && state.collections.find((c) => c.name === t.collection)?.kind === 'primitive';
+  const driftOf = (t) => state.figmaDrift.get(t.path) || null;
   const statusOf = (t) => (t.differs ? 'differs' : t.origin === 'code' ? 'code' : t.origin === 'suggested' ? null : state.live && !t.inCode && !primitive(t) ? 'files' : null);
   function visible() {
     const q = state.query.trim().toLowerCase();
     return shown().filter((t) => {
       if (state.filter === 'suggested') { if (!t.edit) return false; }
+      else if (state.filter === 'drift') { if (!driftOf(t)) return false; }
       else if (state.filter !== 'all' && statusOf(t) !== state.filter) return false;
       if (!q) return true;
       return t.path.toLowerCase().includes(q) || (t.css || '').toLowerCase().includes(q) ||
@@ -313,6 +377,13 @@ export function createTokensView(ctx, opts) {
       const sent = t.pending?.task;
       const text = { create: 'New', update: 'Edited', rename: 'Renamed', delete: 'Removed' }[t.edit];
       return h('span', { class: 'tk-badge tk-sug tk-sug-' + t.edit + (sent ? ' sent' : ''), title: sent ? 'Suggested and sent to the agent' : 'Suggested: not in the files yet' }, sent ? `${text} · sent` : text);
+    }
+    const drift = driftOf(t);
+    if (drift) {
+      const only = drift.every((d) => d.status === 'figma-only') ? 'figma-only' : drift.every((d) => d.status === 'code-only') ? 'code-only' : 'drift';
+      const text = { drift: 'Drift', 'figma-only': 'Figma only', 'code-only': 'Code only' }[only];
+      const why = drift.map((d) => `${d.mode || 'Value'}: code ${show(d.code)} · Figma ${show(d.figma)}`).join('\n');
+      return h('span', { class: 'tk-badge tk-' + only, title: 'Figma compares per mode with the C3 colour tolerance\n' + why }, text);
     }
     const s = statusOf(t);
     if (!s) return null;
@@ -430,8 +501,11 @@ export function createTokensView(ctx, opts) {
 
   function paintHead() {
     const all = shown();
-    const counts = Object.fromEntries(FILTERS.map(([k]) => [k, k === 'all' ? all.length : k === 'suggested' ? all.filter((t) => t.edit).length : all.filter((t) => statusOf(t) === k).length]));
-    const sources = [...state.files, ...(state.tokens.some((t) => t.origin === 'code') || state.match?.matched.length ? ['app CSS'] : [])];
+    const counts = Object.fromEntries(FILTERS.map(([k]) => [k, k === 'all' ? all.length
+      : k === 'suggested' ? all.filter((t) => t.edit).length
+      : k === 'drift' ? all.filter((t) => driftOf(t)).length
+      : all.filter((t) => statusOf(t) === k).length]));
+    const sources = [...state.files, ...(state.figma ? ['Figma'] : []), ...(state.tokens.some((t) => t.origin === 'code') || state.match?.matched.length ? ['app CSS'] : [])];
     const search = h('input', { class: 'tk-search', type: 'search', placeholder: 'Search tokens', 'aria-label': 'Search tokens', value: state.query,
       oninput: (e) => { state.query = e.target.value; paintMain(); } });
     const seg = h('div', { class: 'seg tk-filters', role: 'group', 'aria-label': 'Show' }, ...FILTERS.map(([k, text]) => h('button', {
@@ -443,11 +517,21 @@ export function createTokensView(ctx, opts) {
     const brandSwitch = state.brands.length > 1 ? (state.brands.length <= 4
       ? h('div', { class: 'seg tk-brands', role: 'group', 'aria-label': 'Brand' }, ...state.brands.map((b) => h('button', { class: b === state.brand ? 'on' : '', 'aria-pressed': String(b === state.brand), onclick: () => setBrand(b) }, b)))
       : h('label', { class: 'tk-brand-pick' }, h('span', { class: 'muted' }, 'Brand'), h('select', { class: 'fs-input', 'aria-label': 'Brand', onchange: (e) => setBrand(e.target.value) }, ...state.brands.map((b) => h('option', { value: b, selected: b === state.brand }, b))))) : null;
+    const figmaConfigured = !!state.figmaInfo?.configured;
+    const figmaRefresh = canEdit() && figmaConfigured
+      ? h('button', { class: 'btn ghost tk-figma-refresh', title: 'Read the Figma file again now', onclick: refreshFigma, disabled: state.figmaBusy }, state.figmaBusy ? 'Refreshing…' : 'Refresh Figma') : null;
+    const figmaSync = canEdit() && figmaConfigured
+      ? h('button', { class: 'btn ghost tk-figma-sync', title: 'Ask the agent to write figma.tokens.file from Figma through the Figma MCP', onclick: syncFromFigma, disabled: !!state.syncTask }, state.syncTask ? 'Sync task sent' : 'Sync from Figma (via agent)') : null;
+    const sendDriftBtn = canEdit() && state.figma?.drift?.length
+      ? h('button', { class: 'btn tk-figma-drift', title: `${new Set(state.figma.drift.map((d) => d.path)).size} tokens differ from Figma`, onclick: sendDrift, disabled: !!state.figmaTask }, state.figmaTask ? 'Drift sent' : 'Send drift to agent') : null;
     head.replaceChildren(
-      h('div', { class: 'tk-title' }, h('div', { class: 'tk-title-row' }, h('h1', null, 'Tokens'), brandSwitch),
+      h('div', { class: 'tk-title' }, h('div', { class: 'tk-title-row' }, h('h1', null, 'Tokens'),
+        state.figma ? h('span', { class: 'tk-figma-chip', title: `Source: ${state.figma.file}${state.figma.stale ? ' (cached; Figma could not be reached)' : ''}` }, 'Figma') : null,
+        brandSwitch),
         h('p', { class: 'muted', title: sources.join('\n') }, state.loading ? 'Reading tokens…'
           : `${state.tokens.length} tokens${state.brands.length > 1 ? ` · ${state.brands.length} brands` : ''}${state.modes.length ? ` · ${state.modes.length > 2 ? state.modes.length + ' themes' : state.modes.join(' / ')}` : ''} · ${summary(sources)}${!state.liveRead ? ' · reading the app’s CSS…' : ''}`)),
       h('div', { class: 'tk-tools' }, h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), seg, scan,
+        figmaRefresh, figmaSync, sendDriftBtn,
         canEdit() ? h('button', { class: 'btn primary tk-new', onclick: () => { state.editing = 'new'; paintDetail(true); } }, h('span', { html: PLUS, 'aria-hidden': 'true' }), 'New token') : null));
     if (document.activeElement?.classList?.contains('tk-search')) { const s = head.querySelector('.tk-search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
   }
@@ -552,6 +636,14 @@ export function createTokensView(ctx, opts) {
     paintNav(list, secs);
     const top = main.scrollTop;
     const blocks = [];
+    if (state.figmaMessage) {
+      blocks.push(h('div', { class: 'tk-figma-note' },
+        h('div', null, h('b', null, 'Figma'), h('span', { class: 'muted' }, state.figma?.stale ? ' · showing the cached file' : '')),
+        h('p', null, state.figmaMessage),
+        canEdit() ? h('div', { class: 'tk-figma-note-actions' },
+          h('button', { class: 'btn', onclick: syncFromFigma, disabled: !!state.syncTask }, state.syncTask ? 'Sync task sent' : 'Sync from Figma (via agent)'),
+          h('button', { class: 'btn ghost', onclick: refreshFigma, disabled: state.figmaBusy }, state.figmaBusy ? 'Refreshing…' : 'Refresh Figma')) : null));
+    }
     if (state.problems.length) {
       blocks.push(h('details', { class: 'tk-problems' }, h('summary', null, `${state.problems.length} ${state.problems.length === 1 ? 'problem' : 'problems'} in the token files`),
         h('ul', null, ...state.problems.map((p) => h('li', null, p)))));
@@ -697,6 +789,17 @@ export function createTokensView(ctx, opts) {
           liveV != null && t.origin !== 'code' && !t.edit && !sameValue(String(liveV), String(v ?? ''), 1) ? h('span', { class: 'tk-badge tk-differs', title: 'The app’s CSS has this value' }, 'app: ' + liveV) : null),
         copyBtn(show(v), 'the value')));
     }
+    if (t.origin === 'figma') rows.push(h('p', { class: 'tk-d-figma' }, h('span', { class: 'tk-badge tk-figma-only' }, 'Figma only'), h('span', { class: 'muted' }, ' Not in the code token files.')));
+    const figmaRows = driftOf(t);
+    if (figmaRows) {
+      rows.push(h('h3', null, 'Figma drift'));
+      rows.push(h('div', { class: 'tk-figma-diff' }, ...figmaRows.map((d) => h('div', { class: 'tk-figma-row' + (d.status !== 'differs' ? ' tk-figma-' + d.status : '') },
+        h('div', { class: 'tk-figma-head' }, h('span', { class: 'tk-figma-mode' }, d.mode || 'Value'),
+          h('span', { class: 'tk-badge tk-' + (d.status === 'differs' ? 'drift' : d.status) }, d.status === 'differs' ? 'Differs' : d.status === 'figma-only' ? 'Figma only' : 'Code only')),
+        h('div', { class: 'tk-figma-side' }, h('small', { class: 'muted' }, 'Code'), section === 'color' && d.code ? swatch(d.code) : null, h('code', null, show(d.code))),
+        h('div', { class: 'tk-figma-side' }, h('small', { class: 'muted' }, 'Figma'), section === 'color' && d.figma ? swatch(d.figma) : null, h('code', null, show(d.figma)))))));
+      if (canEdit()) rows.push(h('button', { class: 'btn ghost', onclick: sendDrift, disabled: !!state.figmaTask }, state.figmaTask ? 'Drift sent to the agent' : 'Send drift to agent'));
+    }
     if (section === 'effect') rows.push(effectDetail(t));
     if (section === 'color' && modes.length) {
       const bg = shown().find((x) => /(^|\.)(bg|background|surface|canvas)$/.test(x.path));
@@ -715,7 +818,9 @@ export function createTokensView(ctx, opts) {
       rows.push(h('div', { class: 'tk-d-chain' }, ...usedBy.map((x) => h('button', { class: 'chip', onclick: () => select(x.path, true) }, x.path))));
     }
     rows.push(h('h3', null, 'Sources'));
-    const src = [...(t.source || []).filter((s) => s.kind === 'file').map((s) => s.file + (s.set ? ` · ${s.set}` : '')), ...(t.inCode ? ['app CSS'] : [])];
+    const src = [...(t.source || []).filter((s) => s.kind === 'file').map((s) => s.file + (s.set ? ` · ${s.set}` : '')),
+      ...(t.source || []).filter((s) => s.kind === 'figma').map((s) => `Figma · ${s.file}${s.collection ? ` · ${s.collection}` : ''}`),
+      ...(t.inCode ? ['app CSS'] : [])];
     rows.push(h('ul', { class: 'tk-d-list' }, ...[...new Set(src)].map((s) => h('li', null, s))));
     rows.push(h('h3', null, 'Used on'));
     if (!t.css) rows.push(h('p', { class: 'muted' }, 'The app’s CSS doesn’t use this token as a custom property, so its use can’t be traced.'));

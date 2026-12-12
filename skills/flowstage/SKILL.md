@@ -168,3 +168,17 @@ In Canvas, open Layers and choose **Pages + → Components page**. Set `componen
 The Components page also shows where components are used: each story card has a **Used on N screens** chip (click it to see and focus those screens), a section’s Canvas toolbar lists the components its screens use, and Design mode shows the selected element’s other screens. The map reads React, Vue and Svelte component names from the bridge; `flowstage components [dir] [--json]` prints it, and canvas-rendered apps (Flutter, Compose) report it as unavailable. `components.renames` maps old names to current ones so story titles keep matching after a rename.
 
 An app can serve its own component previews with `"components": { "gallery": "#/__components?name={name}", "names": ["Button"] }`. The unconfigured page can create an **Add a components gallery route** task. For that task, build the route, make each named component directly reachable, configure the manifest, and run `flowstage check`. See `docs/manifest.md#components`.
+
+## Figma
+
+Set `"figma": { "file": "<key or URL>", "tokens": { "file": "tokens/figma.tokens.json", "modes": { "Light": "light", "Dark": "dark" } } }` in `flowstage.json`. Figma tokens reach the Tokens page three ways:
+
+1. **REST Variables API** by the local server (`GET /v1/files/:key/variables/local`; Enterprise-only, cached under `.flowstage/figma`, back off on 429, **Refresh Figma** re-reads). A 403 is explained on the page.
+2. **An exported DTCG or Figma variables file** at `tokens.file`. No token, no network.
+3. **`flowstage figma sync` / “Sync from Figma (via agent)”**, which creates a task for you: use the Figma MCP tool `get_variable_defs`, write the tokens as W3C DTCG at the output path, then run `flowstage check`.
+
+For a sync task, write the DTCG file; never write a Figma personal access token anywhere. For a **drift** task (context `kind: "tokens"`, `figmaDrift: true`), change the code token files to match Figma, or say which side is right where you cannot tell, then run `flowstage tokens --live` and `flowstage check`. The Tokens page has a **Drift** filter and **Send drift to agent** sends every difference as one task.
+
+`flowstage figma login` saves a token from stdin to `~/.flowstage/credentials.json` (mode `0600`); `FIGMA_TOKEN` wins. The token is server-only, for HTTPS calls to `api.figma.com`, and never goes in project files, exports, published copies, logs or the browser.
+
+Stories get **Open in Figma** from `parameters.design.url`, a `figma` field in the index, `figma.components`, or Code Connect (`*.figma.tsx` + `figma.config.json`). With a token, the story card shows the Figma render beside it and **Compare with Figma** diffs the two. See `docs/manifest.md#figma`.

@@ -452,3 +452,38 @@ The key is the old name, the value the current one; both sides match component t
 Add a **Docs page** from **Pages → +** in the Canvas Layers panel. Its board page has `"kind": "docs"`.
 
 The page renders every Markdown file under the project's `docs/` folder, one card per file, newest edits appear live, and the sidebar lists the documents. Flowstage's renderer escapes all text, never passes raw HTML through, and only links to `http(s)`, `mailto:`, in-page anchors and project-relative paths. A document's title is its first `#` heading, else its first line, else its file name. Add a file under `docs/` and it appears; remove it and it goes away.
+
+## figma
+
+Connect a Figma file for Figma-sourced tokens and Figma links on stories. Everything here is optional; without it the Tokens and Components pages work as before.
+
+```jsonc
+"figma": {
+  "file": "AbC123fileKey",              // or https://www.figma.com/design/AbC123fileKey/Name
+  "tokens": {
+    "file": "tokens/figma.tokens.json", // export file (route 2); also where the agent writes (route 3)
+    "collections": ["Primitives", "Semantic"], // read in this order; all collections when omitted
+    "modes": { "Light": "light", "Dark": "dark" }, // Figma mode → Flowstage theme; unmapped modes become a theme
+    "kinds": { "Primitives": "primitive", "Semantic": "semantic" } // collection → grouping, when names do not say
+  },
+  "components": { "Button": "https://www.figma.com/design/AbC123fileKey/Name?node-id=12-34" },
+  "codeConnect": "figma.config.json",  // or a list of globs, or false to turn it off
+  "cache": { "folder": ".flowstage/figma" }
+}
+```
+
+`flowstage check` validates these fields.
+
+**Three ways in.** All end in the same token model, with the Figma value kept beside the code value.
+
+1. **REST Variables API** — `GET /v1/files/:key/variables/local`, read by the local server. Figma limits it to Enterprise plans. On a 403 the Tokens page says so plainly and offers the export-file and agent routes. Responses are cached in `cache.folder` (default `.flowstage/figma`) with their `Last-Modified`; a 429 backs off, and **Refresh Figma** on the Tokens page re-reads now.
+2. **An exported file** — Figma's variables export, or any DTCG export, at `tokens.file`. No network and no token. This route wins whenever the file exists, so a static published copy reads the file too.
+3. **The agent** — **Sync from Figma (via agent)** creates one task that names the Figma MCP tool `get_variable_defs`, the output path and DTCG. The agent writes `tokens.file`; Flowstage reads it as route 2.
+
+**The token stays on this computer.** `flowstage figma login` reads a personal access token from stdin and stores it in `~/.flowstage/credentials.json` (mode `0600`; `FIGMA_TOKEN` wins). Only the server reads it, only for HTTPS requests to `api.figma.com`. It is never written to the project, `flowstage.json`, exports, published copies, logs, the cache or the browser. `flowstage figma logout` removes it; `status` says where the token comes from without printing it.
+
+**Drift.** The Tokens page compares Figma with the code per mode, with C3's colour tolerance, and marks tokens that differ or exist on one side. The **Drift** filter shows only those; **Send drift to agent** creates one task listing every difference.
+
+**Stories.** A Storybook story with `parameters.design.url` (the designs addon), a `figma` field in its index entry, an entry in `figma.components`, or a Code Connect link (`*.figma.tsx`, read through `figma.config.json`) gets **Open in Figma**. Its card also shows the Figma render beside the live story; that uses the REST images API and is cached in the same folder. **Compare with Figma** opens Compare with the story and its render, so Onion and Swipe show the difference. Without a token the link and Code Connect still work; the picture waits for one.
+
+**Commands.** `flowstage figma login | logout | status | pull | sync [dir]`.

@@ -1,5 +1,6 @@
 // Story indexes contain metadata; a running preview can also supply prepared args.
 import { parseColor } from './tokens-core.js';
+import { storyFigmaReference } from './figma-core.js';
 
 const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
 const safeKey = (v) => typeof v === 'string' && /^[\w-]+$/.test(v) && !['__proto__', 'prototype', 'constructor'].includes(v);
@@ -19,8 +20,10 @@ export function readStoryIndex(index) {
     const title = entry.title || entry.kind;
     if (typeof id !== 'string' || typeof title !== 'string' || !title.trim() || seen.has(id)) return [];
     seen.add(id);
+    // parameters.design.url is the Storybook designs-addon convention; a figma field is the same link, written plainly.
+    const figma = storyFigmaReference(entry);
     return [{ id: 'storybook:' + id, storyId: id, group: title, title: [entry.name, entry.story].find((name) => typeof name === 'string' && name) || id,
-      device: COMPONENT_DEVICE.id, controls: argsToTweaks(entry.args, entry.argTypes) }];
+      device: COMPONENT_DEVICE.id, controls: argsToTweaks(entry.args, entry.argTypes), ...(figma && { figma })}];
   });
 }
 

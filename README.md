@@ -146,6 +146,14 @@ Each story card's **Used on N screens** chip reads the named components from eve
 
 The **Docs** page renders every Markdown file under `docs/`, one card per document, with a sidebar to jump between them. Add a file and it appears; edits refresh live. The renderer escapes all text, never passes raw HTML through, and only links to `http(s)`, `mailto:`, in-page anchors and project-relative paths, so a design system can be written by anyone and shared safely. See [the manifest guide](docs/manifest.md#docs).
 
+### Figma
+
+Connect a Figma file with `"figma"` in `flowstage.json` ([all fields](docs/manifest.md#figma)). Tokens come from the REST Variables API, from an exported DTCG file at `figma.tokens.file`, or from **Sync from Figma (via agent)**, which asks the agent to write that file through the Figma MCP. The Variables API is Enterprise-only: on a 403 the Tokens page says so and offers the other two routes. The Tokens page marks **drift** between Figma and code per mode, has a **Drift** filter, and **Send drift to agent** sends every difference as one task. Responses are cached under `.flowstage/figma`; **Refresh Figma** re-reads now.
+
+`flowstage figma login` saves a personal access token in `~/.flowstage/credentials.json` (mode `0600`); `FIGMA_TOKEN` wins. The token stays on this computer, is used only by the server for HTTPS calls to `api.figma.com`, and is never written to project files, exports, published copies, logs or the browser.
+
+A story with `parameters.design.url`, a `figma` field, `figma.components`, or a Code Connect link gets **Open in Figma**. With a token, its Figma render appears beside the live story, and **Compare with Figma** diffs the two.
+
 
 ## Present
 
