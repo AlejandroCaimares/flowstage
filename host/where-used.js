@@ -51,7 +51,15 @@ export function createWhereUsed(ctx) {
     return frame._whereUsedReading;
   }
 
-  onAnyReady((frame) => { if (frame.screenId != null) scanFrame(frame); });
+  // Once per screen: the Canvas swaps live frames in and out while panning, and a code reload clears the index
+  // (invalidate), so a screen that was read fine needn't be walked again. Read in idle time, off the pan.
+  const idle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 1500 }) : setTimeout(fn, 200));
+  onAnyReady((frame) => {
+    if (frame.screenId == null) return;
+    const known = records.get(frame.screenId);
+    if (known && !known.error && !known.unavailable) return;
+    idle(() => scanFrame(frame));
+  });
   // Apps that call Flowstage.painted() after a first frame: read once more if the ready read found nothing yet.
   onAnyEvent((frame, message) => {
     if (message.event !== 'painted' || frame.screenId == null) return;
@@ -113,6 +121,8 @@ export function createWhereUsed(ctx) {
     ensure,
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     invalidate() { cached = null; },
+    /** The app's code changed: every screen is read again as its frame reloads (or on the next ensure). */
+    reset() { records.clear(); cached = null; },
     storyUses: (story) => findStoryUses(model(), story),
     component: (name) => findComponent(model(), name),
     componentUses(name, { excludeScreen } = {}) {
