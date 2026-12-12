@@ -20,6 +20,8 @@ import { checkManifestType, isDesignSystem, starterBoard, starterDoc, starterMan
 import { docsPayload } from './docs.mjs';
 import { attachFigma, checkFigmaConfig } from '../host/figma-core.js';
 import { createFigma, figmaCmd } from './figma.mjs';
+import { createMcp } from './mcp.mjs';
+import { checkMcpConfig } from '../host/sync-core.js';
 import { shotName } from '../host/canvas-pictures.js';
 import { LIVE_FRAME_LIMIT } from '../host/live-frames-core.js';
 import { launchChrome, firstPage, connect } from './cdp.mjs';
@@ -109,7 +111,7 @@ function checkManifest(m) {
     }
     if (m.cover && !screens.has(m.cover)) errs.push(`cover is unknown screen "${m.cover}"`);
   }
-  errs.push(...checkGrids(m), ...checkPresent(m.present), ...checkTokensConfig(m.tokens), ...checkComponentsConfig(m.components), ...checkFigmaConfig(m.figma));
+  errs.push(...checkGrids(m), ...checkPresent(m.present), ...checkTokensConfig(m.tokens), ...checkComponentsConfig(m.components), ...checkFigmaConfig(m.figma), ...checkMcpConfig(m.mcp));
   const ACTIONS = ['goto', 'tap', 'type', 'drag', 'scroll', 'cmd', 'wait', 'tweak', 'reset', 'point'];
   if (!designSystem) (m.flows || []).forEach((f) => {
     if (!f.id) errs.push('a flow has no id');
@@ -251,6 +253,7 @@ async function dev(args) {
   // Figma (C6): the token stays in this process; only file keys, cached data and local picture paths leave it.
   const figma = createFigma({ dir, getManifest: () => manifest, log: (message) => console.log(c.dim('  ' + message)) });
   process.on('exit', figma.close);
+  const mcp = createMcp({ dir, getManifest: () => manifest });
   let branchesApi = null;
   const branchApi = () => branchesApi;
   const report = (m) => {
@@ -590,6 +593,7 @@ async function dev(args) {
         const data = await components.catalog({ refresh: u.searchParams.has('refresh') });
         if (data.stories?.length) data.stories = await figma.stories(data.stories).catch(() => data.stories);
         data.figma = figma.info();
+        data.mcp = mcp.routes();
         res.writeHead(data.error ? 503 : 200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(data));
       }
@@ -626,6 +630,7 @@ async function dev(args) {
           if (fx && !fx.model && !fx.message) payload.figmaMessage = 'Figma is configured but no token model could be read.';
         } catch (e) { payload.figmaMessage = e.message; }
         payload.figmaInfo = figma.info();
+        payload.mcp = mcp.routes({ refresh: u.searchParams.has('refresh') });
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(payload));
       }

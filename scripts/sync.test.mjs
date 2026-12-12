@@ -1,0 +1,94 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { mcpKind, mcpServersIn, mcpServersInToml, mcpRoutes, checkMcpConfig, driftRowId, driftAction, syncTaskText } from '../host/sync-core.js';
+import { detectMcpServers } from '../bin/mcp.mjs';
+
+test('mcpKind tells Figma Console from Figma and Storybook, by name, command or args', () => {
+  assert.equal(mcpKind('figma-console'), 'figma-console');
+  assert.equal(mcpKind('design', { command: 'npx', args: ['-y', 'figma-console-mcp@latest'] }), 'figma-console');
+  assert.equal(mcpKind('figma', { url: 'https://mcp.figma.com/mcp' }), 'figma');
+  assert.equal(mcpKind('sb', { args: ['@storybook/addon-mcp'] }), 'storybook');
+  assert.equal(mcpKind('github', { command: 'gh' }), null);
+  // env is never read, so a token mentioning figma does not count
+  assert.equal(mcpKind('other', { env: { FIGMA_TOKEN: 'x' } }), null);
+});
+
+test('mcpServersIn reads mcpServers and Claude per-project servers', () => {
+  const json = { mcpServers: { 'figma-console': {}, slack: {} }, projects: { '/p': { mcpServers: { storybook: { command: 'npx' } } } } };
+  assert.deepEqual(mcpServersIn(json, { project: '/p' }).map((s) => s.kind), ['figma-console', 'storybook']);
+  assert.deepEqual(mcpServersIn(json).map((s) => s.kind), ['figma-console']);
+});
+
+test('mcpServersInToml reads Codex mcp_servers tables', () => {
+  const toml = '[model]\nx = 1\n[mcp_servers.figma]\nurl = "https://mcp.figma.com/mcp"\n[mcp_servers.tools]\ncommand = "npx"\nargs = ["-y", "figma-console-mcp"]\n[other]\n';
+  assert.deepEqual(mcpServersInToml(toml).map((s) => [s.name, s.kind]), [['figma', 'figma'], ['tools', 'figma-console']]);
+});
+
+test('mcpRoutes prefers Figma Console, and the manifest override wins', () => {
+  const found = [{ name: 'figma', kind: 'figma' }, { name: 'fc', kind: 'figma-console' }, { name: 'sb', kind: 'storybook' }];
+  assert.equal(mcpRoutes(found).figma.kind, 'figma-console');
+  assert.equal(mcpRoutes(found).figma.server, 'fc');
+  assert.equal(mcpRoutes(found).storybook.server, 'sb');
+  assert.equal(mcpRoutes(found, { figma: 'figma' }).figma.kind, 'figma');
+  assert.equal(mcpRoutes(found, { figma: false, storybook: false }).figma, null);
+  assert.equal(mcpRoutes([], { figma: 'figma-console' }).figma.declared, true);
+  assert.equal(mcpRoutes([]).figma, null);
+});
+
+test('checkMcpConfig', () => {
+  assert.deepEqual(checkMcpConfig(undefined), []);
+  assert.deepEqual(checkMcpConfig({ figma: 'figma-console', storybook: false }), []);
+  assert.equal(checkMcpConfig({ figma: 'sketch' }).length, 1);
+  assert.equal(checkMcpConfig({ jira: true }).length, 1);
+  assert.equal(checkMcpConfig('x').length, 1);
+});
+
+test('detectMcpServers reads project and home configs, names only', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flowstage-mcp-'));
+  const dir = path.join(root, 'proj'), home = path.join(root, 'home');
+  fs.mkdirSync(dir); fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.mcp.json'), JSON.stringify({ mcpServers: { storybook: { command: 'npx', args: ['storybook-mcp'], env: { SECRET: 's3cret' } } } }));
+  fs.writeFileSync(path.join(home, '.claude.json'), JSON.stringify({ projects: { [path.resolve(dir)]: { mcpServers: { 'figma-console': { env: { FIGMA_ACCESS_TOKEN: 'figd_x' } } } } } }));
+  fs.writeFileSync(path.join(home, '.codex', 'config.toml'), '[mcp_servers.figma]\nurl = "https://mcp.figma.com/mcp"\n');
+  const found = detectMcpServers(dir, { home });
+  assert.deepEqual(found.map((s) => [s.name, s.kind, s.from]).sort(), [['figma', 'figma', 'codex'], ['figma-console', 'figma-console', 'claude'], ['storybook', 'storybook', 'project']]);
+  assert.ok(!JSON.stringify(found).includes('s3cret') && !JSON.stringify(found).includes('figd_'));
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+const rows = [
+  { path: 'color.accent', mode: 'light', status: 'differs', code: '#0a7', figma: '#0b8', type: 'color' },
+  { path: 'color.accent', mode: 'dark', status: 'differs', code: '#3c9', figma: '#4da', type: 'color' },
+  { path: 'space.xl', mode: null, status: 'figma-only', code: null, figma: 40, type: 'dimension' },
+  { path: 'radius.pill', mode: null, status: 'code-only', code: '999px', figma: null, type: 'dimension' },
+];
+
+test('driftAction words each direction for each status', () => {
+  assert.match(driftAction(rows[0], 'code'), /^Figma \(light\): #0b8 → #0a7$/);
+  assert.match(driftAction(rows[0], 'figma'), /^Code \(light\): #0a7 → #0b8$/);
+  assert.match(driftAction(rows[2], 'figma'), /^Add to code/);
+  assert.match(driftAction(rows[2], 'code'), /^Remove from Figma/);
+  assert.match(driftAction(rows[3], 'code'), /^Add to Figma/);
+  assert.match(driftAction(rows[3], 'figma'), /^Remove from code/);
+});
+
+test('syncTaskText follows the picks and names the route tools', () => {
+  const picks = { [driftRowId(rows[0])]: 'code', [driftRowId(rows[1])]: 'figma', [driftRowId(rows[2])]: 'figma' };
+  const console = syncTaskText(rows, picks, { file: 'abc', route: { kind: 'figma-console', server: 'figma-console' } });
+  assert.match(console, /Sync 2 design tokens/);
+  assert.match(console, /Update Figma to match code \(1\):\n- color\.accent: Figma \(light\)/);
+  assert.match(console, /Update code to match Figma \(2\):/);
+  assert.match(console, /figma_batch_update_variables/);
+  assert.ok(!console.includes('radius.pill'), 'skipped rows are left out');
+  const official = syncTaskText(rows, { [driftRowId(rows[0])]: 'code' }, { route: { kind: 'figma' } });
+  assert.match(official, /use_figma/);
+  assert.ok(!/Update code to match/.test(official));
+  const none = syncTaskText(rows, new Map([[driftRowId(rows[3]), 'code']]));
+  assert.match(none, /No Figma MCP was detected/);
+  const codeOnly = syncTaskText(rows, { [driftRowId(rows[1])]: 'figma' }, { route: { kind: 'figma-console' } });
+  assert.ok(!codeOnly.includes('figma_batch'), 'no Figma tools when nothing goes to Figma');
+  assert.equal(syncTaskText(rows, {}), null);
+});
