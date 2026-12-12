@@ -21,6 +21,7 @@ import { newId, placeOf, hashOf } from './comments-core.js';
 import { I } from './design-icons.js';
 import { LAYER_PROPS } from './tweak-requests.js';
 import { createTokenMatcher, matchTokenRow } from './token-lint-core.js';
+import { cssFor, measure, measureLabel } from './handoff-core.js';
 
 const varName = (v) => { const m = /^\s*var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)\s*$/.exec(String(v || '')); return m ? m[1] : null; };
 const short = (name) => String(name).replace(/^--/, '');
@@ -161,9 +162,10 @@ export function createDesign(ctx) {
     const hov = h('div', { class: 'ds-box hov', hidden: true });
     const tag = h('span', { class: 'ds-tag' });
     const box = h('div', { class: 'ds-box sel', hidden: true }, tag);
+    const meas = h('div', { class: 'ds-meas', hidden: true }); // ⌥ held: redlines from the selection to the hovered layer
     const badge = h('button', { class: 'ds-badge', hidden: true, title: 'This screen shows design changes that are not in your code yet. Click to see them.', onclick: (e) => { e.stopPropagation(); setOpen(true); } });
-    el.append(hov, box, badge);
-    const L = { f, el, opts, hov, box, tag, badge, applied: 0, open: new Set(), closed: new Set() };
+    el.append(hov, box, meas, badge);
+    const L = { f, el, opts, hov, box, tag, meas, badge, applied: 0, open: new Set(), closed: new Set() };
     overlays.add(L);
 
     const pt = (e) => { const b = el.getBoundingClientRect(); return { x: Math.round(((e.clientX - b.left) / b.width) * d.w), y: Math.round(((e.clientY - b.top) / b.height) * d.h) }; };
@@ -209,14 +211,42 @@ export function createDesign(ctx) {
     boxEl.style.cssText = `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;--k:${k}`;
   }
   function paintRects(L, m) {
-    if (!open) { L.hov.hidden = L.box.hidden = true; return; }
+    L.rects = m;
+    if (!open) { L.hov.hidden = L.box.hidden = L.meas.hidden = true; return; }
     const k = scaleOf(L);
     place(L.hov, m.hov, k);
     if (sel && sel.L === L && m.sel) {
       place(L.box, m.sel, Math.min(k, 3));
       L.tag.textContent = `${Math.round(m.sel.w)} × ${Math.round(m.sel.h)}`;
     } else L.box.hidden = true;
+    paintMeasure(L, k);
   }
+  // Developer handoff (#33): hold ⌥/Alt with a layer selected and point at another to see the distances,
+  // labelled with the spacing token when one matches exactly.
+  let altDown = false;
+  function paintMeasure(L, k = scaleOf(L)) {
+    const m = L.rects;
+    const lines = altDown && open && sel && sel.L === L && m?.sel && m.hov ? measure(m.sel, m.hov) : [];
+    L.meas.hidden = !lines.length;
+    L.box.classList.toggle('measuring', !!lines.length); // the size tag would sit under the labels
+    if (!lines.length) { L.meas.replaceChildren(); return; }
+    L.meas.style.setProperty('--k', Math.min(k, 3));
+    L.meas.replaceChildren(...lines.map((ln) => {
+      const hit = lintMatch('gap', ln.d + 'px');
+      const token = hit && hit.confidence !== 'near' ? hit.tokens[0] : null;
+      const x = Math.min(ln.x1, ln.x2), y = Math.min(ln.y1, ln.y2);
+      const style = ln.axis === 'x' ? `left:${x}px;top:${ln.y1}px;width:${ln.d}px` : `left:${ln.x1}px;top:${y}px;height:${ln.d}px`;
+      return h('div', { class: 'ds-ml ' + ln.axis, style }, h('span', { class: 'ds-ml-t' + (token ? ' tok' : '') }, measureLabel(ln.d, token)));
+    }));
+  }
+  function setAlt(v) {
+    if (altDown === v) return;
+    altDown = v;
+    for (const L of live()) paintMeasure(L);
+  }
+  window.addEventListener('keydown', (e) => { if (e.key === 'Alt') setAlt(true); });
+  window.addEventListener('keyup', (e) => { if (e.key === 'Alt') setAlt(false); });
+  window.addEventListener('blur', () => setAlt(false));
   function paintBadge(L) {
     const n = L.applied || 0;
     L.badge.hidden = !n;
@@ -225,7 +255,7 @@ export function createDesign(ctx) {
   }
   function syncOverlay(L) {
     L.el.classList.toggle('on', open);
-    if (!open) L.hov.hidden = L.box.hidden = true;
+    if (!open) L.hov.hidden = L.box.hidden = L.meas.hidden = true;
     paintBadge(L);
   }
 
@@ -743,7 +773,7 @@ export function createDesign(ctx) {
     );
     const body = h('div', { class: 'ds-body' });
     if (!sel) {
-      body.append(h('p', { class: 'ds-hint' }, 'Select a layer on a screen or in Layers.', h('br'), h('span', null, `Esc selects the parent · Enter the first child · ⌘Z undoes · pinch or + − zooms${ctx.route?.name === 'flow' ? ' · ← → steps the flow' : ''} · D leaves Design`)));
+      body.append(h('p', { class: 'ds-hint' }, 'Select a layer on a screen or in Layers.', h('br'), h('span', null, `Esc selects the parent · Enter the first child · ⌥ + point measures · ⌘Z undoes · pinch or + − zooms${ctx.route?.name === 'flow' ? ' · ← → steps the flow' : ''} · D leaves Design`)));
       body.append(section('Design changes', [changesList()]));
     } else body.append(...inspector(toks));
     panel.append(body);
@@ -771,6 +801,13 @@ export function createDesign(ctx) {
       h('i', { class: 'ds-kind k-' + s.kind, html: I[s.kind] || I.frame }),
       h('div', { class: 'ds-lh-text' }, h('b', null, s.name || tagName(s.label)),
         h('span', null, [s.label.tag, src?.components?.[0] ? `<${src.components[0]}>` : null, src?.file ? src.file.split('/').slice(-2).join('/') : null].filter(Boolean).join(' · '))),
+      h('button', { class: 'btn ghost small ds-copycss', type: 'button', title: 'Copy this layer’s CSS, with its tokens as var(--…). Hold ⌥ and point at another layer to measure.',
+        onclick: async (e) => {
+          e.stopPropagation();
+          const css = cssFor({ ...s, styles: st, name: s.name || tagName(s.label) });
+          try { await navigator.clipboard.writeText(css); ctx.toast('CSS copied'); }
+          catch { ctx.toast('Copying needs a secure page (localhost or https).', 'error'); }
+        } }, 'Copy CSS'),
 ));
     // The selected element's component, seen from the rest of the project.
     const used = src?.components?.[0] ? ctx.whereUsed?.componentUses(src.components[0], { excludeScreen: anchorFor(sel.L, s).screen }) : null;

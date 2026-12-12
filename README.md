@@ -140,6 +140,8 @@ To inspect a story in Design, place `flowstage-bridge.js` from Flowstage in a St
 
 Each story card's **Used on N screens** chip reads the named components from every screen's live tree (React, Vue or Svelte); clicking it lists those screens and focuses them on the Canvas. A section's toolbar lists its screens' components, Design mode shows the selected element's other uses, and `flowstage components` prints the map from a terminal. Canvas-rendered apps (Flutter, Compose) report that the map is unavailable.
 
+**Developer handoff.** In Design mode, select a layer, hold ⌥/Alt and point at another: red lines show the distances (Figma-style), purple when the distance is a spacing token. **Copy CSS** (beside the layer name) copies the layer's styles with its tokens as `var(--…)` and the resolved value in a comment; sizes the code doesn't set are a comment, not fixed pixels. The Tokens page's **Export** downloads the tokens as W3C design tokens (`.tokens.json`, themes kept) or CSS custom properties, the same as `flowstage tokens export`.
+
 **Accessibility checks.** A screen's actions menu (⋯ on its card, Canvas or Prototype) has **Check accessibility…**: text contrast (WCAG 1.4.3: 4.5:1, large text 3:1), tap targets under 24×24 px (2.5.8; under 44×44 on touch devices is a warning), controls and links without a name, images without `alt`, and fields with only a placeholder. **Show** opens the element in Design mode; **Send fixes to agent** makes one task. `flowstage a11y [dir] [--screen id] [--theme name|all] [--json] [--fix-task]` runs the same checks headless and exits 1 on any failure, so it works in CI. Automated checks catch some problems, not all: still try a keyboard and a screen reader.
 
 ### Design systems

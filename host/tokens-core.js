@@ -577,12 +577,12 @@ export function modeFilesFromDTCG(json) {
 export function toCSS(model, { prefix = '' } = {}) {
   const val = (v) => (isObj(v) ? null : String(v));
   const lines = [':root {'];
-  for (const t of model.tokens.values()) if (val(t.value) != null) lines.push(`  ${cssName(t.path, prefix)}: ${val(t.value)};`);
+  for (const t of model.tokens.values()) if (val(t.value) != null) lines.push(`  ${(t.css || cssName(t.path, prefix))}: ${val(t.value)};`);
   lines.push('}');
   for (const mode of model.modes) {
     const diff = [...model.tokens.values()].filter((t) => t.modes[mode] != null && val(t.modes[mode]) != null && !sameValue(String(t.modes[mode]), String(t.value)));
     if (!diff.length) continue;
-    lines.push('', `[data-fs-theme="${mode}"] {`, ...diff.map((t) => `  ${cssName(t.path, prefix)}: ${val(t.modes[mode])};`), '}');
+    lines.push('', `[data-fs-theme="${mode}"] {`, ...diff.map((t) => `  ${(t.css || cssName(t.path, prefix))}: ${val(t.modes[mode])};`), '}');
   }
   return lines.join('\n') + '\n';
 }

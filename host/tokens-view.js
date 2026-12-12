@@ -8,7 +8,7 @@
 import { h } from './util.js';
 import { menu } from './menu.js';
 import { createFrame } from './frame.js';
-import { TOKEN_SECTIONS, applyTokenEdits, blurCss, buildModel, collectionsOf, contrast, effectKind, groupEffects, groupTokens, shadowLayers, lengthPx, liveTokenFiles, matchLive, sameValue, shadowCss, tokenSection, tokenTaskText, typographyCss, upsertTokenEdit, describeTokenEdit } from './tokens-core.js';
+import { TOKEN_SECTIONS, toCSS, toDTCG, applyTokenEdits, blurCss, buildModel, collectionsOf, contrast, effectKind, groupEffects, groupTokens, shadowLayers, lengthPx, liveTokenFiles, matchLive, sameValue, shadowCss, tokenSection, tokenTaskText, typographyCss, upsertTokenEdit, describeTokenEdit } from './tokens-core.js';
 import { suggestionTray, tokenForm } from './tokens-edit.js';
 import { newId } from './comments-core.js';
 import { FIGMA_DEFAULT_TOKEN_FILE, figmaSyncTaskText } from './figma-core.js';
@@ -558,6 +558,27 @@ export function createTokensView(ctx, opts) {
     const sendDriftBtn = canEdit() && state.figma?.drift?.length
       ? h('button', { class: 'btn tk-figma-drift', title: `${new Set(state.figma.drift.map((d) => d.path)).size} tokens differ between code and Figma. Pick a direction for each.`, onclick: reviewDrift },
         'Code ↔ Figma', h('span', { class: 'tk-count' }, pickedN ? `${pickedN}/${driftN}` : driftN || 'sent')) : null;
+    // Developer handoff (#33): the tokens on screen (this brand, files and the app's CSS) as one file.
+    function exportMenu() {
+      if (!state.tokens.length) return null;
+      const m = menu({ title: 'Export these tokens', class: 'tk-export', value: 'export', items: [
+        { value: 'dtcg', label: 'W3C design tokens (.tokens.json)', detail: 'DTCG: Figma, Tokens Studio and Style Dictionary read it; themes kept' },
+        { value: 'css', label: 'CSS custom properties (.css)', detail: ':root plus one block per theme' },
+      ], onPick: (v) => {
+        const model = { modes: state.modes, tokens: new Map(state.tokens.map((t) => [t.path, { ...t, modes: t.modes || {} }])) };
+        const name = (ctx.manifest.name || 'tokens').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'tokens';
+        const brand = state.brands.length > 1 && state.brand ? '-' + state.brand.toLowerCase().replace(/[^a-z0-9]+/g, '-') : '';
+        const [text, file, type] = v === 'css'
+          ? [toCSS(model, { prefix: state.model?.cssPrefix || '' }), `${name}${brand}.css`, 'text/css']
+          : [JSON.stringify(toDTCG(model), null, 2) + '\n', `${name}${brand}.tokens.json`, 'application/json'];
+        const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: file });
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        ctx.toast(`${state.tokens.length} tokens → ${file}`);
+      } });
+      m.querySelector('.fs-menu-cur').textContent = 'Export';
+      return m;
+    }
     head.replaceChildren(
       h('div', { class: 'tk-title' }, h('div', { class: 'tk-title-row' }, h('h1', null, 'Tokens'),
         figmaMenu || (state.figma ? h('span', { class: 'tk-figma-chip', title: `Source: ${state.figma.file}${state.figma.stale ? ' (cached; Figma could not be reached)' : ''}` }, 'Figma') : null),
@@ -565,7 +586,7 @@ export function createTokensView(ctx, opts) {
         h('p', { class: 'muted', title: sources.join('\n') }, state.loading ? 'Reading tokens…'
           : `${state.tokens.length} tokens${state.brands.length > 1 ? ` · ${state.brands.length} brands` : ''}${state.modes.length ? ` · ${state.modes.length > 2 ? state.modes.length + ' themes' : state.modes.join(' / ')}` : ''} · ${summary(sources)}${!state.liveRead ? ' · reading the app’s CSS…' : ''}`)),
       h('div', { class: 'tk-tools' }, h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), seg, scan,
-        sendDriftBtn,
+        sendDriftBtn, exportMenu(),
         canEdit() ? h('button', { class: 'btn primary tk-new', onclick: () => { state.editing = 'new'; paintDetail(true); } }, h('span', { html: PLUS, 'aria-hidden': 'true' }), 'New token') : null));
     if (document.activeElement?.classList?.contains('tk-search')) { const s = head.querySelector('.tk-search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
   }
