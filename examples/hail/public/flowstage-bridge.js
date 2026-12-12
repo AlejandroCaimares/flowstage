@@ -526,6 +526,105 @@
     }
     return out.framework ? out : null;
   }
+
+  // ---------- component tree: which named components drew this screen, for the where-used map ----------
+  // The same metadata sourceOf reads, once per element and merged into one tree. It is a dev-build
+  // convenience: production React/Vue/Svelte builds may keep fewer names.
+  function fiberComponentName(t) {
+    for (var i = 0; t && i < 4; i++) {
+      if (typeof t === 'function') return t.displayName || t.name || null;
+      if (typeof t !== 'object') return null;
+      if (t.displayName) return t.displayName;
+      var next = t.type || t.render;
+      if (!next) return null;
+      t = next;
+    }
+    return null;
+  }
+  function reactComponentPath(el) {
+    var k = Object.keys(el).find(function (x) { return x.indexOf('__reactFiber$') === 0; });
+    if (!k) return null;
+    var path = [];
+    for (var fb = el[k]; fb && path.length < 20; fb = fb.return) {
+      var t = fb.type;
+      if (!t || typeof t === 'string' || typeof t === 'symbol') continue;
+      var name = fiberComponentName(t);
+      if (name) {
+        var src = fb._debugSource || (fb._debugInfo && fb._debugInfo[0] && fb._debugInfo[0].source);
+        path.push({ name: name, file: src && src.fileName ? src.fileName + ':' + src.lineNumber : undefined });
+      }
+    }
+    return path.length ? { framework: 'react', path: path.reverse() } : null;
+  }
+  function vueComponentPath(el) {
+    var vc = el.__vueParentComponent;
+    if (!vc) return null;
+    var path = [];
+    for (; vc && path.length < 20; vc = vc.parent) {
+      var t = vc.type || {};
+      var name = t.name || t.__name || (t.__file && t.__file.split('/').pop().replace(/\.vue$/, ''));
+      if (name) path.push({ name: name, file: t.__file });
+    }
+    return path.length ? { framework: 'vue', path: path.reverse() } : null;
+  }
+  function svelteComponentPath(el) {
+    var meta = el.__svelte_meta;
+    if (!meta) return null;
+    var loc = meta.loc || {};
+    var type = meta.component;
+    var name = type && (type.name || type.displayName);
+    var file = loc.file;
+    if (!name && file) name = file.split('/').pop().replace(/\.svelte$/, '');
+    return name ? { framework: 'svelte', path: [{ name: name, file: file ? file + ':' + ((loc.line || 0) + 1) : undefined }] } : null;
+  }
+  /** The named-component tree of the whole screen: [{ name, file?, children }], deduped by name. */
+  function componentTree() {
+    var roots = [], byParent = new Map(), created = 0, partial = false, framework = null;
+    function nodeFor(list, item) {
+      var name = String(item.name || '').trim();
+      if (!name) return null;
+      var node = list.get(name);
+      if (!node) {
+        node = { name: name, children: [] };
+        if (item.file) node.file = item.file;
+        list.set(name, node);
+        created++;
+      } else if (item.file && !node.file) node.file = item.file;
+      return node;
+    }
+    var elements = document.body ? document.body.querySelectorAll('*') : [];
+    for (var i = 0; i < elements.length; i++) {
+      var found = reactComponentPath(elements[i]) || vueComponentPath(elements[i]) || svelteComponentPath(elements[i]);
+      if (!found) continue;
+      if (!framework) framework = found.framework;
+      var siblings = byParent.get(null) || new Map();
+      byParent.set(null, siblings);
+      var parent = null;
+      for (var j = 0; j < found.path.length; j++) {
+        var node = nodeFor(siblings, found.path[j]);
+        if (!node) continue;
+        if (!parent) {
+          if (roots.indexOf(node) < 0) roots.push(node);
+        } else if (parent.children.indexOf(node) < 0) parent.children.push(node);
+        parent = node;
+        var next = byParent.get(node);
+        if (!next) { next = new Map(); byParent.set(node, next); }
+        siblings = next;
+      }
+      if (created > 400) { partial = true; break; }
+    }
+    function plain(nodes) {
+      return nodes.map(function (node) {
+        var out = { name: node.name, children: plain(node.children) };
+        if (node.file) out.file = node.file;
+        return out;
+      });
+    }
+    var result = { framework: framework, components: plain(roots) };
+    if (partial) result.partial = true;
+    return result;
+  }
+  ops.componentTree = componentTree;
   var STYLE_KEYS = ['color', 'backgroundColor', 'fontSize', 'fontWeight', 'fontFamily', 'padding', 'borderRadius', 'border', 'width', 'height', 'display', 'gap'];
   ops.inspect = function (m) {
     var p = { x: Number(m.x), y: Number(m.y) };
@@ -1048,6 +1147,8 @@
     __bridge: true,
     cssVars: cssVars,
     version: VERSION,
+    /** The named components that drew this screen, for `flowstage components` and the where-used map. */
+    componentTree: componentTree,
     /** True when running inside Flowstage. */
     active: inFrame,
     get env() { return env; },

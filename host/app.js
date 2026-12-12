@@ -20,6 +20,7 @@ import { connectRoom } from './room.js';
 import { createShare, SHARE_ICON } from './share.js';
 import { createMultiplayer } from './multiplayer.js';
 import { createDesign } from './design.js';
+import { createWhereUsed } from './where-used.js';
 import { createSwitcher, CHEVRON } from './switcher.js';
 import { createDeviceSheet, mountDevice, DEVICE_ICON } from './device.js';
 import { createRecorder } from './record.js';
@@ -614,6 +615,7 @@ async function loadManifest() {
   document.documentElement.dataset.appTheme = ctx.prefs.theme;
   if (ctx.present) { paintPresentBackground(); bgControl?.paint(); }
   renderErrors();
+  ctx.whereUsed?.invalidate();
   return true;
 }
 
@@ -633,6 +635,7 @@ async function boot() {
   if (!(await loadManifest())) return;
   ctx.board = createBoardStore(ctx);
   await ctx.board.refresh(true);
+  ctx.whereUsed = createWhereUsed(ctx);
   tweaks = tweaksPanel(ctx, () => toggleTweaks());
   ctx.tweaksPanel = tweaks;
   ctx.openTweaks = () => setTweaksOpen(true);

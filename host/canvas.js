@@ -145,6 +145,7 @@ export function mountCanvas(root, ctx, route) {
         if (msg.event === 'painted' && fr.bridge) frames.reveal(entry);
       } });
     f.envExtra = { frozen: cfg.frozen !== false, variant: sc.variant ?? null };
+    f.screenId = id; // the where-used map rereads this screen whenever its frame reloads
     const radius = d.kind === 'desktop' ? 'var(--radius)' : f.screen.style.borderRadius;
     const pic = h('div', { class: 'cv-card-picture', 'aria-hidden': 'true', style: `border-radius:${radius}` });
     const frameBox = h('div', { class: 'cv-frame cv-virtual', style: `width:${f.outerW}px;height:${f.outerH}px` }, f.el, pic);
@@ -474,6 +475,7 @@ export function mountCanvas(root, ctx, route) {
     previewBox, annotationDraft,
     connectors: () => connectors,
     liveBox,
+    components: (item, anchor) => sectionComponents(item, anchor),
     redrawConnectors: () => redrawConnectors(),
     previewConnector: (from, to) => previewConnector(conLayer, from, to),
     toView: (p) => ({ x: tx + p.x * z, y: ty + p.y * z }),
@@ -665,6 +667,45 @@ export function mountCanvas(root, ctx, route) {
     ty = (H + 70) / 2 - (item.y + item.h / 2) * z;
     apply();
     editor.pickSection(item);
+  }
+
+  /** A section's Components menu: what its screens are built from, read from their live component trees. */
+  function sectionComponents(item, anchor) {
+    if (!ctx.whereUsed) return ctx.toast?.('The where-used map is not available here.');
+    const ids = [...new Set((pageOf(model())?.items || [])
+      .filter((entry) => entry.type === 'screen' && entry.parent === item.id && !entry.hidden)
+      .map((entry) => entry.screen))];
+    if (!ids.length) return ctx.toast?.('This section has no screens.');
+    const state = ctx.whereUsed.status();
+    if (state.reason === 'canvas') return ctx.toast?.('The where-used map isn’t available for canvas-rendered apps.');
+    const open = () => {
+      if (!anchor.isConnected) return;
+      const used = ctx.whereUsed.componentsForScreens(ids);
+      const items = used.length
+        ? used.map((component) => ({ value: component.name, label: component.name, detail: `${component.count} of ${ids.length} screens` }))
+        : [{ action: true, label: state.available ? 'No named components in this section' : 'No named components found' }];
+      const picker = menu({ title: 'Components in this section', items, onPick: (name) => {
+        const component = ctx.whereUsed.component(name);
+        const first = component?.screens.find((id) => ids.includes(id));
+        if (first) focus(first);
+      } });
+      anchor.after(picker);
+      picker.classList.add('cv-section-components-menu');
+      picker.open();
+      const observer = new MutationObserver(() => {
+        if (picker.getAttribute('aria-expanded') === 'false') { observer.disconnect(); picker.remove(); }
+      });
+      observer.observe(picker, { attributes: true, attributeFilter: ['aria-expanded'] });
+    };
+    if (!state.complete) {
+      const label = anchor.textContent;
+      anchor.disabled = true;
+      anchor.textContent = 'Reading…';
+      ctx.whereUsed.ensure().then(open).catch(() => ctx.toast?.('Could not read the screens’ components.', 'error'))
+        .finally(() => { anchor.disabled = false; anchor.textContent = label; });
+      return;
+    }
+    open();
   }
 
   viewport.addEventListener('wheel', (e) => {

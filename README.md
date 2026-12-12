@@ -137,6 +137,8 @@ Choose **Pages + → Components page** in Canvas Layers. Set `components.storybo
 
 To inspect a story in Design, place `flowstage-bridge.js` from Flowstage in a Storybook static directory and add `<script src="./flowstage-bridge.js"></script>` to `.storybook/preview-head.html`. A project can also configure an [app-owned gallery](docs/manifest.md#components).
 
+Each story card's **Used on N screens** chip reads the named components from every screen's live tree (React, Vue or Svelte); clicking it lists those screens and focuses them on the Canvas. A section's toolbar lists its screens' components, Design mode shows the selected element's other uses, and `flowstage components` prints the map from a terminal. Canvas-rendered apps (Flutter, Compose) report that the map is unavailable.
+
 
 ## Present
 

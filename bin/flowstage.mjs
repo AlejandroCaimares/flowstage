@@ -12,7 +12,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
 import { diffCmd } from './diff.mjs';
-import { createComponents, STORYBOOK_PATH, storybookFile } from './components.mjs';
+import { createComponents, STORYBOOK_PATH, storybookFile, componentsCmd } from './components.mjs';
 import { checkComponentsConfig, isComponentId } from '../host/components-core.js';
 import { tokensCmd, projectTokens, tokensPayload } from './tokens.mjs';
 import { checkTokensConfig } from '../host/tokens-core.js';
@@ -2066,6 +2066,9 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       Write the tokens as one DTCG file (modes kept) or as CSS custom properties (:root plus [data-fs-theme] per mode).
   flowstage tokens lint [dir] [--json] [--fix-task]
       Find hard-coded styles that match tokens. --fix-task sends the findings as one agent task.
+  flowstage components [dir] [--json]
+      Every named component in the app and the screens that use it, read from each screen's live React, Vue or
+      Svelte tree (needs Chrome). Renames in components.renames are applied; canvas-rendered apps report unavailable.
   flowstage video <flow-id> [dir] [--out file] [--size 1920x1080] [--format mp4|webm|gif] [--speed 1] [--theme light|dark] [--iteration 2] [--background preset|hex] [--no-card] [--port <n>] [--all]
       Record a flow as a video for people who won't open Flowstage: headless Chrome plays it in Present, ffmpeg encodes it
       (mp4 with a chapter per step; gif ≤ 960 wide). Starts its own server on localhost (or --port: use a running one).
@@ -2113,6 +2116,11 @@ async function tokensCmdRun(a) {
   const { launchChrome, connect, firstPage, sleep } = await import('./cdp.mjs');
   return tokensCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage, sleep, sendOps });
 }
-const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, 'install-skill': installSkill }[cmd];
+async function componentsCmdRun(a) {
+  const { startServer } = await import('./video-cmd.mjs');
+  const { launchChrome, connect, firstPage } = await import('./cdp.mjs');
+  return componentsCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage });
+}
+const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(e.exitCode || 1); });

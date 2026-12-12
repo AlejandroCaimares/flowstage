@@ -16,12 +16,13 @@ export function createComponentsView(ctx, { pageId }) {
     h('code', null, COMPONENT_BRIDGE));
   const nav = h('nav', { class: 'tk-nav', 'aria-label': 'Component groups' });
   const main = h('div', { class: 'tk-main' });
+  const usageNote = h('p', { class: 'cp-usage-note', hidden: true });
   const el = h('div', { class: 'tk-view cp-view', hidden: true },
-    h('header', { class: 'tk-head' }, h('div', { class: 'tk-title' }, h('h1', null, 'Components'), status), help),
+    h('header', { class: 'tk-head' }, h('div', { class: 'tk-title' }, h('h1', null, 'Components'), status, usageNote), help),
     h('div', { class: 'tk-body' }, nav, main));
 
   let cards = [], selected = null, scheduler, generation = 0, active = false, currentPage;
-  let focusId, data, sending = false;
+  let focusId, data, sending = false, usageUnsub = null;
   const resize = new ResizeObserver(() => scheduler?.schedule());
   const anchor = (screen) => ({ view: 'canvas', page: pageId(), screen });
   const setSelection = (card) => {
@@ -71,6 +72,8 @@ export function createComponentsView(ctx, { pageId }) {
     frameBox.append(pins);
     const name = h('button', { class: 'cp-name', type: 'button', title: screen.title, 'aria-pressed': 'false',
       onclick: () => setSelection(card) }, screen.title);
+    const usage = h('button', { class: 'cp-usage', type: 'button', hidden: true, 'data-fs': 'story-used-' + screen.id,
+      onclick: (event) => { event.stopPropagation(); openUsage(card); } });
     const bridge = h('span', { class: 'cp-bridge', hidden: true }, 'URL only');
     const signoff = h('span', { class: 'cp-signoff' });
     const actions = menu({ title: 'Story actions', align: 'right', items: [
@@ -81,8 +84,8 @@ export function createComponentsView(ctx, { pageId }) {
     actions.querySelector('.fs-menu-cur').textContent = '⋯';
     actions.setAttribute('aria-label', 'Story actions');
     const cardEl = h('article', { class: 'cp-card', 'data-story': screen.id },
-      h('div', { class: 'cp-card-head' }, name, signoff, actions), frameBox, bridge);
-    const card = { el: cardEl, name, bridge, signoff, designLayer, screen, frame: f, pic, frameBox };
+      h('div', { class: 'cp-card-head' }, name, usage, signoff, actions), frameBox, bridge);
+    const card = { el: cardEl, name, usage, bridge, signoff, designLayer, screen, frame: f, pic, frameBox };
     frameBox.addEventListener('pointerdown', () => setSelection(card), true);
     return card;
   }
@@ -90,6 +93,49 @@ export function createComponentsView(ctx, { pageId }) {
   function paintBridge(card) {
     card.bridge.hidden = !card.frame.loaded || card.frame.bridge;
     card.bridge.title = 'Add the Flowstage bridge to inspect layers.';
+  }
+
+  function paintUsageNote() {
+    const state = ctx.whereUsed?.status();
+    let text = '';
+    if (state?.reason === 'canvas') text = 'Where-used isn’t available for canvas-rendered apps.';
+    else if (state && !state.available && state.reason === 'none' && state.complete) {
+      text = 'No named components found. The map reads React, Vue and Svelte component names from a dev build.';
+    } else if (state && !state.available && state.reason === 'unscanned' && state.complete) {
+      text = 'The screens could not be read. Check that the app loads and that it includes the Flowstage bridge.';
+    } else if (state && !state.complete) text = `Reading components from screens… ${state.scanned} of ${state.total}`;
+    usageNote.hidden = !text;
+    usageNote.textContent = text;
+  }
+
+  function paintUsage() {
+    const state = ctx.whereUsed?.status();
+    for (const card of cards) {
+      const uses = ctx.whereUsed?.storyUses(card.screen);
+      if (!uses || !state?.complete || !['ok', 'unmatched'].includes(uses.status)) { card.usage.hidden = true; continue; }
+      const n = uses.screens.length;
+      card.usage.hidden = false;
+      card.usage.textContent = n ? `Used on ${n} screen${n === 1 ? '' : 's'}` : 'Not used';
+      card.usage.classList.toggle('none', !n);
+      card.usage.disabled = !n;
+      card.usage.title = n ? `Screens using ${uses.names.join(', ')}` : `No screen uses ${uses.names.join(', ') || 'this component'} yet`;
+    }
+    paintUsageNote();
+  }
+
+  function openUsage(card) {
+    const uses = ctx.whereUsed?.storyUses(card.screen);
+    if (!uses?.screens.length) return;
+    const picker = menu({ title: `Screens using ${uses.names.join(', ')}`,
+      items: uses.screens.map((screen) => ({ value: screen.id, label: screen.title })),
+      onPick: (id) => ctx.go('#/canvas?' + new URLSearchParams({ focus: id })) });
+    card.usage.after(picker);
+    picker.classList.add('cp-usage-picker');
+    picker.open();
+    const observer = new MutationObserver(() => {
+      if (picker.getAttribute('aria-expanded') === 'false') { observer.disconnect(); picker.remove(); }
+    });
+    observer.observe(picker, { attributes: true, attributeFilter: ['aria-expanded'] });
   }
   function paintFrames() {
     for (const card of cards) paintBridge(card);
@@ -160,6 +206,9 @@ export function createComponentsView(ctx, { pageId }) {
   function release() {
     scheduler?.close();
     scheduler = null;
+    usageUnsub?.();
+    usageUnsub = null;
+    usageNote.hidden = true;
     resize.disconnect();
     for (const card of cards) {
       ctx.design.removeLayer(card.designLayer);
@@ -222,6 +271,9 @@ export function createComponentsView(ctx, { pageId }) {
     setSelection(lookup(focusId) || cards[0]);
     focus(focusId);
     scheduler.schedule();
+    usageUnsub = ctx.whereUsed?.subscribe(paintUsage) || null;
+    paintUsage();
+    void ctx.whereUsed?.ensure();
     onComments();
     ctx.comments.paint();
     ctx.renderTopbar();

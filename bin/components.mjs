@@ -2,6 +2,9 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { checkComponentsConfig, galleryStories, readStoryIndex, storybookBase } from '../host/components-core.js';
+import { deviceTable } from '../host/devices.js';
+import { buildWhereUsed } from '../host/where-used-core.js';
+import { BROWSER_NAMES } from './browsers.mjs';
 
 export const STORYBOOK_PATH = '/__fs/storybook/';
 
@@ -127,4 +130,140 @@ export function createComponents({ dir, getManifest, freePort, log, noApp }) {
 function withoutCollisions(stories, manifest) {
   const ids = new Set((manifest.screens || []).map((screen) => screen.id));
   return stories.filter((story) => !ids.has(story.id));
+}
+
+// ---------- flowstage components: the where-used map from a terminal ----------
+
+const FILL = /\{([\w.-]+)\}/g;
+const APP_ENTRY = 'app/';
+
+function fillVars(text, vars) {
+  return String(text ?? '').replace(FILL, (all, key) => vars[key] === undefined ? all : encodeURIComponent(String(vars[key])));
+}
+
+/** The same screen URLs the host builds, without a browser window. */
+export function whereUsedUrl(manifest, serverUrl, screen, { device, theme, tweaks, variant } = {}) {
+  const app = manifest.app || {};
+  const entry = app.serve
+    ? new URL(APP_ENTRY + (app.entry || ''), serverUrl + '/').href
+    : new URL(app.url || serverUrl + '/', serverUrl + '/').href;
+  const vars = { theme, device: device.id, kind: device.kind, variant: variant || '', ...tweaks };
+  const p = fillVars(screen.path == null ? (app.start ?? '') : screen.path, vars);
+  if (/^https?:\/\//.test(p)) return p;
+  const base = new URL(entry);
+  if (p.startsWith('#')) { base.hash = p; return base.href; }
+  if (p.startsWith('?')) { const [q, hash] = p.split('#'); base.search = q; base.hash = hash ? '#' + hash : ''; return base.href; }
+  if (p.startsWith('/')) return base.origin + (app.serve ? '/app' : '') + p;
+  return new URL(p, base).href;
+}
+
+const TREE_CALL = `(() => { try {
+  const api = window.Flowstage;
+  return api && typeof api.componentTree === 'function' ? api.componentTree() : null;
+} catch (error) { return { error: String(error && error.message || error) }; } })()`;
+
+function cacheBust(url) {
+  try { const u = new URL(url); u.searchParams.set('__fs_where', String(Date.now())); return u.href; } catch { return url; }
+}
+
+async function readScreen(cdp, url, env, device) {
+  const script = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
+    source: `try { window.name = 'fs:' + ${JSON.stringify(JSON.stringify(env))}; } catch (e) {}`,
+  });
+  try {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: device.w, height: device.h, deviceScaleFactor: 1, mobile: device.kind !== 'desktop',
+    });
+    await cdp.send('Page.navigate', { url: cacheBust(url) });
+    let tree = null;
+    for (let attempt = 0; attempt < 28; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, attempt < 4 ? 300 : 200));
+      tree = await cdp.evaluate(TREE_CALL);
+      if (tree && Array.isArray(tree.components) && tree.components.length) break;
+    }
+    return tree;
+  } finally {
+    if (script?.result?.identifier) await cdp.send('Page.removeScriptToEvaluateOnNewDocument', { identifier: script.result.identifier });
+  }
+}
+
+export async function componentsCmd(args, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage }) {
+  const dir = path.resolve(args._[1] || '.');
+  const manifest = await readManifest(dir);
+  const canvas = manifest.canvas?.render === 'app';
+  const screens = manifest.screens || [];
+  const report = (records) => buildWhereUsed({
+    screens, records, renames: manifest.components?.renames, canvas,
+  });
+
+  if (canvas) {
+    const result = report([]);
+    if (args.json) console.log(JSON.stringify(result, null, 2));
+    else console.log(c.dim('The where-used map isn’t available for canvas-rendered apps (Flutter, Compose, or "canvas": { "render": "app" }).'));
+    return;
+  }
+  if (!screens.length) {
+    const result = report([]);
+    if (args.json) console.log(JSON.stringify(result, null, 2));
+    else console.log(c.dim(`No screens in ${dir}/flowstage.json, so there is nothing to map.`));
+    return;
+  }
+  const chromePath = findChrome();
+  if (!chromePath) throw new Error(`No Chrome found. Install ${BROWSER_NAMES} to read component names from screens.`);
+
+  const server = await startServer(dir);
+  const chrome = await launchChrome(chromePath, { size: { w: 1280, h: 900 } });
+  const records = [];
+  try {
+    const page = await firstPage(chrome.port);
+    const cdp = await connect(page.webSocketDebuggerUrl);
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+    const devices = deviceTable(manifest);
+    const themes = manifest.themes || ['light'];
+    const theme = themes.includes(manifest.defaults?.theme) ? manifest.defaults.theme : themes[0];
+    const tweaks = Object.fromEntries((manifest.tweaks || [])
+      .filter((t) => t.key && t.type !== 'button')
+      .map((t) => [t.key, t.default ?? '']));
+    for (const screen of screens) {
+      const device = devices[screen.device] || devices[manifest.defaults?.device] || devices['iphone-16'] || { id: 'desktop', kind: 'desktop', w: 1280, h: 800 };
+      const screenTweaks = { ...tweaks, ...(screen.tweaks || {}) };
+      const env = {
+        device: { id: device.id, kind: device.kind, os: device.os, w: device.w, h: device.h, safeTop: device.safeTop || 0, safeBottom: device.safeBottom || 0 },
+        theme, tweaks: screenTweaks, variant: screen.variant ?? null,
+      };
+      const url = whereUsedUrl(manifest, server.url, screen, { device, theme, tweaks: screenTweaks, variant: screen.variant });
+      const tree = await readScreen(cdp, url, env, device).catch(() => null);
+      records.push({
+        screen: screen.id,
+        framework: tree?.framework || null,
+        tree: Array.isArray(tree?.components) ? tree.components : [],
+        ...(tree?.error && { error: tree.error }),
+      });
+    }
+    cdp.close();
+  } finally {
+    await chrome.close();
+    await server.stop();
+  }
+
+  const result = report(records);
+  if (args.json) {
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (!result.available) {
+    if (result.reason === 'none') console.log(c.dim('No named components found. The map reads React, Vue and Svelte component names from a dev build.'));
+    else if (result.reason === 'unscanned') console.log(c.dim('The screens could not be read. Check that the app starts with `flowstage dev`.'));
+    else console.log(c.dim('No screens to map.'));
+    return;
+  }
+  const list = [...result.components].sort((a, b) => b.screens.length - a.screens.length || a.name.localeCompare(b.name));
+  console.log(`${c.bold(list.length + ' components')} across ${result.scanned} of ${result.total} screens${result.framework ? c.dim(' · ' + result.framework) : ''}`);
+  if (!result.complete) console.log(c.dim(`  some screens could not be read (${result.total - result.scanned})`));
+  const titles = new Map(result.screens.map((screen) => [screen.id, screen.title]));
+  for (const component of list) {
+    const names = component.screens.map((id) => titles.get(id) || id);
+    console.log(`  ${component.name.padEnd(26)} ${String(names.length).padStart(2)}  ${names.join(', ')}`);
+  }
 }

@@ -431,3 +431,13 @@ For an app-owned gallery, omit `storybook` and list the component names the app 
 ```
 
 The **Add a components gallery route** action on an unconfigured page creates an agent task for this setup.
+
+### Where-used map
+
+Each story card shows **Used on N screens**, read from the live component tree of every screen through the bridge. The map reads React (fiber `displayName` and source file), Vue (`__vueParentComponent`) and Svelte (`__svelte_meta`) names; apps without the bridge have no tree, and apps drawn on a canvas (`"canvas": { "render": "app" }`, Flutter, Compose) report the map as unavailable. Story titles match component names by their leaf (`Button`, or `Buttons/Button` → `Button`), then through Storybook groups and `story.component`. Rename a component without losing its history with:
+
+```json
+"components": { "storybook": "…", "renames": { "Btn": "Button", "IconButton/BaseButton": "Button" } }
+```
+
+The key is the old name, the value the current one; both sides match component titles, story titles and file basenames after normalization. Clicking the chip lists the screens and focuses them on the Canvas. A section’s toolbar lists the components its screens use, and Design mode shows the selected element’s component and its other screens. `flowstage components [dir] [--json]` prints the same map from a terminal (it starts Flowstage and uses headless Chrome). The index refreshes whenever a visible screen reloads in Canvas or Components.

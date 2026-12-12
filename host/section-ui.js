@@ -6,7 +6,7 @@ export const SECTION_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fil
 
 const SHAPE_KINDS = { rect: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond' };
 
-export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () => {}) {
+export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () => {}, onComponents = () => {}) {
   const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((edge) =>
     h('span', { class: 'cv-section-handle', 'data-edge': edge }));
   const size = h('span', { class: 'cv-section-size', hidden: true });
@@ -21,7 +21,10 @@ export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () =>
   const kinds = Object.entries(SHAPE_KINDS).map(([kind, name]) => h('button', { type: 'button', class: 'btn ghost cv-shape-kind',
     'data-kind': kind, 'aria-label': name, title: name, onclick: () => onShape(kind) }, name));
   const noFill = h('button', { type: 'button', class: 'btn ghost cv-shape-nofill', 'aria-label': 'No fill', title: 'No fill', onclick: () => onColor('none') }, 'No fill');
-  const toolbar = h('div', { class: 'cv-section-tools', role: 'toolbar', 'aria-label': 'Section tools' }, kinds, sizes, swatches, noFill, fit);
+  const components = h('button', { type: 'button', class: 'btn ghost cv-section-components', 'data-fs': 'board-components',
+    title: 'Components used by this section’s screens', onclick: () => onComponents(current, components) }, 'Components');
+  let current = null;
+  const toolbar = h('div', { class: 'cv-section-tools', role: 'toolbar', 'aria-label': 'Section tools' }, kinds, sizes, swatches, noFill, fit, components);
   toolbar.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
   const overlay = h('div', { class: 'cv-section-overlay', hidden: true }, handles, size, toolbar);
   const preview = h('div', { class: 'cv-section-draft', hidden: true });
@@ -33,6 +36,7 @@ export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () =>
     update(box, item, resizing, hasContents) {
       overlay.hidden = !box;
       if (!box) return;
+      current = item;
       position(overlay, box);
       const isText = item.type === 'text', isShape = item.type === 'shape';
       overlay.dataset.type = item.type;
@@ -47,6 +51,7 @@ export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () =>
         button.setAttribute('aria-pressed', String(TEXT_SIZES[index] === item.size));
       });
       fit.hidden = item.type !== 'section';
+      components.hidden = item.type !== 'section';
       fit.disabled = !hasContents;
       toolbar.setAttribute('aria-label', { section: 'Section tools', sticky: 'Sticky tools', text: 'Text tools', shape: 'Shape tools' }[item.type]);
       toolbar.hidden = !!resizing;

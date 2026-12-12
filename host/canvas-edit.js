@@ -33,7 +33,8 @@ export function canvasEditor(ctx, viewport, layout) {
   const conTools = connectorToolbar(viewport, (changes) => updateConnector(changes), () => editLabel());
   const editsText = (item) => isTextAnnotation(item) || item?.type === 'shape';
   const overlays = sectionOverlay(viewport, (color) => updateAppearance({ color }), fitSection,
-    (size) => updateAppearance({ size }), (shape) => updateAppearance({ shape }));
+    (size) => updateAppearance({ size }), (shape) => updateAppearance({ shape }),
+    (item, anchor) => layout.components?.(item, anchor));
 
   const canEdit = () => store.editable() && !ctx.present && !ctx.design?.isOpen() && !ctx.comments.isPinning();
   const active = () => canEdit() && !ctx.hand;

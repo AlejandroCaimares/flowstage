@@ -771,6 +771,17 @@ export function createDesign(ctx) {
       h('div', { class: 'ds-lh-text' }, h('b', null, s.name || tagName(s.label)),
         h('span', null, [s.label.tag, src?.components?.[0] ? `<${src.components[0]}>` : null, src?.file ? src.file.split('/').slice(-2).join('/') : null].filter(Boolean).join(' · '))),
 ));
+    // The selected element's component, seen from the rest of the project.
+    const used = src?.components?.[0] ? ctx.whereUsed?.componentUses(src.components[0], { excludeScreen: anchorFor(sel.L, s).screen }) : null;
+    if (used) {
+      const n = used.screens.length;
+      out.push(h('div', { class: 'ds-uses' },
+        h('b', null, `<${used.name}>`),
+        h('span', null, n ? `used on ${n} other screen${n === 1 ? '' : 's'}` : 'not used on another screen'),
+        ...used.screens.slice(0, 8).map((screen) => h('button', { type: 'button', class: 'ds-use', title: `Go to ${screen.title}`,
+          onclick: (event) => { event.stopPropagation(); ctx.go('#/canvas?' + new URLSearchParams({ focus: screen.id })); } }, screen.title)),
+        ...(n > 8 ? [h('span', null, `+${n - 8}`)] : [])));
+    }
     out.push(tweakIt(s, isText));
 
     // Auto layout / Layout
@@ -1080,7 +1091,7 @@ export function createDesign(ctx) {
     if (!open) { closeTokens(); if (sel?.L.f.bridge) sel.L.f.rpc('editClear').catch(() => {}); sel = null; }
     for (const L of overlays) { syncOverlay(L); if (L.f.bridge) L.f.rpc('editMode', { on: open }).catch(() => {}); }
     paintPanel();
-    if (open) { paintLayers(); loadTree(); live().forEach(checkBridge); }
+    if (open) { paintLayers(); loadTree(); live().forEach(checkBridge); void ctx.whereUsed?.ensure(); }
     zoomShow();
     ctx.onDesignOpen?.(open);
   }
@@ -1149,6 +1160,8 @@ export function createDesign(ctx) {
     },
     count: () => nProps(drafts()),
     icon: I.design, onComments, onServer, enabled,
+    /** The where-used map learned more screens: the inspector's "used on" line keeps up. */
+    onWhereUsed() { if (sel) paintPanel(); },
     /** A view is mounting: its old overlays go. */
     reset() { closeTokens(); sel = null; overlays.clear(); tree.L = null; tree.data = null; zm.row = null; zm.z = 1; zm.tx = zm.ty = 0; if (open) { paintPanel(); paintLayers(); } setTimeout(zoomShow, 0); },
     /** Zoom changed: keep boxes and badges crisp. */
