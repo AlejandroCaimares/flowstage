@@ -40,6 +40,8 @@ Optional. The id of the screen shown as the project's picture on its card in the
 
 ## app
 
+Imported apps can use `app.argv` to start a dev server directly. Give the executable first, then each argument as a separate string, such as `["npm", "run", "dev", "--", "--port", "{port}"]`. Use either `argv` or `command`. Flowstage substitutes `{port}` in each argument.
+
 | key | meaning |
 |---|---|
 | `serve` | A folder Flowstage serves at `/app/` (static HTML/CSS/JS, or a build output such as `dist/`). The bridge is injected into every HTML page, and the app is same-origin with the host. |
@@ -221,6 +223,8 @@ Pages are at the top of **Layers** (L). Use **+** to add a page, double-click to
 
 
 **Mark final** drops the other open iterations from the same source. **Promote to base…** sends one task asking the agent to make the chosen versions the defaults. Open **View promotion task** and accept the agent’s result with **Looks good**. Then **Clean up variants** removes the retired screen entries, points their placements back to the base screens, and puts dropped pages under **Archive**. Their layouts stay on the board. The final page records `iteration.promoted: true`, and pages under Archive have `archived: true`.
+
+A Code page uses `kind: "code"`. Add it from Pages + in the local workspace. File and line links use `#/canvas?page=<page>&file=<path>&line=<number>`. For a layer with an explicit source location, set `data-fs-src="src/Button.tsx:24"` in the app. Code pages and source viewer data are omitted from shared copies.
 
 #### Sections
 
@@ -436,6 +440,18 @@ For an app-owned gallery, omit `storybook` and list the component names the app 
 ```
 
 The **Add a components gallery route** action on an unconfigured page creates an agent task for this setup.
+
+Add external Storybooks with `components.sources`. Each entry has a unique `name` and one of `path`, `url`, or `git`.
+
+```json
+{ "sources": [
+  { "name": "Shared UI", "path": "../shared-ui/storybook-static" },
+  { "name": "Partner UI", "url": "https://ui.example.com/storybook/" },
+  { "name": "Web UI", "git": "team/web-ui" }
+] }
+```
+
+A folder points to a build or to a folder containing `storybook-static`. Git sources offer cloning, then opening a built Storybook or explicitly running its Storybook command. The Components page keeps external stories in their own groups. Where-used and Figma links apply to project stories.
 
 ### Where-used map
 

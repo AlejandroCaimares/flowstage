@@ -1,3 +1,4 @@
+import { gitRemote } from './git-remote-core.js';
 // Story indexes contain metadata; a running preview can also supply prepared args.
 import { parseColor } from './tokens-core.js';
 import { storyFigmaReference } from './figma-core.js';
@@ -108,7 +109,7 @@ export function checkComponentsConfig(config) {
   if (config === undefined) return [];
   if (!object(config)) return ['components must be an object'];
   const errors = [];
-  const { storybook, gallery, names } = config;
+  const { storybook, gallery, names, sources } = config;
   if (storybook !== undefined) {
     if (typeof storybook === 'string' && storybook.trim()) {
       if (/^[a-z][\w+.-]*:/i.test(storybook)) {
@@ -129,6 +130,26 @@ export function checkComponentsConfig(config) {
   }
   if (names !== undefined && (!Array.isArray(names) || names.some((name) => typeof name !== 'string' || !name.trim()))) {
     errors.push('components.names must be a list of component names');
+  }
+  if (sources !== undefined) {
+    const names = new Set();
+    if (!Array.isArray(sources) || sources.length > 30) errors.push('components.sources must be a list of up to 30 Storybook sources');
+    else for (const [index, source] of sources.entries()) {
+      const where = `components.sources[${index}]`;
+      const locators = ['path', 'url', 'git'].filter((key) => object(source) && Object.hasOwn(source, key));
+      if (!object(source) || typeof source.name !== 'string' || !source.name.trim() || source.name.length > 100 ||
+          names.has(source.name.trim().toLowerCase()) || locators.length !== 1 ||
+          Object.keys(source).some((key) => key !== 'name' && !locators.includes(key))) {
+        errors.push(where + ' needs a unique name and one of path, url or git');
+        continue;
+      }
+      names.add(source.name.trim().toLowerCase());
+      if (source.path !== undefined && (typeof source.path !== 'string' || !source.path.trim() || /[\x00-\x1f]/.test(source.path))) errors.push(where + '.path must be a folder path');
+      if (Object.hasOwn(source, 'url')) {
+        try { storybookBase(source.url); } catch { errors.push(where + '.url must be an HTTP(S) Storybook URL without credentials'); }
+      }
+      if (Object.hasOwn(source, 'git') && !gitRemote(source.git)) errors.push(where + '.git must be an HTTPS or SSH Git URL');
+    }
   }
   return errors;
 }

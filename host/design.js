@@ -20,6 +20,7 @@ import { onAnyReady, onAnyEvent } from './frame.js';
 import { newId, placeOf, hashOf } from './comments-core.js';
 import { I } from './design-icons.js';
 import { LAYER_PROPS } from './tweak-requests.js';
+import { addPage, canvasPageHash } from './pages-core.js';
 import { createTokenMatcher, matchTokenRow } from './token-lint-core.js';
 import { cssFor, measure, measureLabel } from './handoff-core.js';
 
@@ -784,6 +785,36 @@ export function createDesign(ctx) {
     restoreFocus(keep);
   }
 
+  async function jumpToSource(snapshot) {
+    const source = snapshot.source;
+    const components = source?.components || [];
+    const componentFiles = components.flatMap((name) => ctx.whereUsed?.component(name)?.files || []);
+    try {
+      const response = await fetch('__fs/code/match', { method: 'POST', body: JSON.stringify({
+        target: snapshot.target || snapshot.within?.[0], source: source?.explicit,
+        react: source?.react || (source?.framework === 'react' ? source.file : null),
+        components, componentFiles, text: snapshot.text || snapshot.label?.text || snapshot.name,
+      }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      if (!data.candidates.length) { ctx.toast('No matching source found for this layer.'); return; }
+      ctx.codeCandidates = data.candidates;
+      const { file, line } = data.candidates[0];
+      let page = ctx.board.value()?.pages.find((candidate) => candidate.kind === 'code' && !candidate.archived);
+      // No Code page yet: add a saved one (owner, 2026-12-12), so the next jump and the Pages list find it.
+      if (!page && ctx.manifest.canvas?.render !== 'app' && ctx.board.editable?.()) {
+        const before = ctx.board.value();
+        const next = addPage(before, 'code');
+        ctx.board.commit(before, next.board);
+        await ctx.board.flush();
+        if (ctx.board.value()?.pages.some((candidate) => candidate.id === next.page.id)) page = next.page;
+      }
+      setOpen(false);
+      ctx.go(page && ctx.manifest.canvas?.render !== 'app' ? canvasPageHash(page.id, { file, line }) :
+        '#/canvas?' + new URLSearchParams({ code: '1', file, line }));
+    } catch (error) { ctx.toast(error.message || 'Could not open source.', 'error'); }
+  }
+
   function inspector() {
     const s = sel.snap;
     const st = { ...(s.styles || {}) };
@@ -809,6 +840,9 @@ export function createDesign(ctx) {
           catch { ctx.toast('Copying needs a secure page (localhost or https).', 'error'); }
         } }, 'Copy CSS'),
 ));
+    if (!ctx.static && !ctx.guest && !ctx.components.story(anchorFor(sel.L, s).screen)?.external) {
+      out.push(h('button', { class: 'btn fs-jump-source', onclick: () => void jumpToSource(s) }, 'Jump to source'));
+    }
     // The selected element's component, seen from the rest of the project.
     const used = src?.components?.[0] ? ctx.whereUsed?.componentUses(src.components[0], { excludeScreen: anchorFor(sel.L, s).screen }) : null;
     if (used) {

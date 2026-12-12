@@ -41,7 +41,7 @@ export function componentCatalog(ctx) {
       else values.delete(id);
     },
     url(story, device, overrides, settings = ctx.prefs, capture = false) {
-      const base = new URL(api.data?.base || '.', document.baseURI);
+      const base = new URL(story.base || api.data?.base || '.', document.baseURI);
       const known = api.controls(story);
       const controls = capture ? [...known, ...argsToTweaks(overrides).filter((t) => !known.some((k) => k.key === t.key))] : known;
       return componentUrl(story, base, (p) => ctx.url(p, device, null, null, settings),

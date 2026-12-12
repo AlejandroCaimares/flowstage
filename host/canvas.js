@@ -1,3 +1,4 @@
+import { createCodeView } from './code-view.js';
 import { createComponentsView } from './components-view.js';
 import { createDocsView } from './docs-view.js';
 import { canvasFrames } from './canvas-frames.js';
@@ -21,11 +22,13 @@ import { createLayers, layerName, LAYERS_ICON } from './layers.js';
 import { unionBox } from './snap-core.js';
 import { closeMenu, menu } from './menu.js';
 import { compareItems, compareSelectionButton } from './compare-entry.js';
+import { maybeOpenFindScreens } from './find-screens.js';
 
 export function mountCanvas(root, ctx, route) {
   const m = ctx.manifest;
   const cfg = m.canvas || {};
-  if (cfg.render === 'app' && cfg.path) return mountAppBoard(root, ctx, route);
+  if (cfg.render === 'app' && cfg.path && !route.params.has('code')) return mountAppBoard(root, ctx, route);
+  setTimeout(() => void maybeOpenFindScreens(ctx), 600); // once, right after `flowstage import`
   const screens = m.screens || [];
   const byId = new Map(screens.map((s) => [s.id, s]));
   function pageFor(data, params) {
@@ -37,6 +40,7 @@ export function mountCanvas(root, ctx, route) {
     const last = openPage(data, ctx.prefs.canvasPage);
     return ((section || screen || item) && last && !matches(last) ? data.pages.find(matches) : null)?.id ?? last?.id;
   }
+  let canvasParams = route.params;
   let pageId = pageFor(ctx.board.value(), route.params) ?? 'main';
   let pageIndex = 0;
   const pageOf = (value) => openPage(value, pageId);
@@ -306,7 +310,7 @@ export function mountCanvas(root, ctx, route) {
   }
 
   function unplacedOn(data, page) {
-    if (!savedLayout || page.kind === 'components' || page.kind === 'docs' || data.pages[0].id !== page.id) return [];
+    if (!savedLayout || page.kind === 'components' || page.kind === 'docs' || page.kind === 'code' || data.pages[0].id !== page.id) return [];
     const sizes = new Map(screens.map((sc) => [sc.id, pool.get(sc.id)[0].frame.outerW]));
     return unplacedScreens(data, sizes, Math.max(40, cfg.gap ?? 120));
   }
@@ -910,7 +914,19 @@ export function mountCanvas(root, ctx, route) {
   // ---------- a Docs page (Phase C7) shows the project's Markdown instead of a board ----------
   let docsView = null;
   const isDocs = () => pageOf(model())?.kind === 'docs';
-  const isFullPage = () => isComponents() || isDocs();
+  const isCode = () => canvasParams.has('code') || pageOf(model())?.kind === 'code';
+  const isFullPage = () => isComponents() || isDocs() || isCode();
+  let codeView;
+  function paintCodePage() {
+    root.classList.toggle('cv-code-page', isCode());
+    side.classList.toggle('cp-pages-only', isFullPage());
+    if (!isCode()) { codeView?.close(); return; }
+    if (!codeView) {
+      codeView = createCodeView(ctx);
+      root.append(codeView.el);
+    }
+    void codeView.open(canvasParams);
+  }
   function paintDocsPage(params) {
     root.classList.toggle('cv-docs-page', isDocs());
     side.classList.toggle('cp-pages-only', isComponents() || isDocs());
@@ -947,6 +963,7 @@ export function mountCanvas(root, ctx, route) {
     paintTokensPage();
     paintComponentsPage();
     paintDocsPage();
+    paintCodePage();
     renderLayout();
     paintSignoff();
     editor.paint();
@@ -975,7 +992,7 @@ export function mountCanvas(root, ctx, route) {
   }
 
   function openCanvasPage(id) {
-    if (id !== pageId && model()?.pages.some((p) => p.id === id)) ctx.go(canvasPageHash(id));
+    if ((id !== pageId || canvasParams.has('code')) && model()?.pages.some((p) => p.id === id)) ctx.go(canvasPageHash(id));
   }
 
   pageIndex = model()?.pages.findIndex((p) => p.id === pageId) ?? 0;
@@ -1009,6 +1026,7 @@ export function mountCanvas(root, ctx, route) {
   paintTokensPage(p);
   paintComponentsPage(p);
   paintDocsPage(p);
+  paintCodePage();
   const reloadAll = () => {
     resolved.clear();
     frames.reload([...pool.values()].flat());
@@ -1021,6 +1039,7 @@ export function mountCanvas(root, ctx, route) {
       tokensView?.close();
       componentsView?.close();
       docsView?.close();
+      codeView?.close();
       editor.unmount();
       pages.close();
       if (sectionNav.firstChild?.getAttribute('aria-expanded') === 'true') closeMenu();
@@ -1101,11 +1120,13 @@ export function mountCanvas(root, ctx, route) {
       else if (e.key === '=' || e.key === '+') zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
     },
     onParams(q) {
+      canvasParams = q;
       const data = model();
       switchPage(pageFor(data, q) ?? 'main');
       paintTokensPage(q);
       paintComponentsPage(q);
       paintDocsPage(q);
+      paintCodePage();
       pageIndex = data?.pages.findIndex((p) => p.id === pageId) ?? 0;
       if (q.has('section')) focusSection(q.get('section'));
       else if (q.has('focus')) focus(q.get('focus'));

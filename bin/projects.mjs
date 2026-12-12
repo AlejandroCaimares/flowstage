@@ -55,8 +55,21 @@ export const idFor = (dir) => crypto.createHash('sha1').update(path.resolve(dir)
 export const findProject = (list, key) => {
   if (!key) return null;
   const abs = (() => { try { return untilde(key); } catch { return null; } })();
-  return list.projects.find((p) => p.id === key || p.path === abs) || null;
+  const real = abs && (() => { try { return fs.realpathSync(abs); } catch { return abs; } })();
+  return list.projects.find((p) => p.id === key || p.path === abs || p.path === real) ||
+    list.projects.find((p) => { try { return fs.realpathSync(p.path) === real; } catch { return false; } }) || null;
 };
+
+export function cloneRemoteFor(list, dir) {
+  return Object.entries(list.importedClones || {}).find(([root]) => dir === root || dir.startsWith(root + path.sep))?.[1];
+}
+
+export function projectAt(list, dir) {
+  const remote = cloneRemoteFor(list, dir);
+  const project = findProject(list, dir);
+  if (!remote) return project;
+  return { name: path.basename(dir), path: dir, ...project, remote, trusted: project?.trusted === true };
+}
 
 /** Is something listening on 127.0.0.1:port? */
 export function portBusy(port) {
@@ -78,16 +91,21 @@ export async function nextPort(list, { skip = [], from = FIRST_PORT } = {}) {
 }
 
 /** Add a project folder (or return it if it's there). Its port is picked once and kept. */
-export async function addProject(dir, { touch = false } = {}) {
-  const abs = path.resolve(dir);
-  if (!fs.existsSync(path.join(abs, MANIFEST))) throw new Error(`No ${MANIFEST} in ${tilde(abs)}.`);
+export async function addProject(dir, { touch = false, trusted, packageManager, remote } = {}) {
+  const requested = path.resolve(dir);
+  if (!fs.existsSync(path.join(requested, MANIFEST))) throw new Error(`No ${MANIFEST} in ${tilde(requested)}.`);
+  const abs = await fsp.realpath(requested);
   let entry;
   await updateList(async (list) => {
-    entry = list.projects.find((p) => p.path === abs);
+    entry = findProject(list, abs);
     if (!entry) {
       entry = { id: idFor(abs), path: abs, port: await nextPort(list), added: new Date().toISOString() };
       list.projects.push(entry);
     }
+    const imported = remote || cloneRemoteFor(list, abs);
+    if (imported) entry.remote = imported;
+    if (entry.trusted !== true && (imported || trusted !== undefined)) entry.trusted = trusted ?? false;
+    if (packageManager) entry.packageManager = packageManager;
     if (touch) entry.opened = new Date().toISOString();
     try { entry.name = JSON.parse(fs.readFileSync(path.join(abs, MANIFEST), 'utf8')).name || entry.name; } catch {}
     return list;
@@ -238,7 +256,7 @@ function coverOf(dir) {
 /** Everything the projects home shows about one project. Cheap: a few small files. */
 export async function statusOf(p) {
   const dir = p.path;
-  const out = { id: p.id, path: dir, display: tilde(dir), port: p.port, opened: p.opened || null, added: p.added || null, key: p.key || null };
+  const out = { id: p.id, path: dir, display: tilde(dir), port: p.port, opened: p.opened || null, added: p.added || null, key: p.key || null, trusted: p.trusted, packageManager: p.packageManager };
   if (!fs.existsSync(path.join(dir, MANIFEST))) return { ...out, missing: true, name: p.name || path.basename(dir) };
   let m = {};
   try { m = JSON.parse(await fsp.readFile(path.join(dir, MANIFEST), 'utf8')); } catch { out.broken = true; }

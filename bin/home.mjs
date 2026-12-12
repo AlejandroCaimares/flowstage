@@ -14,6 +14,8 @@ import {
   addLocation, removeLocation, defaultLocations, scan, suggestLocations, statusOf, serverOf, coverOf, portBusy, nextPort, ensureLocationFor, discover,
   SKIP_DIRS,
 } from './projects.mjs';
+import { importFolder, importGit } from './import.mjs';
+import { installArgs, projectCommands, runCommand } from './git-import-core.mjs';
 import { MIME, readBody, lanAddresses } from './net.mjs';
 import { HOSTS, loginCmd, LOGIN_MARK } from './publish.mjs';
 
@@ -52,11 +54,12 @@ function whoListens(port) {
 
 
 /** Start a project's own dev server, detached, logging to ~/.flowstage/logs/<id>.log. */
-async function startProject(p, { port, host = false } = {}) {
+async function startProject(p, { port, host = false, consent = false } = {}) {
   await fsp.mkdir(logDir(), { recursive: true });
   const logFile = path.join(logDir(), `${p.id}.log`);
   const fd = fs.openSync(logFile, 'w');
   const argv = [CLI, 'dev', p.path, '--port', String(port)];
+  if (consent) argv.push('--yes');
   if (host) {
     const key = p.key || crypto.randomBytes(4).toString('hex');
     if (!p.key) await setProject(p.id, { key });
@@ -87,14 +90,14 @@ function bootState(p, m) {
   const srv = serverOf(p.path);
   let log = '';
   try { log = b ? fs.readFileSync(b.logFile, 'utf8').replace(/\x1b\[[0-9;]*[A-Za-z]/g, '') : ''; } catch {}
-  const hasApp = !!(m.app && m.app.command);
+  const hasApp = !!(m.app?.command || m.app?.argv?.length);
   const host = !!srv || /Flowstage\s+http/.test(log);
   const appDone = !hasApp || /app ready at|app not answering|already answers at|app exited/.test(log);
   const failed = b && b.exit != null && !srv;
   const steps = [
     { label: 'Read flowstage.json', detail: `${(m.screens || []).length} screens · ${(m.flows || []).length} flows`, done: true },
     { label: `Host on :${srv?.port || b?.port || p.port}`, detail: b && b.port !== p.port ? `saved port is :${p.port}` : 'saved port', done: host },
-    { label: 'App dev server', detail: hasApp ? (/app not answering/.test(log) ? 'not answering yet' : String(m.app.command).slice(0, 48)) : m.app?.serve ? 'static · /app/' : 'none', done: host && appDone },
+    { label: 'App dev server', detail: hasApp ? (/app not answering/.test(log) ? 'not answering yet' : String(m.app.command || m.app.argv.join(" ")).slice(0, 48)) : m.app?.serve ? 'static · /app/' : 'none', done: host && appDone },
   ];
   return {
     steps, ready: !!srv && appDone, url: srv ? `http://localhost:${srv.port}/` : null,
@@ -167,7 +170,7 @@ function reveal(p) {
 }
 function gitTop(dir) { try { return fs.realpathSync(execFileSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()); } catch { return null; } }
 
-async function api(req, res, url, homePort) {
+async function api(req, res, url, homePort, checkManifest) {
   const parts = url.pathname.split('/').filter(Boolean).slice(1); // after "api"
   const list = await readList();
   const proj = parts[0] === 'projects' && parts[1] && parts[1] !== 'add' ? findProject(list, parts[1]) : null;
@@ -197,7 +200,24 @@ async function api(req, res, url, homePort) {
     if (sub === 'boot' && req.method === 'GET') return json(res, 200, m ? bootState(proj, m) : { error: 'flowstage.json is missing.' });
     if (sub === 'job' && req.method === 'GET') return json(res, 200, jobs[proj.id] ? { ...jobs[proj.id], pid: undefined } : {});
     if (req.method !== 'POST') return json(res, 405, { error: 'POST' });
+    const commands = m ? projectCommands(m).join('\n') || 'Open the imported app' : '';
+    if (proj.trusted === false && (['start', 'host'].includes(sub) || (sub === 'cover' && !serverOf(proj.path))) &&
+      body.command !== commands) return json(res, 409, { confirm: true, command: commands });
     switch (sub) {
+      case 'trust':
+        await setProject(proj.id, { trusted: true });
+        return json(res, 200, { ok: true });
+      case 'install': {
+        const ignoreScripts = body.ignoreScripts === true;
+        const [executable, ...argv] = installArgs(proj.packageManager, ignoreScripts);
+        const command = [executable, ...argv].join(' ') + (ignoreScripts && executable === 'yarn' ? ' (scripts disabled)' : '');
+        if (body.command !== command) return json(res, 409, { confirm: true, command });
+        await runCommand(executable, argv, { cwd: proj.path, env: { ...process.env,
+          ...(ignoreScripts && executable === 'yarn' ? { YARN_ENABLE_SCRIPTS: 'false', YARN_IGNORE_SCRIPTS: 'true' } : {}),
+        } });
+        await setProject(proj.id, { ignoreScripts });
+        return json(res, 200, { ok: true });
+      }
       case 'start': {
         if (!m) return json(res, 409, { missing: true, error: `Nothing at ${tilde(proj.path)}.` });
         const srv = serverOf(proj.path);
@@ -211,7 +231,7 @@ async function api(req, res, url, homePort) {
           return json(res, 409, { conflict: { port, alt: await nextPort(list, { from: port + 1 }), who: whoListens(port) } });
         }
         await addProject(proj.path, { touch: true });
-        await startProject(proj, { port, host: !!body.host });
+        await startProject(proj, { port, host: !!body.host, consent: proj.trusted === false });
         return json(res, 200, { starting: true, port });
       }
       case 'stop': {
@@ -226,7 +246,7 @@ async function api(req, res, url, homePort) {
         if (srv) await stopProject(proj);
         if (!body.on && !srv) return json(res, 200, { ok: true });
         const fresh = findProject(await readList(), proj.id);
-        await startProject(fresh, { port: fresh.port, host: !!body.on });
+        await startProject(fresh, { port: fresh.port, host: !!body.on, consent: proj.trusted === false });
         return json(res, 200, { starting: true, port: fresh.port, key: body.on ? fresh.key || findProject(await readList(), proj.id).key : null });
       }
       case 'cover': {
@@ -236,7 +256,7 @@ async function api(req, res, url, homePort) {
         let srv = serverOf(proj.path);
         if (srv) return json(res, 200, await ask(srv.port));
         if (await portBusy(proj.port)) return json(res, 409, { error: `Its port :${proj.port} is taken: open it once to pick another.` });
-        await startProject(proj, { port: proj.port });
+        await startProject(proj, { port: proj.port, consent: proj.trusted === false });
         for (let i = 0; i < 300 && !(srv = serverOf(proj.path)); i++) await new Promise((r) => setTimeout(r, 100));
         for (let i = 0; i < 600 && srv && !bootState(proj, m).ready && !bootState(proj, m).error; i++) await new Promise((r) => setTimeout(r, 100));
         const out = srv ? await ask(srv.port).catch((e) => ({ error: e.message })) : { error: 'It did not start.' };
@@ -306,6 +326,19 @@ async function api(req, res, url, homePort) {
   if (req.method === 'GET' && parts[0] === 'discover') { const found = await discover(list, { skip: [ROOT] }); return json(res, 200, { found: found.map((f) => ({ ...f, display: tilde(f.path) })) }); }
   if (req.method !== 'POST') return json(res, 404, { error: 'Not found.' });
   switch (parts[0]) {
+    case 'import-git': {
+      try {
+        const result = await importGit(body.url, { branch: body.branch || undefined, validate: checkManifest });
+        return json(res, 200, result);
+      } catch (e) { return json(res, 400, { error: e.message }); }
+    }
+    case 'import-folder': {
+      if (typeof body.path !== 'string' || !body.path.trim()) return json(res, 400, { error: 'Choose a folder.' });
+      try {
+        const result = await importFolder(body.path, { app: body.app, validate: checkManifest });
+        return json(res, result.exists ? 409 : 200, result);
+      } catch (e) { return json(res, 400, { error: e.message }); }
+    }
     case 'pick-folder': return json(res, 200, { path: pickFolder(body.prompt) });
     case 'welcomed': await updateList((l) => { l.welcomed = l.welcomed || new Date().toISOString(); return l; }); return json(res, 200, { ok: true });
     case 'discover': {
@@ -391,7 +424,7 @@ async function api(req, res, url, homePort) {
   return json(res, 404, { error: 'Not found.' });
 }
 
-export async function homeServer({ port = HOME_PORT } = {}) {
+export async function homeServer({ port = HOME_PORT, checkManifest } = {}) {
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
@@ -401,7 +434,7 @@ export async function homeServer({ port = HOME_PORT } = {}) {
         const origin = req.headers.origin;
         const sameOrigin = !origin || /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin) && origin.endsWith(':' + server.address().port);
         if (!hostOk || !sameOrigin || (req.method === 'POST' && !/application\/json/.test(req.headers['content-type'] || ''))) return json(res, 403, { error: 'Forbidden.' });
-        return await api(req, res, url, server.address().port);
+        return await api(req, res, url, server.address().port, checkManifest);
       }
       if (!hostOk) { res.writeHead(403); return res.end(); }
       const file = url.pathname === '/flowstage.svg' ? LOGO
@@ -417,19 +450,19 @@ export async function homeServer({ port = HOME_PORT } = {}) {
 }
 
 // ---------- commands ----------
-export async function homeCmd(args, { c }) {
+export async function homeCmd(args, { c, checkManifest }) {
   const list = await readList();
   const port = Number(args.port || list.homePort || HOME_PORT);
   // One home per computer: if it's up, just say where.
   if (await isHome(port)) { console.log(`Flowstage home is already running: ${c.cyan(`http://localhost:${port}`)}`); if (args.open) open(`http://localhost:${port}`); return; }
   let server;
-  try { server = await homeServer({ port }); }
+  try { server = await homeServer({ port, checkManifest }); }
   catch (e) {
     if (e.code !== 'EADDRINUSE' || args.port) throw e.code === 'EADDRINUSE' ? new Error(`Port ${port} is taken by something else. Run flowstage home --port <another>.`) : e;
     // Its usual port is taken by something else: take the next free one and remember it (switchers find it there).
     const alt = await nextPort(list, { from: port + 1 });
     console.log(c.yellow(`  :${port} is taken by something else; home moves to :${alt}.`));
-    server = await homeServer({ port: alt });
+    server = await homeServer({ port: alt, checkManifest });
     await updateList((l) => { l.homePort = alt; return l; });
   }
   const at = server.address().port;

@@ -1,3 +1,4 @@
+import { splitCommand } from './git-import-core.mjs';
 // Branch-backed iterations (B5): a page's screens load from a git worktree of the project on branch flowstage/<slug>.
 // Every git call is execFile('git', [...]) with an argument array from branches-core.mjs. Nothing here ever pushes.
 import fs from 'node:fs';
@@ -17,7 +18,7 @@ function run(cwd, args) {
  * dir: the project folder (flowstage.json). getManifest(): the current manifest. projectId: a stable id (saved project id).
  * home: where ~/.flowstage lives (tests pass a temp folder). freePort(n), waitForUrl(url, ms): the dev server's helpers.
  */
-export function createBranches({ dir, getManifest, projectId, home = os.homedir(), freePort, waitForUrl, log = () => {}, onChange = () => {} }) {
+export function createBranches({ dir, getManifest, projectId, home = os.homedir(), imported = false, allowRun = true, freePort, waitForUrl, log = () => {}, onChange = () => {} }) {
   const key = projectKey(dir); // from the folder, so `flowstage check` finds the same worktrees
   const root = worktreeRoot(home, key);
   const apps = new Map(); // slug → { state, kind, root?, url?, child?, message? }
@@ -26,6 +27,7 @@ export function createBranches({ dir, getManifest, projectId, home = os.homedir(
     try { return (await run(dir, git.toplevel())).trim(); } catch { return null; }
   }
   async function repo() {
+    if (imported && !allowRun) throw fail(403, 'Trust the imported project before using branch worktrees.');
     const t = await top();
     if (!t) throw fail(400, 'This project isn’t in a git repository, so an iteration can’t have its own branch. Use the variant flag instead, or run git init first.');
     return t;
@@ -69,7 +71,11 @@ export function createBranches({ dir, getManifest, projectId, home = os.homedir(
       apps.set(slug, { state: 'ready', kind: 'static', root: path.resolve(proj, a.serve) });
       return appState(slug);
     }
-    if (!a.command) {
+    if (!allowRun) {
+      apps.set(slug, { state: 'error', kind: 'command', message: 'Trust the imported project before starting a branch app.' });
+      return appState(slug);
+    }
+    if (!a.command && !a.argv?.length) {
       apps.set(slug, { state: 'error', kind: 'url', message: 'This app runs from a dev server Flowstage doesn’t start (app.url without app.command), so a branch can’t start its own copy. Add app.command with {port}.' });
       return appState(slug);
     }
@@ -92,11 +98,14 @@ export function createBranches({ dir, getManifest, projectId, home = os.homedir(
       }
       const port = await freePort(Number(a.port || 5180) + 100);
       const url = (a.url || 'http://localhost:{port}').replaceAll('{port}', port);
-      const command = a.command.replaceAll('{port}', port);
+      const command = a.command?.replaceAll('{port}', port);
       Object.assign(entry, { state: 'starting', url });
       onChange();
       // The project's own command, as `flowstage dev` runs it (a shell string from the owner's own manifest).
-      const child = spawn(command, { cwd, shell: true, env: { ...process.env, FLOWSTAGE: '1' } });
+      const options = { cwd, env: { ...process.env, FLOWSTAGE: '1', PORT: String(port) } };
+      const argv = a.argv ? a.argv.map((arg) => arg.replaceAll('{port}', port)) : imported ? splitCommand(command) : null;
+      const child = argv ? spawn(argv[0], argv.slice(1), options) : spawn(command, { ...options, shell: true });
+      child.on('error', (error) => { Object.assign(entry, { state: 'error', message: error.message }); onChange(); });
       entry.child = child;
       child.on('exit', (c) => { if (apps.get(slug) === entry) { Object.assign(entry, { state: 'error', message: `The branch’s app exited (${c}).` }); onChange(); } });
       if (await waitForUrl(url, 180000)) { entry.state = 'ready'; onChange(); }

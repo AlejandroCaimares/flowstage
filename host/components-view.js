@@ -99,9 +99,9 @@ export function createComponentsView(ctx, { pageId }) {
     ], value: 'actions', onPick: (value) => action(value, card) });
     actions.querySelector('.fs-menu-cur').textContent = '⋯';
     actions.setAttribute('aria-label', 'Story actions');
-    const sync = screen.storyId ? storySyncControls(screen) : null;
+    const sync = screen.storyId && !screen.external ? storySyncControls(screen) : null;
     const cardEl = h('article', { class: 'cp-card', 'data-story': screen.id },
-      h('div', { class: 'cp-card-head' }, name, usage, openFigma, signoff, actions), body, sync?.el);
+      h('div', { class: 'cp-card-head' }, name, usage, screen.external && h('span', { class: 'tk-badge cp-source-chip', title: 'External · Where-used and Figma links are available for project stories' }, 'External'), openFigma, signoff, actions), body, sync?.el);
     body.append(bridge);
     const card = { el: cardEl, name, usage, bridge, signoff, designLayer, screen, frame: f, pic, frameBox, figmaFig, figmaImg, sync };
     frameBox.addEventListener('pointerdown', () => setSelection(card), true);
@@ -352,17 +352,53 @@ export function createComponentsView(ctx, { pageId }) {
     }
     status.textContent = data.stories.length ? `${data.stories.length} ${data.source === 'storybook' ? (data.stories.length === 1 ? 'story' : 'stories') : (data.stories.length === 1 ? 'component' : 'components')}` : '';
     help.hidden = data.source !== 'storybook' || !data.stories.length;
-    if (!data.stories.length) return paintEmpty();
+    const sources = data.sources || [];
+    if (!data.stories.length && !sources.length) return paintEmpty();
     nav.hidden = false;
-    for (const [title, stories] of groupStories(data.stories)) {
-      const group = h('section', { class: 'tk-section' }, h('h2', null, title));
+    function renderGroup(parent, title, stories, heading = 'h2') {
+      const group = h('section', { class: 'tk-section' }, h(heading, null, title));
       nav.append(h('button', { class: 'tk-nav-item', onclick: () => group.scrollIntoView({ block: 'start' }) },
         title, h('span', { class: 'tk-count' }, String(stories.length))));
       const entries = stories.map(cardOf);
       cards.push(...entries);
       group.append(h('div', { class: 'cp-grid' }, ...entries.map((card) => card.el)));
-      main.append(group);
+      parent.append(group);
     }
+    if (data.ownError) main.append(h('p', { class: 'muted' }, data.ownError));
+    const projectStories = data.stories.filter((story) => !story.external);
+    if (sources.length && projectStories.length) main.append(h('h2', null, 'Project Storybook'));
+    for (const [title, stories] of groupStories(projectStories)) renderGroup(main, title, stories, sources.length ? 'h3' : 'h2');
+    for (const source of sources) {
+      const section = h('section', { class: 'cp-source' },
+        h('header', null, h('h2', null, source.name), h('span', { class: 'tk-badge cp-source-chip' }, 'External')));
+      main.append(section);
+      if (source.message) {
+        const detail = h('p', { class: 'muted', role: 'status' }, source.message);
+        section.append(detail);
+        const command = source.command && h('pre', null, source.command);
+        if (command) section.append(command);
+        if (!source.action) {
+          section.append(h('button', { class: 'btn', onclick: () => load(true) }, 'Retry'));
+          continue;
+        }
+        const label = { clone: 'Clone repository', enable: 'Open Storybook', start: 'Start Storybook once' }[source.action];
+        const button = h('button', { class: 'btn', onclick: async () => {
+          button.disabled = true;
+          detail.textContent = source.action === 'clone' ? 'Cloning repository…' : 'Opening Storybook…';
+          try {
+            const response = await fetch('__fs/components/source', { method: 'POST', body: JSON.stringify({
+              id: source.id, action: source.action, command: source.command,
+            }) });
+            if (!response.ok) throw new Error((await response.json()).error || 'Could not open the source.');
+            await load(true);
+          } catch (error) { detail.textContent = error.message; button.disabled = false; }
+        } }, label);
+        section.append(button);
+        continue;
+      }
+      for (const [title, stories] of groupStories(data.stories.filter((story) => story.sourceId === source.id))) renderGroup(section, title, stories, 'h3');
+    }
+    if (!cards.length) return;
     scheduler = canvasFrames(ctx, main, {
       cards: () => cards, zoom: () => 1, forced: () => [selected].filter(Boolean),
       eligible: () => true, waitForPaint: false, pictures: !ctx.static,

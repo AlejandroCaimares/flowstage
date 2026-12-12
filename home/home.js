@@ -51,7 +51,7 @@ function route() {
 }
 const filter = () => store.get('filter', 'recent');
 function go(hash) { if (location.hash === hash) paintDialog(); else location.hash = hash; }
-const close = () => go('#/home');
+const close = () => { dialogState.startConfirm = null; return go('#/home'); };
 
 // ---------- helpers ----------
 const byId = (id) => S.projects.find((p) => p.id === id);
@@ -109,7 +109,7 @@ function card(p) {
     <button class="more" data-menu="${p.id}" title="More">${I.dots}</button>
     <div class="info">
       <div class="lg ${p.logo && p.logo.length <= 3 ? 'txt' : ''}">${logo(p)}</div>
-      <div class="nm">${esc(p.name)}</div>
+      <div class="nm">${esc(p.name)}${p.trusted === false ? ' <small class="muted">Untrusted</small>' : ''}</div>
       <span class="port" title="${p.livePort && p.livePort !== p.port ? `Running on :${p.livePort} this time; its port is :${p.port}` : 'Its port'}">:${portOf(p)}</span>
       <div class="meta"><span>${p.missing ? 'Not found' : ago(p.opened)}</span>
         ${p.comments ? `<span class="c" title="Open comments">${I.chat}${p.comments}</span>` : ''}
@@ -123,6 +123,8 @@ function menu(p) {
   const terminal = p.running && !p.owned;
   return `<div class="menu">
     <button data-act="open" data-id="${p.id}">Open <span class="k">↵</span></button>
+    ${p.trusted === false ? `<button data-go="#/trust/${p.id}">Trust project…</button>` : ''}
+    ${p.packageManager ? `<button data-go="#/install/${p.id}">Install dependencies…</button>` : ''}
     <button data-act="newtab" data-id="${p.id}">Open in a new tab <span class="k">⌘↵</span></button><hr>
     ${p.running ? `<button data-act="stop" data-id="${p.id}" ${terminal ? 'title="Started in a terminal: stop it there"' : ''}>${terminal ? 'Running in a terminal' : 'Stop'}</button>` : `<button data-act="start" data-id="${p.id}">Start in the background</button>`}
     <button data-act="host" data-id="${p.id}">${I.wifi} ${p.hosting ? 'Hosting…' : 'Host on network…'}</button>
@@ -197,7 +199,7 @@ function main() {
     body = (dir && !q ? where(dir) : '') + `<table class="list"><thead><tr><th>Name</th><th>Status</th><th>Port</th><th>Network</th><th>Comments</th><th>${dir ? 'Devices' : 'Location'}</th><th>Opened</th></tr></thead><tbody>
       ${sub.map((d) => { const n = countIn(d), k = kids(d).length; return `<tr class="row" data-filter="folder:${esc(d)}" data-drop="${esc(d)}"><td><div class="nmcell"><span class="lg fic">${I.folder}</span>${esc(fname(d))}</div></td><td colspan="4" class="muted">Folder · ${n} project${n === 1 ? '' : 's'}${k ? ` · ${k} folder${k === 1 ? '' : 's'}` : ''}</td><td></td><td class="muted">—</td></tr>`; }).join('')}
       ${pick.map((p) => `<tr class="row" data-open="${p.id}" draggable="true" data-drag="${p.id}">
-        <td><div class="nmcell"><span class="lg">${logo(p)}</span>${esc(p.name)}</div></td>
+        <td><div class="nmcell"><span class="lg">${logo(p)}</span>${esc(p.name)}${p.trusted === false ? ' <small class="muted">Untrusted</small>' : ''}</div></td>
         <td><span class="status ${p.missing ? 'missing' : p.running ? '' : 'stopped'}"><span class="dot"></span>${p.missing ? 'Folder missing' : p.running ? 'Running' : 'Stopped'}</span></td>
         <td class="mono">:${portOf(p)}</td>
         <td>${p.hosting || p.published?.length ? `<span style="color:var(--accent);font-weight:600;display:inline-flex;gap:8px;align-items:center">${p.hosting ? `${I.wifi} Hosted` : ''}${p.published?.length ? `${I.globe} Published` : ''}</span>` : '<span class="muted">Local only</span>'}</td>
@@ -300,8 +302,44 @@ async function paintDialog() {
       el.innerHTML = dlg(`<h3>Add a project</h3>
         <button class="choice" data-go="#/init"><span class="icon-badge acc">${I.plus}</span><span><b>New project</b><span class="muted">Start one from a template (HTML or React) in a folder you pick.</span></span></button>
         <button class="choice" data-act="addfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Open a folder…</b><span class="muted">A folder with a <code>flowstage.json</code>. It gets the next free port and keeps it.</span></span></button>
+        <button class="choice" data-act="importfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Import a folder…</b><span class="muted">Set up Flowstage for an existing app.</span></span></button>
+        <button class="choice" data-go="#/import-git"><span class="icon-badge acc">${I.globe}</span><span><b>Import from Git…</b><span class="muted">Clone a repository and add it to Flowstage.</span></span></button>
         <button class="choice" data-go="#/addloc"><span class="icon-badge acc">${I.search}</span><span><b>Find projects in a folder</b><span class="muted">Every <code>flowstage.json</code> under it shows up, under its real folders.</span></span></button>
         <div class="acts"><button class="btn ghost" data-close>Cancel</button></div>`);
+      return;
+    }
+    case 'import-git': {
+      if ($('#git-import', el)) return;
+      el.innerHTML = dlg(`<h3>Import from Git</h3><div id="git-import">
+        <label class="field"><span>Repository</span><input id="git-url" placeholder="owner/repo or Git URL" autofocus></label>
+        <label class="field"><span>Branch (optional)</span><input id="git-branch"></label>
+        <p id="git-progress" role="status"></p><p id="git-error" class="err"></p>
+        <div class="acts"><button class="btn ghost" data-close>Close</button><button class="btn primary" data-act="importgit">Clone and import</button></div>
+      </div>`);
+      return;
+    }
+    case 'trust':
+      if (!p) return close();
+      el.innerHTML = dlg(`<h3>Trust ${esc(p.name)}?</h3><p>Flowstage can run this project's commands when you start it.</p>
+        <div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="trustproject" data-id="${p.id}">Trust project</button></div>`);
+      return;
+    case 'install':
+      if (!p) return close();
+      if ($('#install-options', el)) return;
+      el.innerHTML = dlg(`<h3>Install dependencies for ${esc(p.name)}</h3><div id="install-options">
+        <label><input type="checkbox" id="ignore-scripts"> Disable lifecycle scripts</label>
+        <pre id="install-command"></pre><p id="install-error" class="err"></p>
+        <div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="installproject" data-id="${p.id}">Review command</button></div>
+      </div>`);
+      return;
+    case 'import-app': {
+      const { path, apps } = dialogState.importFolder || {};
+      if (!path) return close();
+      el.innerHTML = dlg(`<h3>Choose an app</h3>
+        <p class="muted">${esc(path)}</p>
+        <label class="field"><span>Workspace app</span><select id="import-app">${apps.map((app) => `<option>${esc(app)}</option>`).join('')}</select></label>
+        <p class="err" id="import-error"></p>
+        <div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="importapp">Import app</button></div>`);
       return;
     }
     case 'init': {
@@ -375,6 +413,13 @@ async function openDialog(p) {
   if (p.missing) return go(`#/missing/${p.id}`);
   if (p.running) { location.href = urlOf(p); return; }
   const r = route();
+  const pending = dialogState.startConfirm;
+  if (pending?.id === p.id && !pending.accepted) {
+    el.innerHTML = dlg(`<h3>Start ${esc(p.name)}?</h3><p>This project is untrusted. Starting it will run:</p>
+      <pre class="log">${esc(pending.command)}</pre>
+      <div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="confirmstart" data-id="${p.id}">Start once</button></div>`);
+    return;
+  }
   const conflict = dialogState.conflict?.id === p.id ? dialogState.conflict : null;
   if (conflict) {
     const c = conflict.data;
@@ -389,7 +434,15 @@ async function openDialog(p) {
     dialogState.booting = p.id;
     el.innerHTML = dlg(`<h3>${lgBox(p)}Opening ${esc(p.name)}</h3><div class="loading"><span class="spin"></span>Starting…</div>`);
     try {
-      const o = await api(`projects/${p.id}/start`, r.q.port ? { port: Number(r.q.port), save: r.q.save === '1' } : {});
+      const options = r.q.port ? { port: Number(r.q.port), save: r.q.save === '1' } : {};
+      if (pending?.id === p.id && pending.accepted) options.command = pending.command;
+      const o = await api(`projects/${p.id}/start`, options);
+      if (o.confirm) {
+        dialogState.booting = null;
+        dialogState.startConfirm = { id: p.id, command: o.command };
+        return openDialog(p);
+      }
+      if (!o.conflict) dialogState.startConfirm = null;
       if (o.conflict) { dialogState.booting = null; dialogState.conflict = { id: p.id, data: o.conflict }; return openDialog(p); }
       if (o.running) { location.href = o.url; return; }
     } catch (e) {
@@ -502,7 +555,60 @@ async function act(a, el) {
   switch (a) {
     case 'open': menuFor = null; return openProject(id);
     case 'newtab': menuFor = null; paint(); return openProject(id, true);
-    case 'start': menuFor = null; try { const o = await api(`projects/${id}/start`, {}); if (o.conflict) { dialogState.conflict = { id, data: o.conflict }; return go(`#/open/${id}`); } toast(`${p.name} is starting on :${o.port || p.port}`); } catch (e) { toast(e.message, true); } return refresh();
+    case 'start': {
+      menuFor = null;
+      try {
+        const result = await api(`projects/${id}/start`, {});
+        if (result.confirm) {
+          dialogState.startConfirm = { id, command: result.command, stay: true };
+          return go(`#/open/${id}`);
+        }
+        if (result.conflict) {
+          dialogState.conflict = { id, data: result.conflict };
+          return go(`#/open/${id}`);
+        }
+        toast(`${p.name} is starting on :${result.port || p.port}`);
+      } catch (error) { toast(error.message, true); }
+      return refresh();
+    }
+    case 'confirmstart': {
+      const consent = dialogState.startConfirm;
+      if (!consent || consent.id !== id) return;
+      if (!consent.stay) {
+        consent.accepted = true;
+        return openDialog(p);
+      }
+      try {
+        const result = await api(`projects/${id}/start`, { command: consent.command });
+        if (result.confirm) { consent.command = result.command; return openDialog(p); }
+        if (result.conflict) {
+          consent.accepted = true;
+          dialogState.conflict = { id, data: result.conflict };
+          return openDialog(p);
+        }
+        toast(`${p.name} is starting on :${result.port || p.port}`);
+        await refresh();
+        return close();
+      } catch (error) { return toast(error.message, true); }
+    }
+    case 'trustproject':
+      try { await api(`projects/${id}/trust`, {}); await refresh(); return close(); }
+      catch (error) { return toast(error.message, true); }
+    case 'installproject': {
+      const ignoreScripts = $('#ignore-scripts').checked;
+      const reviewed = dialogState.installReview;
+      const command = reviewed?.id === id && reviewed.ignoreScripts === ignoreScripts ? reviewed.command : undefined;
+      el.disabled = true;
+      try {
+        const result = await api(`projects/${id}/install`, { ignoreScripts, command });
+        if (!result.confirm) { toast('Dependencies installed'); return close(); }
+        dialogState.installReview = { id, ignoreScripts, command: result.command };
+        $('#install-command').textContent = result.command;
+        el.textContent = 'Install';
+      } catch (error) { errIn('#install-error', error); }
+      finally { el.disabled = false; }
+      return;
+    }
     case 'stop': menuFor = null; try { await api(`projects/${id}/stop`, {}); toast(`${p.name} stopped`); } catch (e) { toast(e.message, true); } return refresh();
     case 'host': menuFor = null; paint(); return go(`#/host/${id}`);
     case 'publish': menuFor = null; paint(); return go(`#/publish/${id}`);
@@ -526,7 +632,11 @@ async function act(a, el) {
     case 'dignore': { const paths = found.map((f) => f.path); found = null; paint(); try { await api('discover', { ignore: true, paths }); } catch {} return; }
     case 'cover': {
       menuFor = null; paint(); toast(p.running ? `Taking ${p.name}'s picture…` : `Starting ${p.name} for a moment to take its picture…`);
-      try { await api(`projects/${id}/cover`, {}); toast(`${p.name} has a new cover`); } catch (e) { toast(e.message, true); }
+      try {
+        const result = await api(`projects/${id}/cover`, {});
+        if (result.confirm) return openProject(id);
+        toast(`${p.name} has a new cover`);
+      } catch (e) { toast(e.message, true); }
       return refresh();
     }
     case 'fmenu': folderMenu = folderMenu === el.dataset.path ? null : el.dataset.path; menuFor = null; return paint();
@@ -559,7 +669,14 @@ async function act(a, el) {
     case 'toggle': { const d = el.dataset.path; collapsed.has(d) ? collapsed.delete(d) : collapsed.add(d); store.set('collapsed', [...collapsed]); return paint(); }
     case 'hosttoggle': {
       dialogState.busy = true; paintDialog();
-      try { await api(`projects/${id}/host`, { on: !p.hosting }); for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 300)); await refresh(); if (!!byId(id)?.hosting === !p.hosting && byId(id)?.running) break; if (p.hosting && !byId(id)?.running) break; } }
+      try {
+        let result = await api(`projects/${id}/host`, { on: !p.hosting });
+        if (result.confirm) {
+          if (!confirm(`Run this project command to change hosting?\n\n${result.command}`)) { dialogState.busy = false; return paintDialog(); }
+          result = await api(`projects/${id}/host`, { on: !p.hosting, command: result.command });
+          if (result.confirm) throw new Error('The project command changed. Review it and try again.');
+        }
+        for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 300)); await refresh(); if (!!byId(id)?.hosting === !p.hosting && byId(id)?.running) break; if (p.hosting && !byId(id)?.running) break; } }
       catch (e) { toast(e.message, true); }
       dialogState.busy = false; return paintDialog();
     }
@@ -581,6 +698,46 @@ async function act(a, el) {
       el.disabled = true;
       try { const o = await api('init', { parent: $('#i-parent').value, name: $('#i-name').value, stack }); await refresh(); return go(`#/open/${o.id}`); }
       catch (e) { el.disabled = false; return errIn('#i-err', e); }
+    }
+    case 'importgit': {
+      const url = $('#git-url').value, branch = $('#git-branch').value;
+      el.disabled = true;
+      $('#git-progress').textContent = 'Cloning repository…';
+      try {
+        const result = await api('import-git', { url, branch });
+        if (result.apps) {
+          dialogState.importFolder = { path: result.clone, apps: result.apps };
+          return go('#/import-app');
+        }
+        if (result.error) toast(result.error, !result.project);
+        if (!result.project) return;
+        await refresh();
+        return close();
+      } catch (error) { errIn('#git-error', error); }
+      finally { el.disabled = false; const status = $('#git-progress'); if (status) status.textContent = ''; }
+      return;
+    }
+    case 'importfolder': {
+      try {
+        const { path } = await api('pick-folder', { prompt: 'Choose an app folder to import' });
+        if (!path) return;
+        const result = await api('import-folder', { path });
+        if (result.apps) {
+          dialogState.importFolder = { path, apps: result.apps };
+          return go('#/import-app');
+        }
+        toast(`Imported ${result.project.name}`);
+        await refresh();
+        return close();
+      } catch (e) { return toast(e.message, true); }
+    }
+    case 'importapp': {
+      try {
+        const { project } = await api('import-folder', { path: dialogState.importFolder.path, app: $('#import-app').value });
+        toast(`Imported ${project.name}`);
+        await refresh();
+        return close();
+      } catch (e) { return errIn('#import-error', e); }
     }
     case 'addfolder': {
       try {

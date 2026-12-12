@@ -1,3 +1,6 @@
+import { safeProjectFile } from './source-files-core.mjs';
+import { createExternalStorybooks } from './external-storybooks.mjs';
+import { splitCommand } from './git-import-core.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -18,8 +21,7 @@ export async function storybookFile(root, relative) {
     const rel = decodeURIComponent(relative);
     const candidate = path.resolve(root, rel);
     if (!within(root, candidate)) return null;
-    const file = await fs.realpath(candidate);
-    if (within(root, file) && (await fs.stat(file)).isFile()) return file;
+    return safeProjectFile(await fs.realpath(root), rel)?.file || null;
   } catch {}
   return null;
 }
@@ -31,8 +33,10 @@ export async function readStorybook(read) {
   throw new Error('Could not read index.json or stories.json.');
 }
 
-export function createComponents({ dir, getManifest, freePort, log, noApp }) {
-  let command, child, starting, commandBase, cached;
+export function createComponents({ dir, getManifest, freePort, log, noApp, shellFree }) {
+  let command, child, starting, commandBase;
+  const cache = new Map();
+  const external = createExternalStorybooks({ dir, getManifest, freePort, noApp, readStorybook, storybookFile });
   function stopCommand() {
     if (!child?.pid) return;
     try {
@@ -42,7 +46,7 @@ export function createComponents({ dir, getManifest, freePort, log, noApp }) {
   }
   function update() {
     const config = getManifest().components;
-    cached = null;
+    cache.clear();
     const next = checkComponentsConfig(config).length ? undefined : config?.storybook?.command;
     if (next === command) return;
     stopCommand();
@@ -59,12 +63,14 @@ export function createComponents({ dir, getManifest, freePort, log, noApp }) {
       if (starting !== launch) return;
       commandBase = 'http://localhost:' + port + '/';
       log('starting Storybook on port ' + port);
-      const processHandle = child = spawn(script.replaceAll('{port}', port), {
-        cwd: dir, shell: true, detached: process.platform !== 'win32',
+      const commandLine = script.replaceAll('{port}', port);
+      const [executable, ...argv] = shellFree ? splitCommand(commandLine) : [commandLine];
+      const processHandle = child = spawn(executable, argv, {
+        cwd: dir, shell: !shellFree, detached: process.platform !== 'win32',
         env: { ...process.env, FLOWSTAGE: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
       });
       for (const stream of [processHandle.stdout, processHandle.stderr]) stream.on('data', (chunk) => log('Storybook │ ' + String(chunk).trimEnd()));
-      const ended = () => { if (child === processHandle) { child = null; commandBase = null; cached = null; } };
+      const ended = () => { if (child === processHandle) { child = null; commandBase = null; cache.clear(); } };
       processHandle.once('error', ended);
       processHandle.once('exit', ended);
     }).catch(() => {}).finally(() => { if (starting === launch) starting = null; });
@@ -79,7 +85,7 @@ export function createComponents({ dir, getManifest, freePort, log, noApp }) {
       return within(project, root) && (await fs.stat(root)).isDirectory() ? root : null;
     } catch { return null; }
   }
-  async function read() {
+  async function readOwn() {
     const manifest = getManifest();
     const config = manifest.components;
     const errors = checkComponentsConfig(config);
@@ -116,15 +122,25 @@ export function createComponents({ dir, getManifest, freePort, log, noApp }) {
       return { error: 'Storybook is unavailable. ' + error.message, restartable: !!command && !child && !starting && !noApp };
     }
   }
-  function catalog({ refresh = false } = {}) {
+  async function read(includeExternal) {
+    const own = await readOwn();
+    if (!includeExternal || !getManifest().components?.sources?.length) return own;
+    const sources = await external.list();
+    const stories = withoutCollisions([...(own.stories || []), ...sources.flatMap((source) => source.stories || [])], getManifest());
+    return { source: own.source || (stories.length ? 'storybook' : null), base: own.base, stories,
+      ...(own.error && { ownError: own.error }), sources: sources.map(({ stories, ...source }) => source) };
+  }
+  function catalog({ refresh = false, includeExternal = true } = {}) {
     // Captures for many cards share one index read. Opening the Components page explicitly rechecks it.
-    if (!cached || (refresh && cached.settled)) {
-      const entry = cached = { settled: false, result: read() };
+    let entry = cache.get(includeExternal);
+    if (!entry || (refresh && entry.settled)) {
+      entry = { settled: false, result: read(includeExternal) };
+      cache.set(includeExternal, entry);
       entry.result.finally(() => { entry.settled = true; }).catch(() => {});
     }
-    return cached.result;
+    return entry.result;
   }
-  return { update, catalog, staticRoot, restart: start, close: stopCommand };
+  return { update, catalog, staticRoot, external, restart: start, close() { stopCommand(); external.close(); } };
 }
 
 function withoutCollisions(stories, manifest) {

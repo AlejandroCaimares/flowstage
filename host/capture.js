@@ -1,6 +1,7 @@
 // Capture: one screen alone, for the server to photograph (canvas "render": "image").
 // #/capture?screen=<id>&theme=light&tweaks=<json>[&over=<json>]. Sets window.__fsCapture = { ready, rect, rects } when done.
 import { h, sleep, waitFor } from './util.js';
+import { authPath, localRoute } from './routes-path-core.js';
 import { createFrame } from './frame.js';
 
 export function mountCapture(root, ctx, route) {
@@ -8,7 +9,9 @@ export function mountCapture(root, ctx, route) {
   const m = ctx.manifest;
   const p = route.params;
   const component = ctx.components.story(p.get('screen'));
-  const sc = component || (m.screens || []).find((s) => s.id === p.get('screen'));
+  const candidate = p.get('candidate');
+  const sc = component || (m.screens || []).find((s) => s.id === p.get('screen')) ||
+    (localRoute(candidate) && { path: candidate });
   window.__fsCapture = { ready: false };
   if (!sc) { window.__fsCapture = { ready: true, error: `No screen "${p.get('screen')}"` }; return { unmount() {} }; }
 
@@ -35,6 +38,15 @@ export function mountCapture(root, ctx, route) {
       // Canvas renderers say when they have drawn (Flowstage.painted()); "app.waitForPaint": true waits for it.
       if (!component && m.app.waitForPaint) await waitFor(() => f.painted, 45000);
       await sleep(m.canvas?.settle ?? 800); // late fonts, images, map tiles
+      if (candidate) {
+        try {
+          const url = new URL(f.iframe.contentWindow.location.href);
+          if (authPath(url.pathname + url.hash) && !authPath(candidate)) {
+            window.__fsCapture = { ready: true, signIn: true };
+            return;
+          }
+        } catch { /* A cross-origin app can only be checked for server redirects. */ }
+      }
       // Named link targets, for the arrows (coordinates need nothing).
       const rects = {};
       for (const l of sc.links || []) {
