@@ -1,3 +1,4 @@
+import { createExternalStorybooks } from './external-storybooks.mjs';
 import { splitCommand } from './git-import-core.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -33,7 +34,9 @@ export async function readStorybook(read) {
 }
 
 export function createComponents({ dir, getManifest, freePort, log, noApp, shellFree }) {
-  let command, child, starting, commandBase, cached;
+  let command, child, starting, commandBase;
+  const cache = new Map();
+  const external = createExternalStorybooks({ dir, getManifest, freePort, noApp, readStorybook, storybookFile });
   function stopCommand() {
     if (!child?.pid) return;
     try {
@@ -43,7 +46,7 @@ export function createComponents({ dir, getManifest, freePort, log, noApp, shell
   }
   function update() {
     const config = getManifest().components;
-    cached = null;
+    cache.clear();
     const next = checkComponentsConfig(config).length ? undefined : config?.storybook?.command;
     if (next === command) return;
     stopCommand();
@@ -67,7 +70,7 @@ export function createComponents({ dir, getManifest, freePort, log, noApp, shell
         env: { ...process.env, FLOWSTAGE: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
       });
       for (const stream of [processHandle.stdout, processHandle.stderr]) stream.on('data', (chunk) => log('Storybook │ ' + String(chunk).trimEnd()));
-      const ended = () => { if (child === processHandle) { child = null; commandBase = null; cached = null; } };
+      const ended = () => { if (child === processHandle) { child = null; commandBase = null; cache.clear(); } };
       processHandle.once('error', ended);
       processHandle.once('exit', ended);
     }).catch(() => {}).finally(() => { if (starting === launch) starting = null; });
@@ -82,7 +85,7 @@ export function createComponents({ dir, getManifest, freePort, log, noApp, shell
       return within(project, root) && (await fs.stat(root)).isDirectory() ? root : null;
     } catch { return null; }
   }
-  async function read() {
+  async function readOwn() {
     const manifest = getManifest();
     const config = manifest.components;
     const errors = checkComponentsConfig(config);
@@ -119,15 +122,25 @@ export function createComponents({ dir, getManifest, freePort, log, noApp, shell
       return { error: 'Storybook is unavailable. ' + error.message, restartable: !!command && !child && !starting && !noApp };
     }
   }
-  function catalog({ refresh = false } = {}) {
+  async function read(includeExternal) {
+    const own = await readOwn();
+    if (!includeExternal || !getManifest().components?.sources?.length) return own;
+    const sources = await external.list();
+    const stories = withoutCollisions([...(own.stories || []), ...sources.flatMap((source) => source.stories || [])], getManifest());
+    return { source: own.source || (stories.length ? 'storybook' : null), base: own.base, stories,
+      ...(own.error && { ownError: own.error }), sources: sources.map(({ stories, ...source }) => source) };
+  }
+  function catalog({ refresh = false, includeExternal = true } = {}) {
     // Captures for many cards share one index read. Opening the Components page explicitly rechecks it.
-    if (!cached || (refresh && cached.settled)) {
-      const entry = cached = { settled: false, result: read() };
+    let entry = cache.get(includeExternal);
+    if (!entry || (refresh && entry.settled)) {
+      entry = { settled: false, result: read(includeExternal) };
+      cache.set(includeExternal, entry);
       entry.result.finally(() => { entry.settled = true; }).catch(() => {});
     }
-    return cached.result;
+    return entry.result;
   }
-  return { update, catalog, staticRoot, restart: start, close: stopCommand };
+  return { update, catalog, staticRoot, external, restart: start, close() { stopCommand(); external.close(); } };
 }
 
 function withoutCollisions(stories, manifest) {

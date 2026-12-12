@@ -4,25 +4,8 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { untilde } from './projects.mjs';
 
-export function gitRemote(value) {
-  if (typeof value !== 'string' || !value || /^-/.test(value) || /[\s\x00-\x1f\\]/.test(value)) return null;
-  if (/^[\w.-]+\/[\w.-]+$/.test(value) && !value.split('/').some((part) => /^\.+$/.test(part))) {
-    value = `https://github.com/${value.replace(/\.git$/, '')}.git`;
-  }
-  const scp = value.match(/^(?:[\w.-]+@)?[\w.-]+:([\w./~@+-]+)$/);
-  let repoPath;
-  if (scp && !value.includes('://') && !/^(?:file|ext|https?|ssh|git|ftp):/i.test(value)) repoPath = scp[1];
-  else {
-    let url;
-    try { url = new URL(value); } catch { return null; }
-    if (!['https:', 'ssh:'].includes(url.protocol) || !url.hostname || url.password ||
-      (url.protocol === 'https:' && url.username) || url.hash || url.search) return null;
-    repoPath = url.pathname;
-  }
-  const name = path.posix.basename(repoPath).replace(/\.git$/, '');
-  if (!/^[\w][\w.-]*$/.test(name)) return null;
-  return { url: value, name };
-}
+import { gitRemote } from '../host/git-remote-core.js';
+export { gitRemote };
 
 export function runCommand(executable, args, { cwd, progress = () => {}, env = process.env } = {}) {
   return new Promise((resolve, reject) => {

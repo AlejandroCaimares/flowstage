@@ -2072,3 +2072,7 @@ html[data-app-theme="dark"] .tk-sync { color-scheme: dark; }
 .fs-found-param { justify-content: space-between; margin-top: 6px; }
 .fs-found-preview img { display: block; max-width: 100%; max-height: 220px; margin-top: 8px; }
 .fs-found-flows label { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
+
+.cp-source { margin-block: 20px; }
+.cp-source > header { display: flex; align-items: center; gap: 10px; }
+.cp-source-chip { background: var(--bg2); color: var(--sub); }

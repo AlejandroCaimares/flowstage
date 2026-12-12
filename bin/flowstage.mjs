@@ -17,6 +17,7 @@ import { gitRemote, installArgs, projectCommands, runCommand, splitCommand } fro
 import { createInterface } from 'node:readline/promises';
 import { createShooter } from './shots.mjs';
 import { diffCmd } from './diff.mjs';
+import { EXTERNAL_STORYBOOK } from './external-storybooks.mjs';
 import { createComponents, STORYBOOK_PATH, storybookFile, componentsCmd } from './components.mjs';
 import { checkComponentsConfig, isComponentId } from '../host/components-core.js';
 import { tokensCmd, projectTokens, tokensPayload, loadTokenFiles } from './tokens.mjs';
@@ -150,7 +151,7 @@ function injectBridge(html, src = '/__fs/bridge.js') {
   return tag + html;
 }
 
-async function sendFile(res, file, { inject = false, noCache = true } = {}) {
+async function sendFile(res, file, { inject = false, noCache = true, sandbox = false } = {}) {
   const ext = path.extname(file).toLowerCase();
   const isAsset = file.split(path.sep).includes(BOARD_ASSETS);
   let body = await fsp.readFile(file);
@@ -159,6 +160,7 @@ async function sendFile(res, file, { inject = false, noCache = true } = {}) {
     'Content-Type': MIME[ext] || 'application/octet-stream',
     'Cache-Control': noCache ? 'no-store' : 'max-age=60',
     'Access-Control-Allow-Origin': '*',
+    ...(sandbox ? { 'Content-Security-Policy': 'sandbox allow-scripts allow-forms', 'X-Content-Type-Options': 'nosniff' } : {}),
     ...(isAsset ? { 'X-Content-Type-Options': 'nosniff' } : {}),
     ...(isAsset && ext === '.svg' ? { 'Content-Security-Policy': SVG_CSP } : {}),
   });
@@ -644,8 +646,12 @@ async function dev(args) {
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
       if (req.method === 'GET' && p === '/__fs/components') {
-        const data = await components.catalog({ refresh: u.searchParams.has('refresh') });
-        if (data.stories?.length) data.stories = await figma.stories(data.stories).catch(() => data.stories);
+        const catalog = await components.catalog({ refresh: u.searchParams.has('refresh'), includeExternal: local });
+        const data = { ...catalog };
+        if (data.stories?.length) {
+          const own = data.stories.filter((story) => !story.external);
+          data.stories = [...await figma.stories(own).catch(() => own), ...data.stories.filter((story) => story.external)];
+        }
         data.figma = figma.info();
         data.mcp = mcp.routes({ refresh: u.searchParams.has('refresh') });
         res.writeHead(data.error ? 503 : 200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
@@ -656,6 +662,28 @@ async function dev(args) {
         components.restart();
         res.writeHead(204);
         return res.end();
+      }
+      if (p === '/__fs/components/source' || p.startsWith(EXTERNAL_STORYBOOK)) {
+        const reply = (code, body) => {
+          res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+          return res.end(JSON.stringify(body));
+        };
+        if (!local) return reply(403, { error: 'Available on this machine only.' });
+        if (req.method === 'POST' && p === '/__fs/components/source') {
+          try {
+            const body = JSON.parse(await readBody(req, 8192));
+            await components.external.act(body.id, body.action, body.command);
+            return reply(200, { ok: true });
+          } catch (error) { return reply(400, { error: error.message }); }
+        }
+        if (req.method === 'GET' && p.startsWith(EXTERNAL_STORYBOOK)) {
+          const [id, ...rest] = p.slice(EXTERNAL_STORYBOOK.length).split('/');
+          const root = await components.external.staticRoot(id);
+          const file = root && await storybookFile(root, rest.join('/') || 'iframe.html');
+          if (file) return sendFile(res, file, { sandbox: true });
+          return reply(404, { error: 'Storybook file not found.' });
+        }
+        return reply(405, { error: 'Unsupported request.' });
       }
       if (req.method === 'GET' && p.startsWith(STORYBOOK_PATH)) {
         const root = await components.staticRoot();
@@ -1006,13 +1034,13 @@ async function dev(args) {
         const m = await readManifest(dir);
         const id = u.searchParams.get('screen');
         const screen = (m.screens || []).find((x) => x.id === id) ||
-          (isComponentId(id) ? (await components.catalog()).stories?.find((x) => x.id === id) : null);
+          (isComponentId(id) ? (await components.catalog({ includeExternal: local })).stories?.find((x) => x.id === id) : null);
         if (!screen) { res.writeHead(404); return res.end('no such screen'); }
         let tw = {}, over = null;
         try { tw = JSON.parse(u.searchParams.get('tweaks') || '{}'); } catch {}
         // over: values that win over the screen's own tweaks (a state grid's cell).
         try { over = JSON.parse(u.searchParams.get('over') || 'null'); } catch {}
-        const captureScreen = screen.controls ? { ...screen, source: m.components, base: (await components.catalog()).base, bare: true } : screen;
+        const captureScreen = screen.controls ? { ...screen, source: m.components, base: screen.base || (await components.catalog({ includeExternal: local })).base, bare: true } : screen;
         const file = await shooter.get(captureScreen, u.searchParams.get('theme') || 'light', tw, over && Object.keys(over).length ? over : undefined, u.searchParams.get('device') || undefined);
         return sendFile(res, p.endsWith('.json') ? file.replace(/\.png$/, '.json') : file);
       }

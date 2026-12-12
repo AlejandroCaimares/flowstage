@@ -439,6 +439,18 @@ For an app-owned gallery, omit `storybook` and list the component names the app 
 
 The **Add a components gallery route** action on an unconfigured page creates an agent task for this setup.
 
+Add external Storybooks with `components.sources`. Each entry has a unique `name` and one of `path`, `url`, or `git`.
+
+```json
+{ "sources": [
+  { "name": "Shared UI", "path": "../shared-ui/storybook-static" },
+  { "name": "Partner UI", "url": "https://ui.example.com/storybook/" },
+  { "name": "Web UI", "git": "team/web-ui" }
+] }
+```
+
+A folder points to a build or to a folder containing `storybook-static`. Git sources offer cloning, then opening a built Storybook or explicitly running its Storybook command. The Components page keeps external stories in their own groups. Where-used and Figma links apply to project stories.
+
 ### Where-used map
 
 Each story card shows **Used on N screens**, read from the live component tree of every screen through the bridge. The map reads React (fiber `displayName` and source file), Vue (`__vueParentComponent`) and Svelte (`__svelte_meta`) names; apps without the bridge have no tree, and apps drawn on a canvas (`"canvas": { "render": "app" }`, Flutter, Compose) report the map as unavailable. Story titles match component names by their leaf (`Button`, or `Buttons/Button` → `Button`), then through Storybook groups and `story.component`. Rename a component without losing its history with:

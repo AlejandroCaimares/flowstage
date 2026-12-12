@@ -127,6 +127,7 @@ const screenRow = (index, id) => (index.screens || []).find((screen) => screen.i
  * status: ok | unmatched | unrouted (no map) | canvas | none | unscanned.
  */
 export function findStoryUses(index, story) {
+  if (story?.external) return { status: 'external', names: [], components: [], screens: [] };
   if (!index) return { status: 'unrouted', names: [], components: [], screens: [] };
   if (!index.available) return { status: index.reason || 'none', names: [], components: [], screens: [] };
   const aliases = renameMap(index.renames);
