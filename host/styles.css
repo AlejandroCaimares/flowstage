@@ -2005,3 +2005,8 @@ html[data-app-theme="dark"] .tk-code-only { color: #ffd38a; background: #45351a;
 .tk-figma-side small { width: 34px; flex: none; }
 .tk-figma-side code { font: 11.5px var(--tk-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tk-d-figma { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; font-size: 12.5px; }
+/* The Figma chip doubles as the menu for Figma's actions. */
+.fs-menu-btn.tk-figma-menu { height: 24px; min-height: 0; padding: 0 8px 0 10px; gap: 4px; border: 0; border-radius: 999px; color: #6941c6; background: #efe9fb; font-size: 11.5px; font-weight: 650; letter-spacing: .02em; }
+.fs-menu-btn.tk-figma-menu:hover { background: #e4dafa; }
+html[data-app-theme="dark"] .fs-menu-btn.tk-figma-menu { color: #cdb8ff; background: #34294d; }
+html[data-app-theme="dark"] .fs-menu-btn.tk-figma-menu:hover { background: #3f3260; }

@@ -6,6 +6,7 @@
 // Sources: token files (served by /__fs/tokens, or __fs/tokens.json in a static copy) and the app's own CSS custom
 // properties, read in a hidden frame through the bridge, in each theme. Properties no file claims become tokens too.
 import { h } from './util.js';
+import { menu } from './menu.js';
 import { createFrame } from './frame.js';
 import { TOKEN_SECTIONS, applyTokenEdits, blurCss, buildModel, collectionsOf, contrast, effectKind, groupEffects, groupTokens, shadowLayers, lengthPx, liveTokenFiles, matchLive, sameValue, shadowCss, tokenSection, tokenTaskText, typographyCss, upsertTokenEdit, describeTokenEdit } from './tokens-core.js';
 import { suggestionTray, tokenForm } from './tokens-edit.js';
@@ -518,20 +519,25 @@ export function createTokensView(ctx, opts) {
       ? h('div', { class: 'seg tk-brands', role: 'group', 'aria-label': 'Brand' }, ...state.brands.map((b) => h('button', { class: b === state.brand ? 'on' : '', 'aria-pressed': String(b === state.brand), onclick: () => setBrand(b) }, b)))
       : h('label', { class: 'tk-brand-pick' }, h('span', { class: 'muted' }, 'Brand'), h('select', { class: 'fs-input', 'aria-label': 'Brand', onchange: (e) => setBrand(e.target.value) }, ...state.brands.map((b) => h('option', { value: b, selected: b === state.brand }, b))))) : null;
     const figmaConfigured = !!state.figmaInfo?.configured;
-    const figmaRefresh = canEdit() && figmaConfigured
-      ? h('button', { class: 'btn ghost tk-figma-refresh', title: 'Read the Figma file again now', onclick: refreshFigma, disabled: state.figmaBusy }, state.figmaBusy ? 'Refreshing…' : 'Refresh Figma') : null;
-    const figmaSync = canEdit() && figmaConfigured
-      ? h('button', { class: 'btn ghost tk-figma-sync', title: 'Ask the agent to write figma.tokens.file from Figma through the Figma MCP', onclick: syncFromFigma, disabled: !!state.syncTask }, state.syncTask ? 'Sync task sent' : 'Sync from Figma (via agent)') : null;
+    // Figma's actions live in one menu on the Figma chip, so the toolbar stays one row.
+    let figmaMenu = null;
+    if (canEdit() && figmaConfigured) {
+      figmaMenu = menu({ title: `Figma${state.figma?.file ? ': ' + state.figma.file : ''}${state.figma?.stale ? ' (cached; Figma could not be reached)' : ''}`, class: 'tk-figma-menu', items: [
+        { value: 'refresh', label: state.figmaBusy ? 'Refreshing…' : 'Refresh from Figma', detail: 'Read the file again now' },
+        { value: 'sync', label: state.syncTask ? 'Sync task sent' : 'Sync from Figma (via agent)', detail: 'The agent writes the token file through the Figma MCP' },
+      ], value: 'figma', onPick: (v) => { if (v === 'refresh' && !state.figmaBusy) refreshFigma(); if (v === 'sync' && !state.syncTask) syncFromFigma(); } });
+      figmaMenu.querySelector('.fs-menu-cur').textContent = state.figmaBusy ? 'Figma · refreshing…' : 'Figma';
+    }
     const sendDriftBtn = canEdit() && state.figma?.drift?.length
       ? h('button', { class: 'btn tk-figma-drift', title: `${new Set(state.figma.drift.map((d) => d.path)).size} tokens differ from Figma`, onclick: sendDrift, disabled: !!state.figmaTask }, state.figmaTask ? 'Drift sent' : 'Send drift to agent') : null;
     head.replaceChildren(
       h('div', { class: 'tk-title' }, h('div', { class: 'tk-title-row' }, h('h1', null, 'Tokens'),
-        state.figma ? h('span', { class: 'tk-figma-chip', title: `Source: ${state.figma.file}${state.figma.stale ? ' (cached; Figma could not be reached)' : ''}` }, 'Figma') : null,
+        figmaMenu || (state.figma ? h('span', { class: 'tk-figma-chip', title: `Source: ${state.figma.file}${state.figma.stale ? ' (cached; Figma could not be reached)' : ''}` }, 'Figma') : null),
         brandSwitch),
         h('p', { class: 'muted', title: sources.join('\n') }, state.loading ? 'Reading tokens…'
           : `${state.tokens.length} tokens${state.brands.length > 1 ? ` · ${state.brands.length} brands` : ''}${state.modes.length ? ` · ${state.modes.length > 2 ? state.modes.length + ' themes' : state.modes.join(' / ')}` : ''} · ${summary(sources)}${!state.liveRead ? ' · reading the app’s CSS…' : ''}`)),
       h('div', { class: 'tk-tools' }, h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), seg, scan,
-        figmaRefresh, figmaSync, sendDriftBtn,
+        sendDriftBtn,
         canEdit() ? h('button', { class: 'btn primary tk-new', onclick: () => { state.editing = 'new'; paintDetail(true); } }, h('span', { html: PLUS, 'aria-hidden': 'true' }), 'New token') : null));
     if (document.activeElement?.classList?.contains('tk-search')) { const s = head.querySelector('.tk-search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
   }
