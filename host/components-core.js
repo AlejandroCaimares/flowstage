@@ -23,7 +23,10 @@ export function readStoryIndex(index) {
     // parameters.design.url is the Storybook designs-addon convention; a figma field is the same link, written plainly.
     const figma = storyFigmaReference(entry);
     return [{ id: 'storybook:' + id, storyId: id, group: title, title: [entry.name, entry.story].find((name) => typeof name === 'string' && name) || id,
-      device: COMPONENT_DEVICE.id, controls: argsToTweaks(entry.args, entry.argTypes), ...(figma && { figma })}];
+      device: COMPONENT_DEVICE.id, controls: argsToTweaks(entry.args, entry.argTypes),
+      ...(object(entry.args) && { args: entry.args }),
+      ...(typeof entry.importPath === 'string' && entry.importPath && { importPath: entry.importPath }),
+      ...(figma && { figma }) }];
   });
 }
 
@@ -130,12 +133,57 @@ export function checkComponentsConfig(config) {
   return errors;
 }
 
-export function preparedStory(data) {
+export function preparedStory(data, { allowCurrentArgs = true } = {}) {
   if (typeof data === 'string') {
     try { data = JSON.parse(data); } catch { return null; }
   }
   if (data?.key !== 'storybook-channel' || data.event?.type !== 'storyPrepared') return null;
   const story = data.event.args?.[0];
   if (typeof story?.id !== 'string') return null;
-  return { id: story.id, controls: argsToTweaks(story.initialArgs || story.args, story.argTypes) };
+  const args = object(story.initialArgs) ? story.initialArgs : allowCurrentArgs ? story.args : null;
+  if (!object(args)) return null;
+  return { id: story.id, args, controls: argsToTweaks(args, story.argTypes) };
+}
+
+function sameArg(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((value, i) => sameArg(value, b[i]));
+  if (!object(a) || !object(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameArg(a[key], b[key]));
+}
+
+export function diffStoryArgs(saved, edited) {
+  return [...new Set([...Object.keys(saved), ...Object.keys(edited)])].flatMap((name) => {
+    const before = Object.hasOwn(saved, name) ? saved[name] : undefined;
+    const after = Object.hasOwn(edited, name) ? edited[name] : undefined;
+    if (Object.hasOwn(saved, name) === Object.hasOwn(edited, name) && sameArg(before, after)) return [];
+    return [{ name, before, after }];
+  });
+}
+
+export function formatStoryArgChange({ name, before, after }) {
+  const format = (value) => value === undefined ? '(not set)' : JSON.stringify(value);
+  return `${name}: ${format(before)} → ${format(after)}`;
+}
+
+export function storyArgsTaskText(story, changes, { newStory = false, storybook } = {}) {
+  const identity = `${story.group} / ${story.title} (id: ${story.storyId})`;
+  const instruction = newStory
+    ? 'Add a new named story export in the same *.stories.* source file. Use a descriptive, unused export name, start from the existing story, and apply the changes to the new story’s args. Keep the existing story intact.'
+    : 'Update the existing story’s args in its *.stories.* source file.';
+  const location = storybook
+    ? `Use the Storybook MCP${storybook.server ? ` (server ${JSON.stringify(storybook.server)})` : ''} to find the story file and check the story renders after the change.`
+    : 'Find the story file by its importPath.' + (story.importPath ? '' : ' If the index omits it, use the story title and id to locate the source.');
+  return [
+    `Story: ${identity}`,
+    ...(story.importPath ? [`importPath: ${story.importPath}`] : []),
+    '',
+    instruction,
+    location,
+    '',
+    ...changes.map((change) => '- ' + formatStoryArgChange(change)),
+    '',
+    'Rebuild Storybook (or tell the owner to) so Flowstage reads the new args.',
+  ].join('\n');
 }

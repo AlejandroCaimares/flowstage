@@ -1901,6 +1901,10 @@ html[data-app-theme="dark"] .tk-icon-art img, html[data-app-theme="dark"] .tk-ic
 .cp-card-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; min-height: 38px; }
 .cp-card-head .fs-menu-btn { padding: 3px 6px; border: 0; min-height: 24px; }
 .cp-card-head .fs-menu-chev { display: none; }
+.cp-story-sync { border-top: 1px solid var(--line); padding: 8px; }
+.cp-story-sync [hidden] { display: none; }
+.cp-arg-changes { list-style: none; padding: 0; margin: 6px 0; font-size: 12px; overflow-wrap: anywhere; }
+.cp-story-sync-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .cp-usage { flex: none; height: 19px; padding: 0 7px; border: 0; border-radius: 999px; background: var(--accent-bg); color: var(--accent);
   font-family: inherit; font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .cp-usage:hover { background: color-mix(in srgb, var(--accent) 20%, var(--bg)); }

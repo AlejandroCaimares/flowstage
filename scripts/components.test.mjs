@@ -3,7 +3,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { argsToTweaks, checkComponentsConfig, galleryStories, groupStories, preparedStory, readStoryIndex, storybookBase, storyUrl } from '../host/components-core.js';
+import { argsToTweaks, checkComponentsConfig, diffStoryArgs, galleryStories, groupStories, preparedStory, readStoryIndex, storyArgsTaskText, storybookBase, storyUrl } from '../host/components-core.js';
+import { componentCatalog } from '../host/components-data.js';
 import { readStorybook, storybookFile } from '../bin/components.mjs';
 import { addPage } from '../host/pages-core.js';
 
@@ -15,17 +16,19 @@ test('modern Storybook index groups stories by title and skips docs', async () =
   assert.deepEqual([...groups.keys()], ['Actions / Button', 'Feedback / Order status']);
   assert.deepEqual(groups.get('Actions / Button').map(({ title }) => title), ['Primary', 'Quiet']);
   assert.equal(stories[0].id, 'storybook:actions-button--primary');
+  assert.equal(stories[0].args.label, 'Order a latte');
   assert.equal(readStoryIndex(JSON.parse(await fs.readFile(fixture('storybook-60')))).length, 60);
 });
 
 test('older indexes use the same story shape and skip docs-only entries', () => {
   const stories = readStoryIndex({ v: 3, stories: {
-    'button--primary': { kind: 'Button', story: 'Primary', args: { disabled: false } },
+    'button--primary': { kind: 'Button', story: 'Primary', importPath: './Button.stories.js', args: { disabled: false } },
     'button--docs': { title: 'Button', name: 'Docs', parameters: { docsOnly: true } },
   } });
   assert.equal(stories.length, 1);
   assert.equal(stories[0].title, 'Primary');
   assert.equal(stories[0].group, 'Button');
+  assert.equal(stories[0].importPath, './Button.stories.js');
   assert.equal(stories[0].controls[0].type, 'toggle');
 });
 
@@ -52,8 +55,72 @@ test('preview channels use initial args and ignore unrelated messages', () => {
   const data = { key: 'storybook-channel', event: { type: 'storyPrepared', args: [{ id: 'button--primary',
     initialArgs: { disabled: false }, args: { disabled: true } }] } };
   assert.equal(preparedStory(JSON.stringify(data)).controls[0].default, false);
+  assert.deepEqual(preparedStory(data, { allowCurrentArgs: false }).args, { disabled: false });
+  delete data.event.args[0].initialArgs;
+  assert.deepEqual(preparedStory(data).args, { disabled: true });
+  assert.equal(preparedStory(data, { allowCurrentArgs: false }), null);
   assert.equal(preparedStory('bad json'), null);
   assert.equal(preparedStory({ ...data, key: 'other' }), null);
+});
+
+test('story arg diffs return no changes for equal args, including nested objects and arrays', () => {
+  assert.deepEqual(diffStoryArgs({ disabled: false }, { disabled: false }), []);
+  assert.deepEqual(diffStoryArgs(
+    { config: { rows: [{ label: 'A', size: 2 }], active: false } },
+    { config: { active: false, rows: [{ size: 2, label: 'A' }] } },
+  ), []);
+  assert.deepEqual(diffStoryArgs({ config: [1, 2] }, { config: [2, 1] }),
+    [{ name: 'config', before: [1, 2], after: [2, 1] }]);
+});
+
+test('story arg diffs include changed, added and removed args', () => {
+  assert.deepEqual(diffStoryArgs({ count: 1, obsolete: false }, { count: 2, extra: null }), [
+    { name: 'count', before: 1, after: 2 },
+    { name: 'obsolete', before: false, after: undefined },
+    { name: 'extra', before: undefined, after: null },
+  ]);
+});
+
+test('catalog diffs overrides against saved index or prepared args and resets one story', () => {
+  const catalog = componentCatalog({});
+  const [story, other] = readStoryIndex({ entries: {
+    first: { title: 'Button', args: { disabled: false, label: 'Save' } },
+    second: { title: 'Button', args: { label: 'Open' } },
+  } });
+  catalog.set(story.id, { disabled: true });
+  catalog.set(other.id, { label: 'Close' });
+  assert.deepEqual(catalog.changes(story), [{ name: 'disabled', before: false, after: true }]);
+  catalog.prepared(story, { args: { disabled: true, label: 'Save' }, controls: [] });
+  assert.deepEqual(catalog.changes(story), []);
+  catalog.set(story.id, {});
+  catalog.invalidate();
+  assert.deepEqual(catalog.values(story.id), {});
+  assert.deepEqual(catalog.changes(story), []);
+  assert.deepEqual(catalog.changes(other), [{ name: 'label', before: 'Open', after: 'Close' }]);
+});
+
+test('story task text locates the story, describes the requested change and asks for a rebuild', () => {
+  const story = { group: 'Actions / Button', title: 'Primary', storyId: 'actions-button--primary', importPath: './Button.stories.ts' };
+  const changes = diffStoryArgs({ label: 'Order', count: 1 }, { label: 'Pay', disabled: true });
+  const update = storyArgsTaskText(story, changes);
+  assert.match(update, /Actions \/ Button \/ Primary \(id: actions-button--primary\)/);
+  assert.ok(update.includes('importPath: ./Button.stories.ts'));
+  assert.ok(update.includes('Find the story file by its importPath.'));
+  assert.ok(update.includes('Update the existing story’s args in its *.stories.* source file.'));
+  assert.ok(update.includes('label: "Order" → "Pay"'));
+  assert.ok(update.includes('count: 1 → (not set)'));
+  assert.ok(update.includes('disabled: (not set) → true'));
+  const add = storyArgsTaskText(story, changes, { newStory: true, storybook: { server: 'storybook-local' } });
+  assert.ok(add.includes('Add a new named story export'));
+  assert.ok(add.includes('Keep the existing story intact.'));
+  assert.ok(add.includes('Use the Storybook MCP (server "storybook-local") to find the story file and check the story renders after the change.'));
+  const withoutPath = storyArgsTaskText({ ...story, importPath: undefined }, changes, { newStory: true });
+  assert.ok(withoutPath.includes('Add a new named story export'));
+  assert.ok(withoutPath.includes('use the story title and id to locate the source'));
+  assert.doesNotMatch(withoutPath, /importPath:|Storybook MCP/);
+  for (const task of [update, add]) {
+    assert.ok(task.endsWith('Rebuild Storybook (or tell the owner to) so Flowstage reads the new args.'));
+  }
 });
 
 test('story URL retains the deployment subpath and restricts arg overrides', () => {

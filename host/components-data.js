@@ -1,4 +1,4 @@
-import { argsToTweaks, componentUrl, galleryStories } from './components-core.js';
+import { argsToTweaks, componentUrl, diffStoryArgs, galleryStories } from './components-core.js';
 
 export function componentCatalog(ctx) {
   let pending;
@@ -22,14 +22,24 @@ export function componentCatalog(ctx) {
     },
     invalidate() { pending = null; api.data = null; runtime.clear(); },
     story(id) { return api.data?.stories?.find((story) => story.id === id); },
-    controls(story) { return runtime.get(story.id) ?? story.controls; },
-    prepared(story, controls) {
-      if (!controls.length || JSON.stringify(runtime.get(story.id)) === JSON.stringify(controls)) return false;
-      runtime.set(story.id, controls);
+    controls(story) { return runtime.get(story.id)?.controls ?? story.controls; },
+    prepared(story, { args, controls }) {
+      const previous = runtime.get(story.id);
+      if (previous && !diffStoryArgs(previous.args, args).length &&
+          JSON.stringify(previous.controls) === JSON.stringify(controls)) return false;
+      runtime.set(story.id, { args, controls });
       return true;
     },
+    changes(story) {
+      const edits = values.get(story.id);
+      const saved = runtime.get(story.id)?.args ?? story.args;
+      return edits && saved ? diffStoryArgs(saved, { ...saved, ...edits }) : [];
+    },
     values(id) { return values.get(id) || {}; },
-    set(id, next) { values.set(id, next); },
+    set(id, next) {
+      if (Object.keys(next).length) values.set(id, next);
+      else values.delete(id);
+    },
     url(story, device, overrides, settings = ctx.prefs, capture = false) {
       const base = new URL(api.data?.base || '.', document.baseURI);
       const known = api.controls(story);

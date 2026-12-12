@@ -1,6 +1,6 @@
 import { canvasFrames } from './canvas-frames.js';
 import { newId } from './comments-core.js';
-import { canSetStoryArg, COMPONENT_BRIDGE, groupStories, preparedStory } from './components-core.js';
+import { canSetStoryArg, COMPONENT_BRIDGE, formatStoryArgChange, groupStories, preparedStory, storyArgsTaskText } from './components-core.js';
 import { compareHash } from './compare-core.js';
 import { createFrame } from './frame.js';
 import { gridHash } from './grid-core.js';
@@ -23,6 +23,8 @@ export function createComponentsView(ctx, { pageId }) {
 
   let cards = [], selected = null, scheduler, generation = 0, active = false, currentPage;
   let focusId, data, sending = false, usageUnsub = null;
+  const storyTasks = new Map();
+  const canSendStoryTask = () => !ctx.static && !ctx.guest;
   const resize = new ResizeObserver(() => scheduler?.schedule());
   const anchor = (screen) => ({ view: 'canvas', page: pageId(), screen });
   const setSelection = (card) => {
@@ -40,9 +42,15 @@ export function createComponentsView(ctx, { pageId }) {
 
   function onMessage(event) {
     const card = cards.find((c) => c.frame.iframe?.isConnected && c.frame.iframe.contentWindow === event.source);
-    if (!card?.screen.storyId || !card.frame.url || new URL(card.frame.url).origin !== event.origin) return;
-    const story = preparedStory(event.data);
-    if (story?.id === card.screen.storyId && catalog.prepared(card.screen, story.controls) && selected === card) ctx.tweaksPanel?.refresh();
+    if (!card?.screen.storyId || !card.frame.url) return;
+    const url = new URL(card.frame.url);
+    if (url.origin !== event.origin) return;
+    const story = preparedStory(event.data, { allowCurrentArgs: !url.searchParams.has('args') });
+    if (story?.id === card.screen.storyId && catalog.prepared(card.screen, story)) {
+      if (catalog.url(card.screen, card.frame.device) !== card.frame.url) scheduler?.refresh(card);
+      paintStorySync(card);
+      if (selected === card) ctx.tweaksPanel?.refresh();
+    }
   }
 
   function cardOf(screen) {
@@ -91,12 +99,82 @@ export function createComponentsView(ctx, { pageId }) {
     ], value: 'actions', onPick: (value) => action(value, card) });
     actions.querySelector('.fs-menu-cur').textContent = '⋯';
     actions.setAttribute('aria-label', 'Story actions');
+    const sync = screen.storyId ? storySyncControls(screen) : null;
     const cardEl = h('article', { class: 'cp-card', 'data-story': screen.id },
-      h('div', { class: 'cp-card-head' }, name, usage, openFigma, signoff, actions), body, bridge);
-    const card = { el: cardEl, name, usage, bridge, signoff, designLayer, screen, frame: f, pic, frameBox, figmaFig, figmaImg };
+      h('div', { class: 'cp-card-head' }, name, usage, openFigma, signoff, actions), body, bridge, sync?.el);
+    const card = { el: cardEl, name, usage, bridge, signoff, designLayer, screen, frame: f, pic, frameBox, figmaFig, figmaImg, sync };
     frameBox.addEventListener('pointerdown', () => setSelection(card), true);
     if (screen.figmaNodeId) void loadFigmaPicture(card);
+    paintStorySync(card);
     return card;
+  }
+
+  function storySyncControls(screen) {
+    const badge = h('span', { class: 'tk-badge tk-differs' }, 'Changed here');
+    const list = h('ul', { class: 'cp-arg-changes', 'aria-label': 'Storybook to Flowstage arg changes' });
+    const save = canSendStoryTask() ? menu({ class: 'btn', title: 'Save to story file', items: [
+      { value: 'update', label: 'Save to story file' },
+      { value: 'new', label: 'Save as new story' },
+    ], onPick: (value) => void sendStoryTask(screen, value === 'new') }) : null;
+    const reset = h('button', { class: 'btn ghost', type: 'button', 'data-fs': 'story-reset',
+      onclick: () => {
+        const card = lookup(screen.id);
+        if (!card) return;
+        setStoryValues(card, {});
+        if (selected === card) ctx.tweaksPanel?.refresh();
+      } }, 'Reset to Storybook');
+    save?.setAttribute('data-fs', 'story-save');
+    const el = h('div', { class: 'cp-story-sync', hidden: true }, badge, list,
+      h('div', { class: 'cp-story-sync-actions' }, save, reset));
+    return { el, badge, list, save, reset };
+  }
+
+  function paintStorySync(card) {
+    const sync = card?.sync;
+    if (!sync) return;
+    const changes = catalog.changes(card.screen);
+    const task = storyTasks.get(card.screen.id);
+    sync.el.hidden = !changes.length && !task;
+    sync.badge.hidden = sync.list.hidden = sync.reset.hidden = !changes.length;
+    sync.list.replaceChildren(...changes.map((change) => h('li', null, formatStoryArgChange(change))));
+    if (sync.save) {
+      sync.save.disabled = !!task;
+      sync.save.querySelector('.fs-menu-cur').textContent = task === 'sent' ? 'Sent to agent' : task === 'sending' ? 'Sending…' : 'Save to story file';
+      sync.save.title = sync.save.textContent;
+    }
+  }
+
+  function setStoryValues(card, next) {
+    // New edits after a send are a new change set: the save button comes back.
+    if (storyTasks.get(card.screen.id) === 'sent') storyTasks.delete(card.screen.id);
+    catalog.set(card.screen.id, next);
+    scheduler.refresh(card);
+    scheduler.invalidatePicture(card);
+    paintStorySync(card);
+  }
+
+  async function sendStoryTask(screen, newStory) {
+    if (!canSendStoryTask() || storyTasks.has(screen.id)) return;
+    const changes = catalog.changes(screen);
+    if (!changes.length) return;
+    const author = ctx.comments.author() || null, at = new Date().toISOString();
+    const comment = {
+      id: newId(), anchor: anchor(screen.id), author, created: at,
+      text: storyArgsTaskText(screen, changes, { newStory, storybook: data.mcp?.storybook }),
+      context: { kind: 'components', request: newStory ? 'new-story' : 'update-story', storyId: screen.storyId },
+      task: { to: 'agent' },
+    };
+    storyTasks.set(screen.id, 'sending');
+    paintStorySync(lookup(screen.id));
+    const ok = await ctx.comments.apply([{ op: 'add', comment }, { op: 'send', id: comment.id, to: 'agent', by: author, at }]);
+    if (ok) {
+      storyTasks.set(screen.id, 'sent');
+      ctx.comments.sentToast?.(1, 'Story changes sent', ctx.mp?.listening?.() || []);
+    } else {
+      storyTasks.delete(screen.id);
+      ctx.toast('Could not send the story task.', 'error');
+    }
+    paintStorySync(lookup(screen.id));
   }
 
   /** The Figma render is a cache-backed local picture; without one the story keeps its full width. */
@@ -332,11 +410,7 @@ export function createComponentsView(ctx, { pageId }) {
     tweaks() {
       if (!active || !selected) return null;
       const card = selected;
-      const set = (next) => {
-        catalog.set(card.screen.id, next);
-        scheduler.refresh(card);
-        scheduler.invalidatePicture(card);
-      };
+      const set = (next) => setStoryValues(card, next);
       const controls = catalog.controls(card.screen);
       return { title: card.screen.title, controls, values: values(card), reset: () => set({}),
         set(key, value) {

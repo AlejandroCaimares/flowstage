@@ -593,7 +593,7 @@ async function dev(args) {
         const data = await components.catalog({ refresh: u.searchParams.has('refresh') });
         if (data.stories?.length) data.stories = await figma.stories(data.stories).catch(() => data.stories);
         data.figma = figma.info();
-        data.mcp = mcp.routes();
+        data.mcp = mcp.routes({ refresh: u.searchParams.has('refresh') });
         res.writeHead(data.error ? 503 : 200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(data));
       }
@@ -1925,7 +1925,8 @@ function describeContext(x) {
     return lines;
   }
   if (k.kind === 'components') {
-    lines.push(['components', 'Add a components gallery route to the app and configure it in flowstage.json. See docs/manifest.md#components.']);
+    if (k.request === 'gallery') lines.push(['components', 'Add a components gallery route to the app and configure it in flowstage.json. See docs/manifest.md#components.']);
+    return lines;
   }
   if (k.kind === 'tokens') {
     if (k.figmaSync) {
