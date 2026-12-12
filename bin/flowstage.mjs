@@ -10,6 +10,8 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { findRoutes, saveFoundScreens } from './routes.mjs';
+import { authPath, resolveRoute } from '../host/routes-path-core.js';
 import { importFolder, importGit } from './import.mjs';
 import { gitRemote, installArgs, projectCommands, runCommand, splitCommand } from './git-import-core.mjs';
 import { createInterface } from 'node:readline/promises';
@@ -68,7 +70,7 @@ function parseArgs(argv) {
     if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split('=');
       if (v !== undefined) out[k] = a.slice(a.indexOf('=') + 1);
-      else if (['dry-run', 'json', 'yes', 'ignore-scripts'].includes(k)) out[k] = true;
+      else if (['dry-run', 'json', 'yes', 'ignore-scripts', 'write'].includes(k)) out[k] = true;
       else if (argv[i + 1] && !argv[i + 1].startsWith('--')) out[k] = argv[++i];
       else out[k] = true;
     } else out._.push(a);
@@ -407,6 +409,46 @@ async function dev(args) {
         let same = false;
         try { const o = new URL(req.headers.origin).host; same = o === req.headers.host || o === String(req.headers['x-forwarded-host'] || '').split(',')[0].trim(); } catch {} // a tunnel may forward its public host
         if (!same) { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Cross-site request refused.'); }
+      }
+      if (p === '/__fs/screens/find' || p === '/__fs/screens/preview') {
+        const reply = (code, body) => {
+          res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+          return res.end(JSON.stringify(body));
+        };
+        if (!local) return reply(403, { error: 'Available on this machine only.' });
+        const m = await readManifest(dir);
+        if (p.endsWith('/find')) {
+          if (req.method === 'GET') return reply(200, findRoutes(dir, m));
+          if (req.method !== 'POST') return reply(405, { error: 'Use GET or POST.' });
+          try {
+            const body = JSON.parse(await readBody(req, 128 * 1024));
+            return reply(200, saveFoundScreens(dir, body.screens, body.flows || [], checkManifest));
+          } catch (error) { return reply(400, { error: error.message }); }
+        }
+        if (req.method !== 'GET') return reply(405, { error: 'Use GET.' });
+        if (!shooter) return reply(503, { error: 'Chrome is required to preview a route.' });
+        try {
+          const { routes } = findRoutes(dir, m);
+          const route = routes.find(({ pattern }) => pattern === u.searchParams.get('route'));
+          const candidate = route && resolveRoute(route.pattern, JSON.parse(u.searchParams.get('values') || '{}'));
+          if (!candidate) return reply(400, { error: 'Fill in each required parameter.' });
+          if (appUrl) {
+            try {
+              const target = new URL(candidate, appUrl);
+              const probe = await fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(2000) });
+              const location = probe.headers.get('location');
+              await probe.body?.cancel();
+              if (location && authPath(new URL(location, target).pathname) && !authPath(candidate)) {
+                return reply(409, { signIn: true });
+              }
+            } catch {}
+          }
+          const screen = { id: 'found-route', path: candidate, candidate };
+          const file = await shooter.get(screen, u.searchParams.get('theme') === 'dark' ? 'dark' : 'light', {});
+          return sendFile(res, file);
+        } catch (error) {
+          return error.signIn ? reply(409, { signIn: true }) : reply(500, { error: 'The app did not produce a preview.' });
+        }
       }
       if (gate(req, res, u)) return;
       if (!local) {
@@ -1385,6 +1427,25 @@ async function importCmd(args) {
   }
 }
 
+async function screensCmd(args) {
+  if (args._[1] !== 'find') throw new Error('Use flowstage screens find [dir] [--json] [--write].');
+  const dir = path.resolve(args._[2] || '.');
+  const result = findRoutes(dir, await readManifest(dir));
+  let saved;
+  if (args.write) {
+    const screens = result.routes.filter((route) => route.path && !route.added)
+      .map((route) => ({ pattern: route.pattern, values: route.samples }));
+    saved = saveFoundScreens(dir, screens, result.flows.map((_, index) => index), checkManifest);
+  }
+  if (args.json) console.log(JSON.stringify({ ...result, ...(saved && { saved }) }, null, 2));
+  else {
+    for (const route of result.routes) console.log(route.pattern + (route.added ? ' (already added)' : route.path ? '' : ' (needs sample parameters)'));
+    if (!result.routes.length) console.log('No routes found.');
+    result.flows.forEach((steps) => console.log('Suggested: ' + steps.join(' → ')));
+    if (saved) console.log(`Added ${saved.added.length} screens and ${saved.flowsAdded} flows.`);
+  }
+}
+
 // ---------- shot ----------
 
 /**
@@ -2266,6 +2327,7 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       Open on device (top right in the browser) switches the network on later and shows a QR code for a phone.
   flowstage import <folder> [--dry-run] [--json] [--app <path>] [--port N]
   flowstage import <git-url> [--into <dir>] [--branch <name>]
+  flowstage screens find [dir] [--json] [--write]
   flowstage trust <project>
   flowstage install <project> [--yes] [--ignore-scripts]
   flowstage init [dir] [--stack html|react|<other>] [--name "My app"] [--design-system]
@@ -2355,6 +2417,6 @@ async function componentsCmdRun(a) {
   const { launchChrome, connect, firstPage } = await import('./cdp.mjs');
   return componentsCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage });
 }
-const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, import: importCmd, trust: trustCmd, install: installCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
+const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, import: importCmd, trust: trustCmd, install: installCmd, screens: screensCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(e.exitCode || 1); });

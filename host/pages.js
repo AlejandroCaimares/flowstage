@@ -1,3 +1,4 @@
+import { openFindScreens } from './find-screens.js';
 import { h } from './util.js';
 import { confirmVariationCancellation } from './variations.js';
 import { pendingVariation } from './variations-core.js';
@@ -371,7 +372,11 @@ export function createPages(ctx, opts) {
       list.append(row(board, page));
     }
     const top = panel.querySelector('.cv-page-list')?.scrollTop || 0;
-    panel.replaceChildren(h('header', null, h('b', null, 'Pages'), h('div', { class: 'grow' }), add), list);
+    const find = !ctx.static && !ctx.guest && !ctx.present && !ctx.manifest.type && h('button', {
+      class: 'btn', onclick: () => openFindScreens(ctx),
+    }, 'Find screens');
+    panel.replaceChildren(h('header', null, h('b', null, 'Pages'), h('div', { class: 'grow' }), add), list,
+      find && h('div', { class: 'fs-find-action' }, find) || document.createDocumentFragment());
     list.scrollTop = top;
     const pick = menu({ title: 'Switch page', class: 'cv-page-switcher', value: active,
       items: pages.map((p) => ({ value: p.id, label: p.name, group: p.archived ? 'Archive' : undefined, detail: STATUS[p.iteration?.status] })),

@@ -2061,3 +2061,14 @@ html[data-app-theme="dark"] .tk-sync { color-scheme: dark; }
   .tk-sync-row .tk-pick { grid-column: 1 / -1; }
 }
 .tk-sync-sent { font-size: 12px; justify-self: end; padding-right: 4px; }
+
+/* Canvas route review */
+.fs-find-action { padding: 6px 8px; }
+.fs-find-screens { width: min(640px, calc(100vw - 40px)); }
+.fs-found-list { max-height: 45vh; overflow: auto; }
+.fs-found-row { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.fs-found-header, .fs-found-header label, .fs-found-param { display: flex; align-items: center; gap: 8px; }
+.fs-found-header label { flex: 1; }
+.fs-found-param { justify-content: space-between; margin-top: 6px; }
+.fs-found-preview img { display: block; max-width: 100%; max-height: 220px; margin-top: 8px; }
+.fs-found-flows label { display: flex; align-items: center; gap: 8px; margin: 5px 0; }

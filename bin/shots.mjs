@@ -36,9 +36,10 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     await current?.close();
   }
 
-  async function capture(screenId, theme, tweaks, over, file, device, version = generation) {
+  async function capture(screenId, theme, tweaks, over, file, device, version = generation, candidate) {
     const b = await launch();
     const query = new URLSearchParams({ screen: screenId, theme, tweaks: JSON.stringify(tweaks || {}) });
+    if (candidate) query.set('candidate', candidate);
     if (over) query.set('over', JSON.stringify(over));
     if (device) {
       query.set('device', device);
@@ -60,6 +61,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       }
       if (!cap || !cap.ready) throw new Error(`timed out taking a picture of "${screenId}"`);
       if (cap.error) throw new Error(cap.error);
+      if (cap.signIn) throw Object.assign(new Error('This route needs sign-in.'), { signIn: true });
       const s = await send('Page.captureScreenshot', { format: 'png', clip: { x: cap.rect.x, y: cap.rect.y, width: cap.rect.w, height: cap.rect.h, scale: 1 } });
       if (!s.result?.data) throw new Error(s.error?.message || 'Chrome returned no screenshot');
       if (version !== generation) throw new Error('Canvas pictures were cleared');
@@ -87,7 +89,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       clearTimeout(idle);
       const job = queue.shift();
       running++;
-      capture(job.id, job.theme, job.tweaks, job.over, job.file, job.device, job.generation)
+      capture(job.id, job.theme, job.tweaks, job.over, job.file, job.device, job.generation, job.candidate)
         .then(() => job.resolve(job.file), job.reject)
         .finally(() => {
           running--;
@@ -104,7 +106,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     const file = path.join(cacheDir, `${screen.id.replace(/[^\w-]/g, '_')}-${key}.png`);
     if (fs.existsSync(file)) return Promise.resolve(file);
     if (jobs.has(key)) return jobs.get(key);
-    const pr = new Promise((resolve, reject) => queue.push({ id: screen.id, theme, tweaks, over, device, file, resolve, reject, generation }));
+    const pr = new Promise((resolve, reject) => queue.push({ id: screen.id, theme, tweaks, over, device, file, resolve, reject, generation, candidate: screen.candidate }));
     jobs.set(key, pr);
     pr.catch(() => {}).finally(() => { if (jobs.get(key) === pr) jobs.delete(key); });
     pump();
