@@ -487,3 +487,16 @@ Connect a Figma file for Figma-sourced tokens and Figma links on stories. Everyt
 **Stories.** A Storybook story with `parameters.design.url` (the designs addon), a `figma` field in its index entry, an entry in `figma.components`, or a Code Connect link (`*.figma.tsx`, read through `figma.config.json`) gets **Open in Figma**. Its card also shows the Figma render beside the live story; that uses the REST images API and is cached in the same folder. **Compare with Figma** opens Compare with the story and its render, so Onion and Swipe show the difference. Without a token the link and Code Connect still work; the picture waits for one.
 
 **Commands.** `flowstage figma login | logout | status | pull | sync [dir]`.
+
+## mcp
+
+Which MCP server the agent should use when the owner sends a sync between code and Figma or Storybook. Usually you leave it out: Flowstage reads server **names** (never env, headers or tokens) from the project's `.mcp.json`, `~/.claude.json`, `~/.cursor/mcp.json` and `~/.codex/config.toml`, and prefers the Figma Console MCP over Figma's own MCP when both are there.
+
+```json
+"mcp": { "figma": "figma-console", "storybook": "storybook" }
+```
+
+- `figma`: `"figma-console"`, `"figma"`, or `false` (never name a Figma MCP in tasks).
+- `storybook`: `"storybook"` or `false`.
+
+On the Tokens page, **Code ↔ Figma** lists every difference; pick *Use code* or *Use Figma* per token and theme (or for all at once), then **Send to agent**. Figma-side changes name the chosen MCP's tools; code-side changes edit the token files.

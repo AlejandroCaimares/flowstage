@@ -147,7 +147,7 @@ function figmaToolText(route) {
  * One task for the owner's picks. `rows` are drift rows; `picks` maps driftRowId → 'code' | 'figma' (others skipped).
  * Returns null when nothing was picked.
  */
-export function syncTaskText(rows, picks, { file = null, route = null } = {}) {
+export function syncTaskText(rows, picks, { file = null, route = null, source = null, modes = null } = {}) {
   const chosen = (Array.isArray(rows) ? rows : []).map((row) => ({ row, dir: picks instanceof Map ? picks.get(driftRowId(row)) : picks?.[driftRowId(row)] }))
     .filter((x) => SYNC_DIRECTIONS.includes(x.dir));
   if (!chosen.length) return null;
@@ -157,6 +157,9 @@ export function syncTaskText(rows, picks, { file = null, route = null } = {}) {
   const out = [`Sync ${tokens} design ${tokens === 1 ? 'token' : 'tokens'} between code and Figma${file ? ` (${file})` : ''}. The owner chose the direction for each one; follow it exactly.`];
   if (toFigma.length) {
     out.push('', `Update Figma to match code (${toFigma.length}):`, ...toFigma.map((x) => `- ${x.row.path}: ${driftAction(x.row, 'code')}`), figmaToolText(route));
+    const pairs = isObj(modes) ? Object.entries(modes).filter(([, theme]) => typeof theme === 'string' && toFigma.some((x) => x.row.mode === theme)) : [];
+    if (pairs.length) out.push(`Themes are Figma modes: ${pairs.map(([fig, theme]) => `${theme} = "${fig}"`).join(', ')}.`);
+    if (source === 'file' && file) out.push(`Flowstage reads Figma from the export ${file}: after changing Figma, write the same values into that file (or export it again) so the drift clears.`);
   }
   if (toCode.length) {
     out.push('', `Update code to match Figma (${toCode.length}):`, ...toCode.map((x) => `- ${x.row.path}: ${driftAction(x.row, 'figma')}`),
@@ -164,4 +167,21 @@ export function syncTaskText(rows, picks, { file = null, route = null } = {}) {
   }
   out.push('', 'Then run `flowstage check` and reload the Tokens page: every row above should be gone from Drift.');
   return out.join('\n');
+}
+
+/** Button words for a row's two directions: differing values pick a side; one-sided tokens add or remove. */
+export function pickLabels(row) {
+  if (row?.status === 'code-only') return { code: 'Add to Figma', figma: 'Remove from code' };
+  if (row?.status === 'figma-only') return { code: 'Remove from Figma', figma: 'Add to code' };
+  return { code: 'Use code', figma: 'Use Figma' };
+}
+
+/** "2 to Figma · 3 to code" for the picks among `rows`. */
+export function pickSummary(rows, picks) {
+  let toFigma = 0, toCode = 0;
+  for (const row of rows || []) {
+    const d = picks instanceof Map ? picks.get(driftRowId(row)) : picks?.[driftRowId(row)];
+    if (d === 'code') toFigma++; else if (d === 'figma') toCode++;
+  }
+  return { toFigma, toCode, total: toFigma + toCode, text: [toFigma && `${toFigma} to Figma`, toCode && `${toCode} to code`].filter(Boolean).join(' · ') || 'Nothing picked' };
 }

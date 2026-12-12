@@ -11,7 +11,9 @@ import { createFrame } from './frame.js';
 import { TOKEN_SECTIONS, applyTokenEdits, blurCss, buildModel, collectionsOf, contrast, effectKind, groupEffects, groupTokens, shadowLayers, lengthPx, liveTokenFiles, matchLive, sameValue, shadowCss, tokenSection, tokenTaskText, typographyCss, upsertTokenEdit, describeTokenEdit } from './tokens-core.js';
 import { suggestionTray, tokenForm } from './tokens-edit.js';
 import { newId } from './comments-core.js';
-import { FIGMA_DEFAULT_TOKEN_FILE, figmaDriftTaskText, figmaSyncTaskText } from './figma-core.js';
+import { FIGMA_DEFAULT_TOKEN_FILE, figmaSyncTaskText } from './figma-core.js';
+import { driftRowId, pickSummary, syncTaskText } from './sync-core.js';
+import { directionPicker, openSyncDialog } from './tokens-sync.js';
 
 const COPY = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>';
 const CLOSE = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
@@ -74,6 +76,7 @@ export function createTokensView(ctx, opts) {
     edits: [], note: '', editing: null, trayOpen: false,
     data: null, brands: [], brand: null, collections: [], collectionsOn: false, icons: [], iconSize: 24,
     figma: null, figmaDrift: new Map(), figmaMessage: null, figmaInfo: null, figmaBusy: false, figmaTask: null, syncTask: null,
+    picks: new Map(), sent: new Set(), mcp: null,
   };
   const brandKey = () => 'fs.tokens.brand:' + (ctx.manifest?.name || location.pathname);
   const sectionKey = () => 'fs.tokens.section:' + (ctx.manifest?.name || location.pathname);
@@ -156,22 +159,40 @@ export function createTokensView(ctx, opts) {
   }
 
   // ---------- Figma drift and sync ----------
-  /** One task for every difference, so the agent sees the whole drift at once. */
-  async function sendDrift() {
+  /** The owner's picks (direction per drift row) as one task; the Figma side names the detected MCP. */
+  async function sendSync(rows = state.figma?.drift || []) {
     const fig = state.figma;
-    if (!fig?.drift?.length || !ctx.comments || !canEdit()) return;
+    if (!rows.length || !ctx.comments || !canEdit()) return false;
+    const picked = rows.filter((r) => state.picks.has(driftRowId(r)));
+    const text = syncTaskText(picked, state.picks, { file: fig?.file, route: state.mcp?.figma, source: fig?.source, modes: ctx.manifest?.figma?.tokens?.modes || null });
+    if (!text) return false;
     const author = ctx.comments.author() || null, at = new Date().toISOString();
     const c = {
-      id: newId(), anchor: { view: 'tokens', ...(opts.pageId?.() && { page: opts.pageId() }) }, author, created: at,
-      text: figmaDriftTaskText(fig.drift, { file: fig.file }),
-      context: { kind: 'tokens', figmaDrift: true, drift: fig.drift, file: fig.file, figmaSource: fig.source },
+      id: newId(), anchor: { view: 'tokens', ...(opts.pageId?.() && { page: opts.pageId() }) }, author, created: at, text,
+      context: { kind: 'tokens', figmaSync: true, direction: picked.map((r) => ({ path: r.path, mode: r.mode, status: r.status, to: state.picks.get(driftRowId(r)) === 'code' ? 'figma' : 'code' })),
+        file: fig?.file, figmaSource: fig?.source, ...(state.mcp?.figma && { mcp: state.mcp.figma.kind }) },
       task: { to: 'agent' },
     };
     const ok = await ctx.comments.apply([{ op: 'add', comment: c }, { op: 'send', id: c.id, to: 'agent', by: author, at }]);
-    if (!ok) { ctx.toast('Could not send the drift to the agent.', 'error'); return; }
+    if (!ok) { ctx.toast('Could not send the sync task to the agent.', 'error'); return false; }
+    const s = pickSummary(picked, state.picks);
+    for (const r of picked) { state.sent.add(driftRowId(r)); state.picks.delete(driftRowId(r)); }
     state.figmaTask = c.id;
     paint();
-    ctx.comments.sentToast?.(1, `Figma drift sent (${new Set(fig.drift.map((d) => d.path)).size} tokens)`, ctx.mp?.listening?.() || []);
+    ctx.comments.sentToast?.(1, `Sync sent: ${s.text}`, ctx.mp?.listening?.() || []);
+    return true;
+  }
+  /** Every drift row, a direction for each. */
+  function reviewDrift() {
+    const rows = state.figma?.drift || [];
+    if (!rows.length) return;
+    openSyncDialog({
+      rows, picks: state.picks, route: state.mcp?.figma, file: state.figma?.file,
+      value: (row, side) => { const v = side === 'code' ? row.code : row.figma; return h('span', { class: 'tk-sync-val' }, tokenSection(row) === 'color' && v ? swatch(v, 'sm') : null, h('code', { title: show(v) }, show(v))); },
+      sent: state.sent,
+      onChange: () => { paintHead(); paintDetail(); },
+      onSend: () => sendSync(rows),
+    });
   }
   /** The agent route: it writes figma.tokens.file as DTCG through the Figma MCP. */
   async function syncFromFigma() {
@@ -256,6 +277,10 @@ export function createTokensView(ctx, opts) {
     state.figmaMessage = d.figmaMessage || null;
     const fig = d.figma || b?.figma ? { ...(d.figma || {}), ...(b?.figma?.drift && { drift: b.figma.drift }) } : null;
     state.figma = fig?.drift?.length || fig?.file ? fig : null;
+    state.mcp = d.mcp || null;
+    const live = new Set((state.figma?.drift || []).map(driftRowId));
+    for (const id of [...state.picks.keys()]) if (!live.has(id)) state.picks.delete(id);
+    for (const id of [...state.sent]) if (!live.has(id)) state.sent.delete(id);
     state.figmaDrift = new Map();
     for (const row of state.figma?.drift || []) {
       const rows = state.figmaDrift.get(row.path) || [];
@@ -528,8 +553,11 @@ export function createTokensView(ctx, opts) {
       ], value: 'figma', onPick: (v) => { if (v === 'refresh' && !state.figmaBusy) refreshFigma(); if (v === 'sync' && !state.syncTask) syncFromFigma(); } });
       figmaMenu.querySelector('.fs-menu-cur').textContent = state.figmaBusy ? 'Figma · refreshing…' : 'Figma';
     }
+    const driftN = (state.figma?.drift || []).filter((r) => !state.sent.has(driftRowId(r))).length;
+    const pickedN = pickSummary(state.figma?.drift || [], state.picks).total;
     const sendDriftBtn = canEdit() && state.figma?.drift?.length
-      ? h('button', { class: 'btn tk-figma-drift', title: `${new Set(state.figma.drift.map((d) => d.path)).size} tokens differ from Figma`, onclick: sendDrift, disabled: !!state.figmaTask }, state.figmaTask ? 'Drift sent' : 'Send drift to agent') : null;
+      ? h('button', { class: 'btn tk-figma-drift', title: `${new Set(state.figma.drift.map((d) => d.path)).size} tokens differ between code and Figma. Pick a direction for each.`, onclick: reviewDrift },
+        'Code ↔ Figma', h('span', { class: 'tk-count' }, pickedN ? `${pickedN}/${driftN}` : driftN || 'sent')) : null;
     head.replaceChildren(
       h('div', { class: 'tk-title' }, h('div', { class: 'tk-title-row' }, h('h1', null, 'Tokens'),
         figmaMenu || (state.figma ? h('span', { class: 'tk-figma-chip', title: `Source: ${state.figma.file}${state.figma.stale ? ' (cached; Figma could not be reached)' : ''}` }, 'Figma') : null),
@@ -801,10 +829,19 @@ export function createTokensView(ctx, opts) {
       rows.push(h('h3', null, 'Figma drift'));
       rows.push(h('div', { class: 'tk-figma-diff' }, ...figmaRows.map((d) => h('div', { class: 'tk-figma-row' + (d.status !== 'differs' ? ' tk-figma-' + d.status : '') },
         h('div', { class: 'tk-figma-head' }, h('span', { class: 'tk-figma-mode' }, d.mode || 'Value'),
-          h('span', { class: 'tk-badge tk-' + (d.status === 'differs' ? 'drift' : d.status) }, d.status === 'differs' ? 'Differs' : d.status === 'figma-only' ? 'Figma only' : 'Code only')),
-        h('div', { class: 'tk-figma-side' }, h('small', { class: 'muted' }, 'Code'), section === 'color' && d.code ? swatch(d.code) : null, h('code', null, show(d.code))),
-        h('div', { class: 'tk-figma-side' }, h('small', { class: 'muted' }, 'Figma'), section === 'color' && d.figma ? swatch(d.figma) : null, h('code', null, show(d.figma)))))));
-      if (canEdit()) rows.push(h('button', { class: 'btn ghost', onclick: sendDrift, disabled: !!state.figmaTask }, state.figmaTask ? 'Drift sent to the agent' : 'Send drift to agent'));
+          state.sent.has(driftRowId(d)) ? h('span', { class: 'tk-badge tk-ok' }, 'Sent') : h('span', { class: 'tk-badge tk-' + (d.status === 'differs' ? 'drift' : d.status) }, d.status === 'differs' ? 'Differs' : d.status === 'figma-only' ? 'Figma only' : 'Code only')),
+        h('div', { class: 'tk-figma-side' + (state.picks.get(driftRowId(d)) === 'code' ? ' win' : state.picks.get(driftRowId(d)) === 'figma' ? ' lose' : '') }, h('small', { class: 'muted' }, 'Code'), section === 'color' && d.code ? swatch(d.code) : null, h('code', null, show(d.code))),
+        h('div', { class: 'tk-figma-side' + (state.picks.get(driftRowId(d)) === 'figma' ? ' win' : state.picks.get(driftRowId(d)) === 'code' ? ' lose' : '') }, h('small', { class: 'muted' }, 'Figma'), section === 'color' && d.figma ? swatch(d.figma) : null, h('code', null, show(d.figma))),
+        canEdit() && !state.sent.has(driftRowId(d)) ? directionPicker(d, state.picks.get(driftRowId(d)) || null, (dir) => {
+          if (dir) state.picks.set(driftRowId(d), dir); else state.picks.delete(driftRowId(d));
+          paintHead(); paintDetail(true);
+        }, { compact: true }) : null))));
+      if (canEdit()) {
+        const mine = pickSummary(figmaRows, state.picks);
+        rows.push(h('div', { class: 'tk-d-actions' },
+          h('button', { class: 'btn' + (mine.total ? ' primary' : ''), disabled: !mine.total, onclick: () => sendSync(figmaRows) }, mine.total ? `Send ${mine.text}` : 'Pick a side to send'),
+          h('button', { class: 'btn ghost', onclick: reviewDrift }, 'Review all')));
+      }
     }
     if (section === 'effect') rows.push(effectDetail(t));
     if (section === 'color' && modes.length) {

@@ -92,3 +92,21 @@ test('syncTaskText follows the picks and names the route tools', () => {
   assert.ok(!codeOnly.includes('figma_batch'), 'no Figma tools when nothing goes to Figma');
   assert.equal(syncTaskText(rows, {}), null);
 });
+
+test('pickLabels and pickSummary', async () => {
+  const { pickLabels, pickSummary } = await import('../host/sync-core.js');
+  assert.deepEqual(pickLabels(rows[0]), { code: 'Use code', figma: 'Use Figma' });
+  assert.deepEqual(pickLabels(rows[2]), { code: 'Remove from Figma', figma: 'Add to code' });
+  assert.deepEqual(pickLabels(rows[3]), { code: 'Add to Figma', figma: 'Remove from code' });
+  const s = pickSummary(rows, new Map([[driftRowId(rows[0]), 'code'], [driftRowId(rows[1]), 'figma'], [driftRowId(rows[2]), 'figma']]));
+  assert.deepEqual([s.toFigma, s.toCode, s.total, s.text], [1, 2, 3, '1 to Figma · 2 to code']);
+  assert.equal(pickSummary(rows, {}).text, 'Nothing picked');
+});
+
+test('syncTaskText maps themes to Figma modes and asks for the export file to follow', () => {
+  const t = syncTaskText(rows, { [driftRowId(rows[0])]: 'code' }, { file: 'tokens/figma.tokens.json', source: 'file', modes: { Light: 'light', Dark: 'dark' }, route: { kind: 'figma-console' } });
+  assert.match(t, /Themes are Figma modes: light = "Light"\./);
+  assert.match(t, /write the same values into that file/);
+  const rest = syncTaskText(rows, { [driftRowId(rows[1])]: 'figma' }, { file: 'abc', source: 'rest', modes: { Dark: 'dark' } });
+  assert.ok(!/Themes are Figma modes|export/.test(rest), 'code-side picks need neither');
+});
