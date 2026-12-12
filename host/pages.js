@@ -344,13 +344,14 @@ export function createPages(ctx, opts) {
     if (key === nextKey) return;
     key = nextKey;
     if (panel.querySelector('[aria-expanded="true"]') || switcher.querySelector('[aria-expanded="true"]')) closeMenu();
-    // + : a board page, or a Tokens page (Phase C) that shows the project's design tokens.
+    // + : a board page, or a Tokens, Components or Docs page (Phase C) that shows the project's design system.
     let add = null;
     if (editable()) {
       add = menu({ title: 'Add page', class: 'ds-ib cv-page-add', value: null, items: [
         { value: 'board', label: 'Board page', action: true },
         { value: 'tokens', label: 'Tokens page', action: true },
         { value: 'components', label: 'Components page', action: true },
+        { value: 'docs', label: 'Docs page', action: true },
       ], onPick: (kind) => {
         const before = opts.model();
         const next = addPage(before, kind);

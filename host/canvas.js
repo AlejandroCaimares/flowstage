@@ -1,4 +1,5 @@
 import { createComponentsView } from './components-view.js';
+import { createDocsView } from './docs-view.js';
 import { canvasFrames } from './canvas-frames.js';
 import { createPages } from './pages.js';
 import { paintVariationCard, variationMenu } from './variations.js';
@@ -302,7 +303,7 @@ export function mountCanvas(root, ctx, route) {
   }
 
   function unplacedOn(data, page) {
-    if (!savedLayout || page.kind === 'components' || data.pages[0].id !== page.id) return [];
+    if (!savedLayout || page.kind === 'components' || page.kind === 'docs' || data.pages[0].id !== page.id) return [];
     const sizes = new Map(screens.map((sc) => [sc.id, pool.get(sc.id)[0].frame.outerW]));
     return unplacedScreens(data, sizes, Math.max(40, cfg.gap ?? 120));
   }
@@ -903,6 +904,21 @@ export function mountCanvas(root, ctx, route) {
     componentsView.open(params);
   }
 
+  // ---------- a Docs page (Phase C7) shows the project's Markdown instead of a board ----------
+  let docsView = null;
+  const isDocs = () => pageOf(model())?.kind === 'docs';
+  const isFullPage = () => isComponents() || isDocs();
+  function paintDocsPage(params) {
+    root.classList.toggle('cv-docs-page', isDocs());
+    side.classList.toggle('cp-pages-only', isComponents() || isDocs());
+    if (!isDocs()) { docsView?.close(); return; }
+    if (!docsView) {
+      docsView = createDocsView(ctx, { pageId: () => pageId });
+      root.append(docsView.el);
+    }
+    docsView.open(params);
+  }
+
   let tokensView = null;
   function paintTokensPage(params) {
     const isTokens = pageOf(model())?.kind === 'tokens';
@@ -927,6 +943,7 @@ export function mountCanvas(root, ctx, route) {
     applyBranch();
     paintTokensPage();
     paintComponentsPage();
+    paintDocsPage();
     renderLayout();
     paintSignoff();
     editor.paint();
@@ -988,6 +1005,7 @@ export function mountCanvas(root, ctx, route) {
   pollBranches();
   paintTokensPage(p);
   paintComponentsPage(p);
+  paintDocsPage(p);
   const reloadAll = () => {
     resolved.clear();
     frames.reload([...pool.values()].flat());
@@ -999,6 +1017,7 @@ export function mountCanvas(root, ctx, route) {
       ctx.appOverride = null;
       tokensView?.close();
       componentsView?.close();
+      docsView?.close();
       editor.unmount();
       pages.close();
       if (sectionNav.firstChild?.getAttribute('aria-expanded') === 'true') closeMenu();
@@ -1009,10 +1028,11 @@ export function mountCanvas(root, ctx, route) {
       resolveArrows.cancel();
       for (const list of pool.values()) for (const c of list) c.frame.destroy();
     },
-    reload: () => isComponents() ? componentsView.reload() : reloadAll(),
+    reload: () => isComponents() ? componentsView.reload() : isDocs() ? docsView.reload() : reloadAll(),
     onTheme: () => isComponents() ? componentsView.onTheme() : reloadAll(),
     onShots: reloadAll,
     onComments() { componentsView?.onComments(); paintSignoff(); pages.paint(); tokensView?.onComments(); },
+    onDocs: () => docsView?.onDocs(),
     onBoard(source) {
       if (source === 'disk') editor.diskChanged();
       const board = model();
@@ -1035,7 +1055,7 @@ export function mountCanvas(root, ctx, route) {
     },
     onUndo: editor.onUndo,
     onModifiedKey(e) {
-      if (isComponents()) return;
+      if (isFullPage()) return;
       if (e.altKey && !e.shiftKey && (e.code === 'KeyG' || e.key.toLowerCase() === 'g')) {
         if (editor.wrap()) e.preventDefault();
       } else if (e.altKey && e.ctrlKey && !e.metaKey && e.code === 'KeyT') {
@@ -1047,12 +1067,12 @@ export function mountCanvas(root, ctx, route) {
       const entry = cards.get(editor.selected()) || activeCards[0];
       return entry ? { screen: entry.screen, frame: entry.frame, board: model, page: pageId } : null;
     },
-    sectionTool: () => !isComponents() && ctx.board.editable(),
+    sectionTool: () => !isFullPage() && ctx.board.editable(),
     paletteCanvas: { focus, focusItem, hasScreen: (id) => cards.has(id), fit, tidy, toggleNotes: () => notesToggle.click(), toggleArrows: () => arrowsToggle.click(), duplicateIteration: () => pages.duplicateIteration(), page: () => pageId },
     sectionToolOn: editor.drawing,
     annotationToolOn: editor.placement,
-    setAnnotationTool: (tool) => editor.setPlacement(isComponents() ? null : tool),
-    setSectionTool: (on) => editor.setDrawing(!isComponents() && on),
+    setAnnotationTool: (tool) => editor.setPlacement(isFullPage() ? null : tool),
+    setSectionTool: (on) => editor.setDrawing(!isFullPage() && on),
     onToolChange() {
       if (isComponents()) componentsView.onToolChange();
       if (!ctx.design?.isOpen()) designCard = null;
@@ -1066,7 +1086,7 @@ export function mountCanvas(root, ctx, route) {
     onTokens: () => tokensView?.refresh(),
     onTokenEdits: () => tokensView?.editsChanged(),
     onKey(e) {
-      if (isComponents()) {
+      if (isFullPage()) {
         if (e.key.toLowerCase() === 'l' && !e.shiftKey) setLayersOpen(!layersOpen());
         return;
       }
@@ -1082,6 +1102,7 @@ export function mountCanvas(root, ctx, route) {
       switchPage(pageFor(data, q) ?? 'main');
       paintTokensPage(q);
       paintComponentsPage(q);
+      paintDocsPage(q);
       pageIndex = data?.pages.findIndex((p) => p.id === pageId) ?? 0;
       if (q.has('section')) focusSection(q.get('section'));
       else if (q.has('focus')) focus(q.get('focus'));

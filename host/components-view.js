@@ -47,7 +47,7 @@ export function createComponentsView(ctx, { pageId }) {
 
   function cardOf(screen) {
     const d = ctx.device(screen.device);
-    const f = createFrame({ device: d, theme: ctx.prefs.theme, chrome: false, defer: true, readyTimeout: ctx.manifest.app.readyTimeout,
+    const f = createFrame({ device: d, theme: ctx.prefs.theme, chrome: false, defer: true, readyTimeout: ctx.manifest.app?.readyTimeout,
       onEvent(_, msg) {
         if (msg.event === 'ready') {
           ctx.comments.paint();

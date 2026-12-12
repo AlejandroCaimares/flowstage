@@ -22,6 +22,7 @@ Flowstage loads it in iframes and talks to it through a small bridge script. All
 
 ```
 flowstage init my-idea --stack html     # or react; any other stack gets a manifest only
+flowstage init acme-ui --design-system  # a design system: Tokens, Components and Docs pages
 flowstage dev my-idea --open            # http://localhost:4400
 flowstage check my-idea                 # validate flowstage.json
 flowstage shot '#/flow/<id>?step=3'     # headless screenshot + console errors (for agents)
@@ -138,6 +139,12 @@ Choose **Pages + → Components page** in Canvas Layers. Set `components.storybo
 To inspect a story in Design, place `flowstage-bridge.js` from Flowstage in a Storybook static directory and add `<script src="./flowstage-bridge.js"></script>` to `.storybook/preview-head.html`. A project can also configure an [app-owned gallery](docs/manifest.md#components).
 
 Each story card's **Used on N screens** chip reads the named components from every screen's live tree (React, Vue or Svelte); clicking it lists those screens and focuses them on the Canvas. A section's toolbar lists its screens' components, Design mode shows the selected element's other uses, and `flowstage components` prints the map from a terminal. Canvas-rendered apps (Flutter, Compose) report that the map is unavailable.
+
+### Design systems
+
+`flowstage init acme-ui --design-system` makes a project whose product is the design system, not an app. Its manifest sets `"type": "design-system"`, so `flowstage check` does not ask for an app, screens or flows; tokens, components and present settings are still checked. The starter board has a **Tokens** page, a **Components** page (picked up from `storybook-static/` when it exists) and a **Docs** page.
+
+The **Docs** page renders every Markdown file under `docs/`, one card per document, with a sidebar to jump between them. Add a file and it appears; edits refresh live. The renderer escapes all text, never passes raw HTML through, and only links to `http(s)`, `mailto:`, in-page anchors and project-relative paths, so a design system can be written by anyone and shared safely. See [the manifest guide](docs/manifest.md#docs).
 
 
 ## Present

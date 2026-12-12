@@ -636,6 +636,8 @@ async function boot() {
   ctx.board = createBoardStore(ctx);
   await ctx.board.refresh(true);
   ctx.whereUsed = createWhereUsed(ctx);
+  // A design system has no screens to show on Prototype: open on its pages instead.
+  if (ctx.manifest?.type === 'design-system' && !location.hash.replace(/^#+/, '')) history.replaceState(null, '', '#/canvas');
   tweaks = tweaksPanel(ctx, () => toggleTweaks());
   ctx.tweaksPanel = tweaks;
   ctx.openTweaks = () => setTweaksOpen(true);
@@ -773,6 +775,7 @@ function listen() {
   es.addEventListener('app', () => { ctx.whereUsed?.reset?.(); ctx.view?.reload?.({ soft: true }); });
   es.addEventListener('branches', () => ctx.view?.onBranches?.());
   es.addEventListener('tokens', () => { ctx.view?.onTokens?.(); ctx.design?.onTokens(); });
+  es.addEventListener('docs', () => { ctx.view?.onDocs?.(); });
   es.addEventListener('tokenedits', () => ctx.view?.onTokenEdits?.());
   es.addEventListener('shots', () => ctx.view?.onShots?.());
   es.addEventListener('comments', () => ctx.comments.reload());

@@ -14,8 +14,10 @@ import { createShooter } from './shots.mjs';
 import { diffCmd } from './diff.mjs';
 import { createComponents, STORYBOOK_PATH, storybookFile, componentsCmd } from './components.mjs';
 import { checkComponentsConfig, isComponentId } from '../host/components-core.js';
-import { tokensCmd, projectTokens, tokensPayload } from './tokens.mjs';
+import { tokensCmd, projectTokens, tokensPayload, loadTokenFiles } from './tokens.mjs';
 import { checkTokensConfig } from '../host/tokens-core.js';
+import { checkManifestType, isDesignSystem, starterBoard, starterDoc, starterManifest, starterTokens } from '../host/docs-core.js';
+import { docsPayload } from './docs.mjs';
 import { shotName } from '../host/canvas-pictures.js';
 import { LIVE_FRAME_LIMIT } from '../host/live-frames-core.js';
 import { launchChrome, firstPage, connect } from './cdp.mjs';
@@ -30,7 +32,7 @@ import { desktopCmd, offerDock } from './desktop.mjs';
 import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, isSent, TASK_LABEL } from '../host/comments-core.js';
 import { isSignoff, signoffReport, summaryText, SIGNOFF_LABEL } from '../host/signoff-core.js';
 import { checkGrids } from '../host/grid-core.js';
-import { BOARD_FILE } from '../host/board-core.js';
+import { BOARD_FILE, serializeBoard } from '../host/board-core.js';
 import { readBoard, saveBoard } from './board.mjs';
 import { saveVariants } from './variants.mjs';
 import { createBranches } from './branches.mjs';
@@ -84,24 +86,30 @@ async function readManifest(dir) {
 function checkManifest(m) {
   const errs = [], warns = [];
   if (!m || typeof m !== 'object') return { errs: ['Manifest is not an object'], warns };
-  if (!m.app || (!m.app.url && !m.app.serve)) errs.push('app.url (a running dev server) or app.serve (a folder to serve) is required');
-  errs.push(...checkVariants(m.screens || []));
-  const screens = new Map((m.screens || []).map((s) => [s.id, s]));
-  (m.screens || []).forEach((s, i) => {
-    if (!s.id) errs.push(`screens[${i}] has no id`);
-    if (s.path == null) errs.push(`screen "${s.id}" has no path (the URL that shows this state)`);
-    (s.links || []).forEach((l) => {
-      if (!screens.has(l.to)) errs.push(`screen "${s.id}" links to unknown screen "${l.to}"`);
-      if (l.target == null && l.at == null && !l.label) warns.push(`screen "${s.id}" → "${l.to}": no target or at; the arrow starts at the screen's edge`);
+  errs.push(...checkManifestType(m));
+  // A design system is the opposite of an app: there is no app to run and no screens or flows to review. Only the
+  // design-system bits below (tokens, components, grids, present) apply. An app manifest is unchanged.
+  const designSystem = isDesignSystem(m);
+  if (!designSystem && (!m.app || (!m.app.url && !m.app.serve))) errs.push('app.url (a running dev server) or app.serve (a folder to serve) is required');
+  if (!designSystem) {
+    errs.push(...checkVariants(m.screens || []));
+    const screens = new Map((m.screens || []).map((s) => [s.id, s]));
+    (m.screens || []).forEach((s, i) => {
+      if (!s.id) errs.push(`screens[${i}] has no id`);
+      if (s.path == null) errs.push(`screen "${s.id}" has no path (the URL that shows this state)`);
+      (s.links || []).forEach((l) => {
+        if (!screens.has(l.to)) errs.push(`screen "${s.id}" links to unknown screen "${l.to}"`);
+        if (l.target == null && l.at == null && !l.label) warns.push(`screen "${s.id}" → "${l.to}": no target or at; the arrow starts at the screen's edge`);
+      });
     });
-  });
-  for (const sec of (m.canvas && m.canvas.sections) || []) {
-    for (const id of sec.screens || []) if (!screens.has(id)) errs.push(`canvas section "${sec.title}" lists unknown screen "${id}"`);
+    for (const sec of (m.canvas && m.canvas.sections) || []) {
+      for (const id of sec.screens || []) if (!screens.has(id)) errs.push(`canvas section "${sec.title}" lists unknown screen "${id}"`);
+    }
+    if (m.cover && !screens.has(m.cover)) errs.push(`cover is unknown screen "${m.cover}"`);
   }
-  if (m.cover && !screens.has(m.cover)) errs.push(`cover is unknown screen "${m.cover}"`);
   errs.push(...checkGrids(m), ...checkPresent(m.present), ...checkTokensConfig(m.tokens), ...checkComponentsConfig(m.components));
   const ACTIONS = ['goto', 'tap', 'type', 'drag', 'scroll', 'cmd', 'wait', 'tweak', 'reset', 'point'];
-  (m.flows || []).forEach((f) => {
+  if (!designSystem) (m.flows || []).forEach((f) => {
     if (!f.id) errs.push('a flow has no id');
     if (!f.steps || !f.steps.length) errs.push(`flow "${f.id}" has no steps`);
     const surfaces = new Set((f.surfaces || [{ id: 'main' }]).map((s) => s.id));
@@ -287,6 +295,16 @@ async function dev(args) {
         if (!/(^|[\\/])(tokens|design-tokens|properties)[\\/]|\.tokens(\.json|\.css)?$|material-theme\.json$|\$(themes|metadata)\.json$/.test(name) &&
             !(manifest.tokens?.files || []).some((f) => name.split(path.sep).join('/').startsWith(f.split('*')[0]))) return;
         clearTimeout(tokensWatch); tokensWatch = setTimeout(() => broadcast('tokens'), 150);
+      });
+    } catch {}
+  }
+  // Markdown docs (Phase C7): the Docs page reloads its cards.
+  let docsWatch = 0;
+  if (!captureCache) {
+    try {
+      fs.watch(path.join(dir, 'docs'), { recursive: true }, (ev, name) => {
+        if (!name || !/\.md$/i.test(name) || /(^|[\\/])(node_modules|\.git|\.flowstage)([\\/]|$)/.test(name)) return;
+        clearTimeout(docsWatch); docsWatch = setTimeout(() => broadcast('docs'), 150);
       });
     } catch {}
   }
@@ -587,6 +605,11 @@ async function dev(args) {
         const t = projectTokens(dir, manifest);
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(tokensPayload(t, manifest.tokens?.cssPrefix || '')));
+      }
+      // The project's Markdown docs (Phase C7): cards for a Docs page. Read-only and limited to docs/**/*.md.
+      if (req.method === 'GET' && p === '/__fs/docs') {
+        res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify(await docsPayload(dir)));
       }
       // Branch-backed iterations (B5): status, create, diff, merge, drop. Nothing here pushes.
       if (req.method === 'GET' && p === '/__fs/branches') {
@@ -1071,8 +1094,49 @@ async function copyDir(from, to, vars) {
   }
 }
 
+/**
+ * `flowstage init --design-system`: a repo that is a design system, not an app. It gets a Tokens, a Components and a
+ * Docs page; no screens, flows or app. Existing files are left alone, and a Storybook static build, token files and
+ * docs/ that are already there are picked up.
+ */
+async function initDesignSystem(dir, args) {
+  await fsp.mkdir(dir, { recursive: true });
+  const name = args.name || path.basename(dir);
+  const manifestFile = path.join(dir, MANIFEST);
+  if (fs.existsSync(manifestFile)) {
+    console.log(c.yellow('  skip ') + MANIFEST + c.dim(' (exists; set "type": "design-system" in it by hand)'));
+  } else {
+    const storybook = ['index.json', 'stories.json'].some((file) => fs.existsSync(path.join(dir, 'storybook-static', file)))
+      ? 'storybook-static/' : undefined;
+    await fsp.writeFile(manifestFile, JSON.stringify(starterManifest(name, { storybook }), null, 2) + '\n');
+    console.log(c.green('  add ') + MANIFEST + c.dim(storybook ? ' (Storybook: storybook-static/)' : ''));
+  }
+  const boardFile = path.join(dir, BOARD_FILE);
+  if (!fs.existsSync(boardFile)) {
+    await fsp.writeFile(boardFile, serializeBoard(starterBoard()));
+    console.log(c.green('  add ') + BOARD_FILE + c.dim(' (Tokens, Components and Docs pages)'));
+  }
+  if (!loadTokenFiles(dir, {}).files.length) {
+    for (const [file, json] of Object.entries(starterTokens())) {
+      const dest = path.join(dir, file);
+      await fsp.mkdir(path.dirname(dest), { recursive: true });
+      await fsp.writeFile(dest, JSON.stringify(json, null, 2) + '\n');
+      console.log(c.green('  add ') + file);
+    }
+  }
+  const { docs } = await docsPayload(dir);
+  if (!docs.length) {
+    const dest = path.join(dir, 'docs', 'index.md');
+    await fsp.mkdir(path.dirname(dest), { recursive: true });
+    await fsp.writeFile(dest, starterDoc(name));
+    console.log(c.green('  add ') + 'docs/index.md');
+  }
+  console.log(`\nNext: ${c.bold(`flowstage dev ${path.relative(process.cwd(), dir) || '.'}`)}`);
+}
+
 async function init(args) {
   const dir = path.resolve(args._[1] || '.');
+  if (args['design-system']) return initDesignSystem(dir, args);
   const stack = args.stack || 'html';
   const tpl = path.join(ROOT, 'templates', stack);
   if (!fs.existsSync(tpl)) {
@@ -1187,7 +1251,8 @@ async function check(args) {
   warns.forEach((w) => console.log(c.yellow('warn  ') + w));
   errs.forEach((e) => console.log(c.red('error ') + e));
   const n = (k) => (m[k] || []).length;
-  console.log(`${errs.length ? c.red('✗') : c.green('✓')} ${n('screens')} screens · ${n('flows')} flows · ${n('tweaks')} tweaks`);
+  const counts = isDesignSystem(m) ? `design system · ${n('tweaks')} tweaks` : `${n('screens')} screens · ${n('flows')} flows · ${n('tweaks')} tweaks`;
+  console.log(`${errs.length ? c.red('✗') : c.green('✓')} ${counts}`);
   process.exit(errs.length ? 1 : 0);
 }
 
@@ -1428,6 +1493,8 @@ async function exportProject(dir, opts = {}) {
     const t = projectTokens(dir, m);
     if (t.tokens.size) await fsp.writeFile(path.join(out, '__fs', 'tokens.json'), JSON.stringify(tokensPayload(t, m.tokens?.cssPrefix || '')));
   }
+  // Markdown docs, for the Docs page of a static copy.
+  await fsp.writeFile(path.join(out, '__fs', 'docs.json'), JSON.stringify(await docsPayload(dir)));
   const boardAssets = path.join(dir, BOARD_ASSETS);
   if ((await fsp.lstat(boardAssets).catch((err) => { if (err.code !== 'ENOENT') throw err; }))?.isDirectory()) {
     await copyTree(boardAssets, path.join(out, BOARD_ASSETS));
@@ -2041,8 +2108,9 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       With --host, an app.url on localhost reaches guests through Flowstage on its own port (port + 1000, or --proxy-port <n>),
       behind the same code, HMR included. Through a tunnel: tunnel that port too and pass --app-tunnel <its https URL>.
       Open on device (top right in the browser) switches the network on later and shows a QR code for a phone.
-  flowstage init [dir] [--stack html|react|<other>] [--name "My app"]
+  flowstage init [dir] [--stack html|react|<other>] [--name "My app"] [--design-system]
       Scaffold a project (html and react have templates; other stacks get a manifest only).
+      --design-system: a design-system repo with Tokens, Components and Docs pages, and no screens or flows.
   flowstage check [dir]
       Validate flowstage.json.
   flowstage home [--port 4400] [--open]

@@ -5,6 +5,7 @@ Edits reload the host live; `flowstage check` validates the file.
 
 ```jsonc
 {
+  "type": "design-system", // optional: a design system instead of an app
   "name": "Brew",
   "logo": "logo.svg",    // optional mark in the header + tab icon
   "cover": "menu",       // optional: the screen pictured on its card in the projects home
@@ -23,6 +24,10 @@ Edits reload the host live; `flowstage check` validates the file.
   "grids": [ … ]         // optional: saved state grids (one screen across tweak values)
 }
 ```
+
+## type
+
+Optional. Omit it for an app project. Set `"type": "design-system"` for a design system: a project that documents tokens, components and usage rather than an app with screens. There is no app to run and no screens or flows to review, so `flowstage check` does not require `app`, `screens`, `flows`, variants, canvas sections or a cover. Tokens, components, grids and present settings are still checked. `flowstage init <dir> --design-system` writes this manifest with a starter Tokens, Components and Docs board.
 
 ## logo
 
@@ -204,7 +209,7 @@ Commit `flowstage.board.json` next to `flowstage.json`. It is plain JSON and can
 }
 ```
 
-Use `"kind": "tokens"` for a Tokens page or `"kind": "components"` for a [Components page](#components). Page IDs are unique, and item IDs are unique across all pages. Older pages without `kind` are treated as board pages. Each screen placement has its own item ID, so the same screen can appear on multiple pages. Item coordinates are integer board pixels at 100% zoom and can be negative. Screen items take their size from their device. Sections, stickies and images have positive integer dimensions. Sections can have a `title` and a Markdown `note`. All items support optional `z`, `locked`, `hidden` and `name`. Screens, stickies, text and images can set `parent` to a section ID on the same page. Sections sit beneath their contents, with larger sections behind smaller ones. Equal-area sections follow `z` and then file order. Flowstage keeps item order, appends new items and writes one item per line to make moves easy to review in Git.
+Use `"kind": "tokens"` for a Tokens page, `"kind": "components"` for a [Components page](#components) or `"kind": "docs"` for a [Docs page](#docs). Page IDs are unique, and item IDs are unique across all pages. Older pages without `kind` are treated as board pages. Each screen placement has its own item ID, so the same screen can appear on multiple pages. Item coordinates are integer board pixels at 100% zoom and can be negative. Screen items take their size from their device. Sections, stickies and images have positive integer dimensions. Sections can have a `title` and a Markdown `note`. All items support optional `z`, `locked`, `hidden` and `name`. Screens, stickies, text and images can set `parent` to a section ID on the same page. Sections sit beneath their contents, with larger sections behind smaller ones. Equal-area sections follow `z` and then file order. Flowstage keeps item order, appends new items and writes one item per line to make moves easy to review in Git.
 
 #### Pages and iterations
 
@@ -441,3 +446,9 @@ Each story card shows **Used on N screens**, read from the live component tree o
 ```
 
 The key is the old name, the value the current one; both sides match component titles, story titles and file basenames after normalization. Clicking the chip lists the screens and focuses them on the Canvas. A section’s toolbar lists the components its screens use, and Design mode shows the selected element’s component and its other screens. `flowstage components [dir] [--json]` prints the same map from a terminal (it starts Flowstage and uses headless Chrome). The index refreshes whenever a visible screen reloads in Canvas or Components.
+
+## docs
+
+Add a **Docs page** from **Pages → +** in the Canvas Layers panel. Its board page has `"kind": "docs"`.
+
+The page renders every Markdown file under the project's `docs/` folder, one card per file, newest edits appear live, and the sidebar lists the documents. Flowstage's renderer escapes all text, never passes raw HTML through, and only links to `http(s)`, `mailto:`, in-page anchors and project-relative paths. A document's title is its first `#` heading, else its first line, else its file name. Add a file under `docs/` and it appears; remove it and it goes away.

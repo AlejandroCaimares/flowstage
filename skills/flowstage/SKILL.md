@@ -56,6 +56,8 @@ Settle these before building. Take them from the request, the repo, and memory; 
 ```bash
 flowstage init <dir> --stack html|react --name "<Product>"
 # any other stack: init writes flowstage.json only; wire the app with references/stacks.md
+# a design system instead of an app:
+flowstage init <dir> --design-system --name "<Design system>"
 ```
 
 In an existing repo, don't scaffold over it: write `flowstage.json` next to the app, point `app.url`/`app.command` at its dev server (use `{port}`), and add the bridge script.
@@ -82,6 +84,8 @@ Brand-specific token tasks name the brand ("for the Acme brand"): change that br
 Token tasks (context kind `tokens`, from the Tokens page's Send to agent): make each listed change in the token source file it names, in that file's format (DTCG `$value`, Tokens Studio `value`, CSS custom properties…), keep aliases as aliases, and for a rename update every `{alias}` and `var(--…)` that uses the old name. Then run `flowstage tokens --live` and `flowstage check`, and mark the task done.
 
 Design tokens: a **Tokens page** (Pages + → Tokens page) shows them laid out with where each is used. `flowstage tokens [dir]` lists the project's tokens from DTCG, Tokens Studio or Style Dictionary files (`"tokens"` in the manifest, or `tokens/`), with their modes; `--live` checks them against the app's CSS custom properties and lists what is only in code or only in files. Edit the token files, not generated CSS, and run `flowstage check` after (alias cycles and broken references fail it).
+
+Design systems: `"type": "design-system"` in `flowstage.json` declares a project that documents the system rather than an app. There is no app, screens or flows to check; tokens, components and present settings still are. The starter board (`flowstage init <dir> --design-system`) has Tokens, Components and Docs pages. The **Docs** page renders every `docs/**/*.md` file as a card and refreshes live; its renderer escapes all text, drops raw HTML and refuses unsafe URLs, so write ordinary Markdown. Put usage rules, do/don't guidance and component notes under `docs/`, one topic per file, with a `#` title the page can use. See `docs/manifest.md#docs`.
 
 For a demo, set `present.background` to a named preset or hex color, or use `?present=1&bg=light` on the review link. The Present picker remembers the browser choice and can save the project default. Pass `--background light` to `flowstage video` to override that default for a recording and its title card.
 
