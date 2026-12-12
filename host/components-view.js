@@ -101,7 +101,8 @@ export function createComponentsView(ctx, { pageId }) {
     actions.setAttribute('aria-label', 'Story actions');
     const sync = screen.storyId ? storySyncControls(screen) : null;
     const cardEl = h('article', { class: 'cp-card', 'data-story': screen.id },
-      h('div', { class: 'cp-card-head' }, name, usage, openFigma, signoff, actions), body, bridge, sync?.el);
+      h('div', { class: 'cp-card-head' }, name, usage, openFigma, signoff, actions), body, sync?.el);
+    body.append(bridge);
     const card = { el: cardEl, name, usage, bridge, signoff, designLayer, screen, frame: f, pic, frameBox, figmaFig, figmaImg, sync };
     frameBox.addEventListener('pointerdown', () => setSelection(card), true);
     if (screen.figmaNodeId) void loadFigmaPicture(card);

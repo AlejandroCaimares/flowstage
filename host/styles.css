@@ -1901,7 +1901,10 @@ html[data-app-theme="dark"] .tk-icon-art img, html[data-app-theme="dark"] .tk-ic
 .cp-card-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; min-height: 38px; }
 .cp-card-head .fs-menu-btn { padding: 3px 6px; border: 0; min-height: 24px; }
 .cp-card-head .fs-menu-chev { display: none; }
-.cp-story-sync { border-top: 1px solid var(--line); padding: 8px; }
+.cp-story-sync { border-top: 1px solid var(--line); padding: 10px 12px 12px; }
+.cp-story-sync .tk-badge { background: #fef0c7; color: #93370d; }
+html[data-app-theme="dark"] .cp-story-sync .tk-badge { background: #4a3410; color: #fedf89; }
+.cp-arg-changes li { font-family: var(--tk-mono, ui-monospace, monospace); font-size: 11.5px; }
 .cp-story-sync [hidden] { display: none; }
 .cp-arg-changes { list-style: none; padding: 0; margin: 6px 0; font-size: 12px; overflow-wrap: anywhere; }
 .cp-story-sync-actions { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1972,7 +1975,7 @@ html[data-app-theme="dark"] .tk-icon-art img, html[data-app-theme="dark"] .tk-ic
 .dc-doc .dc-task { color: var(--sub); }
 @media (max-width: 700px) { .dc-main { grid-template-columns: minmax(0, 1fr); padding: 16px; } }
 /* ---------- Figma links, renders and drift (C6) ---------- */
-.cp-card-body { display: flex; align-items: flex-start; }
+.cp-card-body { position: relative; display: flex; align-items: flex-start; }
 .cp-card.has-figma { grid-column: span 2; max-width: 680px; }
 .cp-figma-open { flex: none; padding: 3px 6px; border-radius: 5px; color: var(--accent); font-size: 11.5px; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .cp-figma-open:hover { background: var(--accent-bg); }
