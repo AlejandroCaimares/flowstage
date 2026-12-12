@@ -17,4 +17,3 @@ export function gitRemote(value) {
   if (!/^[\w][\w.-]*$/.test(name)) return null;
   return { url: value, name };
 }
-

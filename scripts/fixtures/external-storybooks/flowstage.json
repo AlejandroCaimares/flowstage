@@ -1,0 +1,8 @@
+{
+  "name": "Two Storybooks",
+  "type": "design-system",
+  "components": {
+    "storybook": "own",
+    "sources": [{ "name": "Shared UI", "path": "shared" }]
+  }
+}
