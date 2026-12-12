@@ -2,6 +2,7 @@
 import { h, md, fitScale } from './util.js';
 import { menu } from './menu.js';
 import { variationMenu } from './variations.js';
+import { a11yItems } from './a11y.js';
 import { createFrame, scaled } from './frame.js';
 import { applyOrder, reorderable } from './reorder.js';
 import { compareItems } from './compare-entry.js';
@@ -263,7 +264,7 @@ export function mountPrototype(root, ctx, route) {
         f.state ? h('span', { class: 'state' }, f.state) : null,
         gridBtn(f),
         signoffPill(f),
-        !recording && !ctx.deviceMode ? variationMenu(ctx, { screen: screenOf(f), frame: f }, screenOf(f) && !ctx.present ? compareItems(ctx, screenOf(f), () => null) : []) : null,
+        !recording && !ctx.deviceMode ? variationMenu(ctx, { screen: screenOf(f), frame: f }, screenOf(f) && !ctx.present ? [...compareItems(ctx, screenOf(f), () => null), ...a11yItems(ctx, { screen: screenOf(f), frame: f })] : []) : null,
         c.left, c.right,
       ].filter(Boolean));
     });

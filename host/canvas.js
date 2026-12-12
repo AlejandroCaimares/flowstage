@@ -3,6 +3,7 @@ import { createDocsView } from './docs-view.js';
 import { canvasFrames } from './canvas-frames.js';
 import { createPages } from './pages.js';
 import { paintVariationCard, variationMenu } from './variations.js';
+import { a11yItems } from './a11y.js';
 import { canvasPageHash } from './pages-core.js';
 import { createTokensView } from './tokens-view.js';
 // Canvas: screen cards on a pan/zoom board, notes under each, arrows from touch points.
@@ -173,7 +174,9 @@ export function mountCanvas(root, ctx, route) {
             const r = await fetch('__fs/cover', { method: 'POST', body: JSON.stringify({ screen: id }) }).then((x) => x.json()).catch(() => ({}));
             ctx.toast(r.ok ? `“${sc.title || id}” is the cover now` : r.error || 'Could not set the cover', r.ok ? 'info' : 'error');
           } }, 'Set as cover')) : null,
-        variationMenu(ctx, { screen: sc, frame: f, board: model, get page() { return pageId; } }, compareItems(ctx, sc, () => pageId))),
+        variationMenu(ctx, { screen: sc, frame: f, board: model, get page() { return pageId; } }, [...compareItems(ctx, sc, () => pageId), ...a11yItems(ctx, { screen: sc, frame: f,
+          withFrame: (fn) => withLayerFrame(card.dataset.boardId, fn, null),
+          pick: (node) => withLayerFrame(card.dataset.boardId, (frame, c) => { designCard = c; return ctx.design.pickInScreen(frame, node); }, false) })])),
       frameBox,
       notesEl(sc));
     // Designing, a click selects layers (on the screen) and never leaves the Canvas.

@@ -1928,6 +1928,10 @@ function describeContext(x) {
     if (k.request === 'gallery') lines.push(['components', 'Add a components gallery route to the app and configure it in flowstage.json. See docs/manifest.md#components.']);
     return lines;
   }
+  if (k.kind === 'a11y') {
+    lines.push(['a11y', c.yellow('Accessibility fixes. Keep the look: use existing colour tokens, grow hit areas with padding rather than bigger icons, and prefer visible labels over aria-label. Re-run `flowstage a11y --screen ' + (k.screen || '<id>') + '` before marking done.')]);
+    return lines;
+  }
   if (k.kind === 'tokens') {
     if (k.figmaSync) {
       lines.push(['figma', c.yellow(`Sync the design tokens from Figma${k.figmaFile ? ` (file ${k.figmaFile})` : ''} with the Figma MCP tool get_variable_defs.`)]);
@@ -2214,6 +2218,10 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
   flowstage components [dir] [--json]
       Every named component in the app and the screens that use it, read from each screen's live React, Vue or
       Svelte tree (needs Chrome). Renames in components.renames are applied; canvas-rendered apps report unavailable.
+  flowstage a11y [dir] [--screen id[,id]] [--theme name|all] [--json] [--fix-task]
+      Accessibility checks per screen in headless Chrome (WCAG 2.2): text contrast (4.5:1, large text 3:1), tap
+      targets under 24×24 (and under 44×44 on touch devices, as a warning), controls and links without a name, images
+      without alt, fields with only a placeholder. Exits 1 on any failure. --fix-task sends one agent task per screen.
   flowstage figma login|logout|status|pull|sync [dir]
       Connect a Figma file (configure "figma" in flowstage.json). login reads a personal access token from stdin and
       saves it in ~/.flowstage/credentials.json (mode 0600); FIGMA_TOKEN wins. The token stays on this computer's
@@ -2267,11 +2275,17 @@ async function tokensCmdRun(a) {
   const { launchChrome, connect, firstPage, sleep } = await import('./cdp.mjs');
   return tokensCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage, sleep, sendOps });
 }
+async function a11yCmdRun(a) {
+  const { startServer } = await import('./video-cmd.mjs');
+  const { launchChrome, connect, firstPage } = await import('./cdp.mjs');
+  const { a11yCmd } = await import('./a11y.mjs');
+  return a11yCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage, sendOps });
+}
 async function componentsCmdRun(a) {
   const { startServer } = await import('./video-cmd.mjs');
   const { launchChrome, connect, firstPage } = await import('./cdp.mjs');
   return componentsCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage });
 }
-const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
+const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, a11y: a11yCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(e.exitCode || 1); });

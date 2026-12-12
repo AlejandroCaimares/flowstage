@@ -167,6 +167,9 @@ In Canvas, open Layers and choose **Pages + → Components page**. Set `componen
 
 The Components page also shows where components are used: each story card has a **Used on N screens** chip (click it to see and focus those screens), a section’s Canvas toolbar lists the components its screens use, and Design mode shows the selected element’s other screens. The map reads React, Vue and Svelte component names from the bridge; `flowstage components [dir] [--json]` prints it, and canvas-rendered apps (Flutter, Compose) report it as unavailable. `components.renames` maps old names to current ones so story titles keep matching after a rename.
 
+**Accessibility checks.** A screen's actions menu (⋯ on its card, Canvas or Prototype) has **Check accessibility…**: text contrast (WCAG 1.4.3: 4.5:1, large text 3:1), tap targets under 24×24 px (2.5.8; under 44×44 on touch devices is a warning), controls and links without a name, images without `alt`, and fields with only a placeholder. **Show** opens the element in Design mode; **Send fixes to agent** makes one task. `flowstage a11y [dir] [--screen id] [--theme name|all] [--json] [--fix-task]` runs the same checks headless and exits 1 on any failure, so it works in CI. Automated checks catch some problems, not all: still try a keyboard and a screen reader.
+When you get an accessibility task, keep the look: fix contrast with existing colour tokens, grow hit areas with padding, prefer visible labels, then re-run `flowstage a11y --screen <id>`.
+
 An app can serve its own component previews with `"components": { "gallery": "#/__components?name={name}", "names": ["Button"] }`. The unconfigured page can create an **Add a components gallery route** task. For that task, build the route, make each named component directly reachable, configure the manifest, and run `flowstage check`. See `docs/manifest.md#components`.
 
 ## Figma

@@ -90,3 +90,19 @@ html[data-app-theme="dark"] .vr-dialog { color-scheme: dark; }
 @media (prefers-reduced-motion: reduce) {
   .vr-waiting .cv-frame::after { display: none; }
 }
+
+/* Check accessibility (#34) */
+.a11y-dialog { width: min(640px, calc(100vw - 32px)); }
+.a11y-body { max-height: min(60vh, 520px); overflow: auto; margin-right: -8px; padding-right: 8px; }
+.a11y-group h3 { font-size: 13px; margin: 14px 0 6px; }
+.a11y-group h3 small { color: var(--sub); font-weight: 400; }
+.a11y-group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.a11y-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; font-size: 13px; background: color-mix(in srgb, var(--ink, currentColor) 4%, transparent); }
+.a11y-row .a11y-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.a11y-row .a11y-text b { font-weight: 600; }
+.a11y-sev { width: 18px; text-align: center; font-weight: 700; flex: none; }
+.a11y-row.fail .a11y-sev { color: var(--danger, #d33); }
+.a11y-row.warn .a11y-sev { color: var(--warn, #c80); }
+.a11y-swatch { flex: none; font-size: 12px; font-weight: 600; padding: 2px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 20%, transparent); }
+.a11y-send { display: inline-flex; align-items: center; gap: 6px; }
+.a11y-send[hidden] { display: none; }

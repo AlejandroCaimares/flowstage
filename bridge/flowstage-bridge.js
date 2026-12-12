@@ -1006,6 +1006,96 @@
     return out;
   }
   ops.cssVars = function () { return cssVars(); };
+
+  // ---------- accessibility: raw facts for host/a11y-core.js (contrast, tap targets, names) ----------
+  // The bridge only measures; the host decides what fails, so the rules are tested without a browser.
+  function a11yScan() {
+    var out = { text: [], targets: [], names: [], truncated: false }, CAP = 600;
+    function visible(el) {
+      var cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return null;
+      var r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? { cs: cs, r: r } : null;
+    }
+    function hidden(el) { return !!el.closest('[aria-hidden="true"],[hidden],[inert]'); }
+    function idOf(el) { return noOf(el); }
+    function nameOf(el) { return layerName(el, kindOfEl(el, getComputedStyle(el))); }
+    // Nearest-first background colours until one is opaque; null means an image or gradient is under the text.
+    function backgrounds(el) {
+      var list = [];
+      for (var a = el; a && a.nodeType === 1; a = a.parentElement) {
+        var cs = getComputedStyle(a);
+        if (cs.backgroundImage && cs.backgroundImage !== 'none') return null;
+        var bg = cs.backgroundColor;
+        if (bg && bg !== 'transparent' && !/rgba\([^)]*,\s*0\)$/.test(bg)) {
+          list.push(bg);
+          if (!/rgba|\/\s*0?\.\d/.test(bg)) break;
+        }
+      }
+      return list;
+    }
+    function opacity(el) {
+      var o = 1;
+      for (var a = el; a && a.nodeType === 1; a = a.parentElement) o *= parseFloat(getComputedStyle(a).opacity) || 0;
+      return Math.round(o * 1000) / 1000;
+    }
+    function textOfNodes(el) {
+      var t = '';
+      for (var c = el.firstChild; c; c = c.nextSibling) if (c.nodeType === 3) t += c.nodeValue;
+      return t.replace(/\s+/g, ' ').trim();
+    }
+    function byIds(ids) {
+      return String(ids || '').split(/\s+/).map(function (id) { var x = id && document.getElementById(id); return x ? (x.textContent || '').trim() : ''; }).join(' ').trim();
+    }
+    function accName(el) {
+      var n = byIds(el.getAttribute('aria-labelledby')) || (el.getAttribute('aria-label') || '').trim();
+      if (n) return n;
+      var t = el.tagName;
+      if (/^(INPUT|SELECT|TEXTAREA)$/.test(t)) {
+        if (el.id) { var l = document.querySelector('label[for="' + (window.CSS && CSS.escape ? CSS.escape(el.id) : el.id) + '"]'); if (l && l.textContent.trim()) return l.textContent.trim(); }
+        var wrap = el.closest('label');
+        if (wrap && wrap.textContent.trim()) return wrap.textContent.trim();
+        if (t === 'INPUT' && /^(button|submit|reset)$/i.test(el.type) && el.value) return el.value;
+        return (el.getAttribute('title') || '').trim();
+      }
+      var txt = (el.innerText || el.textContent || '').trim();
+      if (txt) return txt;
+      var img = el.querySelector('img[alt]:not([alt=""]),[role="img"][aria-label],svg title');
+      if (img) return (img.getAttribute('alt') || img.getAttribute('aria-label') || img.textContent || '').trim();
+      return (el.getAttribute('title') || '').trim();
+    }
+    var all = document.body ? document.body.querySelectorAll('*') : [];
+    var INTERACTIVE = 'a[href],button,input:not([type="hidden"]),select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[onclick],[tabindex]:not([tabindex="-1"])';
+    for (var i = 0; i < all.length; i++) {
+      var el = all[i];
+      if (SKIP_TAGS.test(el.tagName) || el === editStyleEl || el === touchStyle || el === instantStyle) continue;
+      var v = visible(el);
+      if (!v) continue;
+      var t = el.tagName, own = textOfNodes(el);
+      if (own && out.text.length < CAP && !/^(svg|SVG|OPTION)$/.test(t)) {
+        out.text.push({ node: idOf(el), name: nameOf(el), sample: own.slice(0, 40), color: v.cs.color, backgrounds: backgrounds(el),
+          opacity: opacity(el), fontSize: parseFloat(v.cs.fontSize) || 16, fontWeight: parseInt(v.cs.fontWeight, 10) || 400,
+          disabled: !!el.closest('[disabled],[aria-disabled="true"]') });
+      }
+      var interactive = false;
+      try { interactive = el.matches(INTERACTIVE); } catch (e) {}
+      if (interactive && !hidden(el)) {
+        var p = el.parentElement, inline = t === 'A' && p && textOfNodes(p).length > 0 && getComputedStyle(el).display === 'inline';
+        if (out.targets.length < CAP) out.targets.push({ node: idOf(el), name: nameOf(el), w: Math.round(v.r.width), h: Math.round(v.r.height), inline: inline });
+        if (out.names.length < CAP) {
+          var field = /^(INPUT|SELECT|TEXTAREA)$/.test(t) && !/^(button|submit|reset|image)$/i.test(el.type || '');
+          out.names.push({ node: idOf(el), name: nameOf(el), kind: field ? 'field' : t === 'A' || el.getAttribute('role') === 'link' ? 'link' : 'control',
+            label: accName(el), placeholder: (el.getAttribute('placeholder') || '').trim() });
+        }
+      } else if ((t === 'IMG' || el.getAttribute('role') === 'img') && !hidden(el) && out.names.length < CAP) {
+        out.names.push({ node: idOf(el), name: nameOf(el), kind: 'image', label: t === 'IMG' ? el.getAttribute('alt') : accName(el), decorative: t === 'IMG' && el.getAttribute('alt') === '' });
+      }
+      if (out.text.length >= CAP && out.targets.length >= CAP && out.names.length >= CAP) { out.truncated = true; break; }
+    }
+    out.viewport = { w: window.innerWidth, h: window.innerHeight };
+    return out;
+  }
+  ops.a11y = function () { return a11yScan(); };
   // Which of these custom properties this screen uses: a rule that reads var(--x) and matches an element here, or an
   // inline style that does (Phase C, "where is this token used").
   ops.varUsage = function (m) {
@@ -1146,6 +1236,8 @@
   window.Flowstage = {
     __bridge: true,
     cssVars: cssVars,
+    /** Raw accessibility facts for `flowstage a11y` (contrast, tap targets, names); host/a11y-core.js judges them. */
+    a11yScan: a11yScan,
     version: VERSION,
     /** The named components that drew this screen, for `flowstage components` and the where-used map. */
     componentTree: componentTree,
