@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { detect, workspaceApps } from './detect-core.mjs';
 import { cloneRepo } from './git-import-core.mjs';
+export const FIND_PENDING = path.join('.flowstage', 'find-screens.pending');
 import { addProject, cloneRemoteFor, ensureLocationFor, readList, updateList, untilde, MANIFEST } from './projects.mjs';
 
 export function fileReader(root) {
@@ -81,6 +82,9 @@ export async function importFolder(folder, { app, port, dryRun, validate, truste
   }
   const project = await addProject(dir, { trusted, remote, packageManager: detection.packageManager });
   await ensureLocationFor(dir);
+  // The Canvas opens Find screens once, the first time this project is opened (owner, 2026-12-12).
+  await fsp.mkdir(path.join(dir, '.flowstage'), { recursive: true });
+  await fsp.writeFile(path.join(dir, FIND_PENDING), new Date().toISOString() + '\n').catch(() => {});
   return { dir, manifest, detection, project };
 }
 

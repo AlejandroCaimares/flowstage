@@ -7,6 +7,17 @@ async function responseData(response) {
   return data;
 }
 
+// After `flowstage import`, the Canvas opens this sheet once (the import leaves a marker; closing clears it).
+let pendingChecked = false;
+export async function maybeOpenFindScreens(ctx) {
+  if (pendingChecked || ctx.static || ctx.guest || ctx.present || ctx.manifest.type) return;
+  pendingChecked = true;
+  const { pending } = await fetch('__fs/screens/pending', { cache: 'no-store' }).then((r) => r.json()).catch(() => ({}));
+  if (!pending) return;
+  const dialog = openFindScreens(ctx);
+  dialog.addEventListener('close', () => { fetch('__fs/screens/pending', { method: 'POST' }).catch(() => {}); }, { once: true });
+}
+
 export function openFindScreens(ctx) {
   const status = h('p', { class: 'muted', role: 'status' }, 'Reading routes…');
   const list = h('div', { class: 'fs-found-list' });
@@ -98,4 +109,5 @@ export function openFindScreens(ctx) {
     };
   }
   load().catch((error) => { status.textContent = error.message; });
+  return dialog;
 }

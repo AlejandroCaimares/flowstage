@@ -439,6 +439,14 @@ async function dev(args) {
         const file = readCode(dir, u.searchParams.get('file'));
         return file ? reply(200, file) : reply(404, { error: 'File is unavailable.' });
       }
+      if (p === '/__fs/screens/pending') {
+        // Set by flowstage import: open Find screens once. GET reads it, POST clears it. Local only.
+        res.writeHead(isLocalWorkspaceRequest(req, local) ? 200 : 403, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        if (!isLocalWorkspaceRequest(req, local)) return res.end(JSON.stringify({ error: 'Available on this machine only.' }));
+        const marker = path.join(dir, '.flowstage', 'find-screens.pending');
+        if (req.method === 'POST') { await fsp.unlink(marker).catch(() => {}); return res.end(JSON.stringify({ pending: false })); }
+        return res.end(JSON.stringify({ pending: fs.existsSync(marker) }));
+      }
       if (p === '/__fs/screens/find' || p === '/__fs/screens/preview') {
         const reply = (code, body) => {
           res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });

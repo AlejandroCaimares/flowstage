@@ -42,6 +42,13 @@ test('source and route writes reject guests and cross-site requests over HTTP', 
     }
     throw new Error('Dev server did not start.');
   });
+  // Find screens opens once after an import: the marker reads true, a POST clears it, guests are refused.
+  await fs.mkdir(path.join(dir, '.flowstage'), { recursive: true });
+  await fs.writeFile(path.join(dir, '.flowstage', 'find-screens.pending'), 'x');
+  assert.equal((await fetch(base + '/__fs/screens/pending', { headers: { 'x-forwarded-for': '192.0.2.5' } })).status, 403);
+  assert.deepEqual(await (await fetch(base + '/__fs/screens/pending')).json(), { pending: true });
+  assert.deepEqual(await (await fetch(base + '/__fs/screens/pending', { method: 'POST' })).json(), { pending: false });
+  assert.deepEqual(await (await fetch(base + '/__fs/screens/pending')).json(), { pending: false });
   const forwarded = { 'x-forwarded-for': '192.0.2.5' };
   for (const [endpoint, method] of [['code', 'GET'], ['code/match', 'POST'], ['screens/find', 'POST']]) {
     assert.equal((await fetch(base + '/__fs/' + endpoint, { method, headers: forwarded })).status, 403);

@@ -20,7 +20,7 @@ import { onAnyReady, onAnyEvent } from './frame.js';
 import { newId, placeOf, hashOf } from './comments-core.js';
 import { I } from './design-icons.js';
 import { LAYER_PROPS } from './tweak-requests.js';
-import { canvasPageHash } from './pages-core.js';
+import { addPage, canvasPageHash } from './pages-core.js';
 import { createTokenMatcher, matchTokenRow } from './token-lint-core.js';
 
 const varName = (v) => { const m = /^\s*var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)\s*$/.exec(String(v || '')); return m ? m[1] : null; };
@@ -769,7 +769,15 @@ export function createDesign(ctx) {
       if (!data.candidates.length) { ctx.toast('No matching source found for this layer.'); return; }
       ctx.codeCandidates = data.candidates;
       const { file, line } = data.candidates[0];
-      const page = ctx.board.value()?.pages.find((candidate) => candidate.kind === 'code' && !candidate.archived);
+      let page = ctx.board.value()?.pages.find((candidate) => candidate.kind === 'code' && !candidate.archived);
+      // No Code page yet: add a saved one (owner, 2026-12-12), so the next jump and the Pages list find it.
+      if (!page && ctx.manifest.canvas?.render !== 'app' && ctx.board.editable?.()) {
+        const before = ctx.board.value();
+        const next = addPage(before, 'code');
+        ctx.board.commit(before, next.board);
+        await ctx.board.flush();
+        if (ctx.board.value()?.pages.some((candidate) => candidate.id === next.page.id)) page = next.page;
+      }
       setOpen(false);
       ctx.go(page && ctx.manifest.canvas?.render !== 'app' ? canvasPageHash(page.id, { file, line }) :
         '#/canvas?' + new URLSearchParams({ code: '1', file, line }));

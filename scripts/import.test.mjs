@@ -57,7 +57,9 @@ test('CLI dry run and import never run hooks or overwrite a manifest', async (t)
   assert.equal(preview.detection.devPort, 5173);
   const file = path.join(app, 'flowstage.json');
   await assert.rejects(fs.stat(file), { code: 'ENOENT' });
+  await assert.rejects(fs.stat(path.join(app, '.flowstage', 'find-screens.pending')), { code: 'ENOENT' }); // dry run leaves nothing
   const result = JSON.parse(run('import', app, '--json'));
+  await fs.stat(path.join(app, '.flowstage', 'find-screens.pending')); // the Canvas opens Find screens once
   assert.equal(result.project.id, 'known');
   assert.equal(result.project.port, 4786);
   assert.equal(JSON.parse(await fs.readFile(path.join(home, 'projects.json'), 'utf8')).projects[0].packageManager, 'npm');

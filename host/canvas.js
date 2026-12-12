@@ -21,11 +21,13 @@ import { createLayers, layerName, LAYERS_ICON } from './layers.js';
 import { unionBox } from './snap-core.js';
 import { closeMenu, menu } from './menu.js';
 import { compareItems, compareSelectionButton } from './compare-entry.js';
+import { maybeOpenFindScreens } from './find-screens.js';
 
 export function mountCanvas(root, ctx, route) {
   const m = ctx.manifest;
   const cfg = m.canvas || {};
   if (cfg.render === 'app' && cfg.path && !route.params.has('code')) return mountAppBoard(root, ctx, route);
+  setTimeout(() => void maybeOpenFindScreens(ctx), 600); // once, right after `flowstage import`
   const screens = m.screens || [];
   const byId = new Map(screens.map((s) => [s.id, s]));
   function pageFor(data, params) {
