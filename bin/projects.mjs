@@ -78,7 +78,7 @@ export async function nextPort(list, { skip = [], from = FIRST_PORT } = {}) {
 }
 
 /** Add a project folder (or return it if it's there). Its port is picked once and kept. */
-export async function addProject(dir, { touch = false } = {}) {
+export async function addProject(dir, { touch = false, trusted, packageManager } = {}) {
   const abs = path.resolve(dir);
   if (!fs.existsSync(path.join(abs, MANIFEST))) throw new Error(`No ${MANIFEST} in ${tilde(abs)}.`);
   let entry;
@@ -88,6 +88,8 @@ export async function addProject(dir, { touch = false } = {}) {
       entry = { id: idFor(abs), path: abs, port: await nextPort(list), added: new Date().toISOString() };
       list.projects.push(entry);
     }
+    if (trusted !== undefined) entry.trusted = trusted;
+    if (packageManager) entry.packageManager = packageManager;
     if (touch) entry.opened = new Date().toISOString();
     try { entry.name = JSON.parse(fs.readFileSync(path.join(abs, MANIFEST), 'utf8')).name || entry.name; } catch {}
     return list;

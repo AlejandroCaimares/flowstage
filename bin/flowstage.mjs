@@ -10,6 +10,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { importFolder } from './import.mjs';
 import { createShooter } from './shots.mjs';
 import { diffCmd } from './diff.mjs';
 import { createComponents, STORYBOOK_PATH, storybookFile, componentsCmd } from './components.mjs';
@@ -64,7 +65,8 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split('=');
-      if (v !== undefined) out[k] = v;
+      if (v !== undefined) out[k] = a.slice(a.indexOf('=') + 1);
+      else if (['dry-run', 'json', 'yes'].includes(k)) out[k] = true;
       else if (argv[i + 1] && !argv[i + 1].startsWith('--')) out[k] = argv[++i];
       else out[k] = true;
     } else out._.push(a);
@@ -87,13 +89,17 @@ async function readManifest(dir) {
 }
 
 /** Problems a person or an agent should fix, as strings. Empty = fine. */
-function checkManifest(m) {
+export function checkManifest(m) {
   const errs = [], warns = [];
   if (!m || typeof m !== 'object') return { errs: ['Manifest is not an object'], warns };
   errs.push(...checkManifestType(m));
   // A design system is the opposite of an app: there is no app to run and no screens or flows to review. Only the
   // design-system bits below (tokens, components, grids, present) apply. An app manifest is unchanged.
   const designSystem = isDesignSystem(m);
+  if (m.app?.argv !== undefined && (!Array.isArray(m.app.argv) || !m.app.argv.length ||
+    m.app.argv.some((arg) => typeof arg !== 'string' || !arg || arg.includes('\0')) || m.app.command)) {
+    errs.push('app.argv must be a nonempty array of arguments, used without app.command');
+  }
   if (!designSystem && (!m.app || (!m.app.url && !m.app.serve))) errs.push('app.url (a running dev server) or app.serve (a folder to serve) is required');
   if (!designSystem) {
     errs.push(...checkVariants(m.screens || []));
@@ -1073,20 +1079,28 @@ async function dev(args) {
   // "{port}" in app.url / app.command = a free port Flowstage picks (from app.port, default 5180).
   let child = null;
   const a = { ...(manifest.app || {}) };
-  if (/\{port\}/.test((a.url || '') + (a.command || ''))) {
+  let appPort = a.port;
+  if (/\{port\}/.test((a.url || '') + (a.command || '') + (a.argv || []).join(' '))) {
     const p = args['app-port'] ? Number(args['app-port']) : await freePort(Number(a.port || 5180));
+    appPort = p;
+    if (Array.isArray(a.argv)) a.argv = a.argv.map((arg) => arg.replaceAll('{port}', p));
     a.url = (a.url || 'http://localhost:{port}').replaceAll('{port}', p);
     if (a.command) a.command = a.command.replaceAll('{port}', p);
   }
   appUrl = a.url || null;
   components.update();
   await startAppProxy();
-  if (a.command && !args['no-app']) {
+  if ((a.command || a.argv?.length) && !args['no-app']) {
     const already = a.url ? await waitForUrl(a.url, 600) : false;
     if (already) console.log(c.yellow(`something already answers at ${a.url}; using it. If that is not this app, use "{port}" in app.url and app.command.`));
     else {
-      console.log(c.dim(`starting app: ${a.command}`));
-      child = spawn(a.command, { cwd: path.resolve(dir, a.cwd || '.'), shell: true, env: { ...process.env, FLOWSTAGE: '1', FORCE_COLOR: '1' } });
+      console.log(c.dim(`starting app: ${a.command || a.argv.join(' ')}`));
+      const options = { cwd: path.resolve(dir, a.cwd || '.'), env: { ...process.env, FLOWSTAGE: '1', FORCE_COLOR: '1' } };
+      if (a.argv) {
+        if (appPort) options.env.PORT = String(appPort);
+        child = spawn(a.argv[0], a.argv.slice(1), options);
+      } else child = spawn(a.command, { ...options, shell: true });
+      child.on('error', (error) => console.error(c.red(error.message)));
       const pipe = (s) => s.on('data', (d) => String(d).split('\n').filter(Boolean).forEach((l) => console.log(c.dim('  app │ ') + l)));
       pipe(child.stdout); pipe(child.stderr);
       child.on('exit', (code) => console.log(c.yellow(`app exited (${code})`)));
@@ -1304,6 +1318,20 @@ async function check(args) {
   const counts = isDesignSystem(m) ? `design system · ${n('tweaks')} tweaks` : `${n('screens')} screens · ${n('flows')} flows · ${n('tweaks')} tweaks`;
   console.log(`${errs.length ? c.red('✗') : c.green('✓')} ${counts}`);
   process.exit(errs.length ? 1 : 0);
+}
+
+async function importCmd(args) {
+  if (!args._[1]) throw new Error('Use flowstage import <folder>.');
+  const result = await importFolder(args._[1], {
+    app: args.app, port: args.port, dryRun: args['dry-run'], validate: checkManifest,
+  });
+  if (result.exists) throw new Error(result.error);
+  if (args.json) console.log(JSON.stringify(result, null, 2));
+  else if (result.apps) console.log('Choose a workspace app with --app <path>:\n' + result.apps.join('\n'));
+  else {
+    console.log(result.detection.reasons.join('\n'));
+    console.log(args['dry-run'] ? JSON.stringify(result.manifest, null, 2) : `Imported ${result.dir}`);
+  }
 }
 
 // ---------- shot ----------
@@ -2185,6 +2213,7 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       With --host, an app.url on localhost reaches guests through Flowstage on its own port (port + 1000, or --proxy-port <n>),
       behind the same code, HMR included. Through a tunnel: tunnel that port too and pass --app-tunnel <its https URL>.
       Open on device (top right in the browser) switches the network on later and shows a QR code for a phone.
+  flowstage import <folder> [--dry-run] [--json] [--app <path>] [--port N]
   flowstage init [dir] [--stack html|react|<other>] [--name "My app"] [--design-system]
       Scaffold a project (html and react have templates; other stacks get a manifest only).
       --design-system: a design-system repo with Tokens, Components and Docs pages, and no screens or flows.
@@ -2272,6 +2301,6 @@ async function componentsCmdRun(a) {
   const { launchChrome, connect, firstPage } = await import('./cdp.mjs');
   return componentsCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage });
 }
-const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
+const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, import: importCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(e.exitCode || 1); });

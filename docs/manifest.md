@@ -40,6 +40,8 @@ Optional. The id of the screen shown as the project's picture on its card in the
 
 ## app
 
+Imported apps can use `app.argv` to start a dev server directly. Give the executable first, then each argument as a separate string, such as `["npm", "run", "dev", "--", "--port", "{port}"]`. Use either `argv` or `command`. Flowstage substitutes `{port}` in each argument.
+
 | key | meaning |
 |---|---|
 | `serve` | A folder Flowstage serves at `/app/` (static HTML/CSS/JS, or a build output such as `dist/`). The bridge is injected into every HTML page, and the app is same-origin with the host. |

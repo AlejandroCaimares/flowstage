@@ -300,8 +300,19 @@ async function paintDialog() {
       el.innerHTML = dlg(`<h3>Add a project</h3>
         <button class="choice" data-go="#/init"><span class="icon-badge acc">${I.plus}</span><span><b>New project</b><span class="muted">Start one from a template (HTML or React) in a folder you pick.</span></span></button>
         <button class="choice" data-act="addfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Open a folder…</b><span class="muted">A folder with a <code>flowstage.json</code>. It gets the next free port and keeps it.</span></span></button>
+        <button class="choice" data-act="importfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Import a folder…</b><span class="muted">Set up Flowstage for an existing app.</span></span></button>
         <button class="choice" data-go="#/addloc"><span class="icon-badge acc">${I.search}</span><span><b>Find projects in a folder</b><span class="muted">Every <code>flowstage.json</code> under it shows up, under its real folders.</span></span></button>
         <div class="acts"><button class="btn ghost" data-close>Cancel</button></div>`);
+      return;
+    }
+    case 'import-app': {
+      const { path, apps } = dialogState.importFolder || {};
+      if (!path) return close();
+      el.innerHTML = dlg(`<h3>Choose an app</h3>
+        <p class="muted">${esc(path)}</p>
+        <label class="field"><span>Workspace app</span><select id="import-app">${apps.map((app) => `<option>${esc(app)}</option>`).join('')}</select></label>
+        <p class="err" id="import-error"></p>
+        <div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="importapp">Import app</button></div>`);
       return;
     }
     case 'init': {
@@ -581,6 +592,26 @@ async function act(a, el) {
       el.disabled = true;
       try { const o = await api('init', { parent: $('#i-parent').value, name: $('#i-name').value, stack }); await refresh(); return go(`#/open/${o.id}`); }
       catch (e) { el.disabled = false; return errIn('#i-err', e); }
+    }
+    case 'importfolder': {
+      try {
+        const { path } = await api('pick-folder', { prompt: 'Choose an app folder to import' });
+        if (!path) return;
+        const result = await api('import-folder', { path });
+        if (result.apps) {
+          dialogState.importFolder = { path, apps: result.apps };
+          return go('#/import-app');
+        }
+        await refresh();
+        return go(`#/open/${result.project.id}`);
+      } catch (e) { return toast(e.message, true); }
+    }
+    case 'importapp': {
+      try {
+        const { project } = await api('import-folder', { path: dialogState.importFolder.path, app: $('#import-app').value });
+        await refresh();
+        return go(`#/open/${project.id}`);
+      } catch (e) { return errIn('#import-error', e); }
     }
     case 'addfolder': {
       try {
