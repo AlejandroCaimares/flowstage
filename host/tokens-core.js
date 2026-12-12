@@ -108,6 +108,12 @@ export function displayValue(v, type) {
 }
 
 /** Colour strings → [r, g, b, a] (0–255, a 0–1), or null. Hex (3/4/6/8), rgb(a), hsl(a). */
+const colorNumber = String.raw`[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?`;
+const rgbPattern = new RegExp(String.raw`^rgba?\(\s*(${colorNumber}%?)[\s,]+(${colorNumber}%?)[\s,]+(${colorNumber}%?)(?:[\s,/]+(${colorNumber}%?))?\s*\)$`);
+const hslPattern = new RegExp(String.raw`^hsla?\(\s*(${colorNumber})(deg|grad|rad|turn)?[\s,]+(${colorNumber})%[\s,]+(${colorNumber})%(?:[\s,/]+(${colorNumber}%?))?\s*\)$`);
+const clamp = (value, max) => Math.max(0, Math.min(max, value));
+const alphaChannel = (s) => s == null ? 1 : clamp(parseFloat(s) / (s.endsWith('%') ? 100 : 1), 1);
+
 export function parseColor(s) {
   if (typeof s !== 'string') return null;
   const t = s.trim().toLowerCase();
@@ -116,13 +122,14 @@ export function parseColor(s) {
     const h = m[1].length <= 4 ? [...m[1]].map((c) => c + c).join('') : m[1];
     return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), h.length === 8 ? +(parseInt(h.slice(6, 8), 16) / 255).toFixed(3) : 1];
   }
-  m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/.exec(t);
-  if (m) return [+m[1], +m[2], +m[3], m[4] == null ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : +m[4]].map((x, i) => (i < 3 ? Math.round(x) : x));
-  m = /^hsla?\(\s*([\d.]+)(?:deg)?[\s,]+([\d.]+)%[\s,]+([\d.]+)%(?:[\s,/]+([\d.]+%?))?\s*\)$/.exec(t);
+  m = rgbPattern.exec(t);
+  if (m) return m.slice(1, 4).map((v) => Math.round(clamp(v.endsWith('%') ? parseFloat(v) / 100 * 255 : +v, 255))).concat(alphaChannel(m[4]));
+  m = hslPattern.exec(t);
   if (m) {
-    const h = (+m[1] % 360) / 360, sat = +m[2] / 100, l = +m[3] / 100;
+    const turn = +m[1] / ({ turn: 1, rad: 2 * Math.PI, grad: 400, deg: 360 }[m[2]] ?? 360);
+    const h = ((turn % 1) + 1) % 1, sat = clamp(+m[3], 100) / 100, l = clamp(+m[4], 100) / 100;
     const f = (n) => { const k = (n + h * 12) % 12; return l - sat * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
-    return [f(0), f(8), f(4)].map((x) => Math.round(x * 255)).concat(m[4] == null ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : +m[4]);
+    return [f(0), f(8), f(4)].map((x) => Math.round(x * 255)).concat(alphaChannel(m[5]));
   }
   return null;
 }
@@ -590,6 +597,8 @@ export function checkTokensConfig(cfg) {
   if (cfg.modes !== undefined && (!isObj(cfg.modes) || Object.values(cfg.modes).some((f) => typeof f !== 'string'))) errs.push('tokens.modes must map a theme name to a token file');
   if (cfg.cssPrefix !== undefined && (typeof cfg.cssPrefix !== 'string' || !/^[a-z0-9-]*$/i.test(cfg.cssPrefix))) errs.push('tokens.cssPrefix must be letters, digits and dashes');
   const globList = (v) => Array.isArray(v) && v.length && v.every((f) => typeof f === 'string' && f);
+  if (cfg.lint !== undefined && !isObj(cfg.lint)) errs.push('tokens.lint must be an object');
+  else if (cfg.lint?.ignore !== undefined && (!Array.isArray(cfg.lint.ignore) || cfg.lint.ignore.some((f) => typeof f !== 'string' || !f.trim()))) errs.push('tokens.lint.ignore must be a list of paths or globs');
   if (cfg.brands !== undefined && (!isObj(cfg.brands) || !Object.values(cfg.brands).every(globList))) errs.push('tokens.brands must map a brand name to a list of paths or globs');
   if (cfg.collections !== undefined && (!isObj(cfg.collections) || !Object.values(cfg.collections).every((c) => COLLECTION_KINDS.includes(c) || (isObj(c) && (c.kind === undefined || COLLECTION_KINDS.includes(c.kind)) && (c.files === undefined || globList(c.files))))))
     errs.push(`tokens.collections must map a collection name to a kind (${COLLECTION_KINDS.join(', ')}) or { "kind", "files": [globs] }`);

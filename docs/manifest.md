@@ -256,8 +256,11 @@ Optional. Where the project's design tokens are, for `flowstage tokens` (and the
 - **format**: `auto` (default), `dtcg` (W3C Design Tokens: `$value`, `$type`, group `$type` inherited, `{a.b}` aliases), `tokens-studio` (`value`/`type`, sets and `$themes`, simple math like `{space.sm} * 2`) or `style-dictionary` (`value`, `{a.b}` references; types inferred from paths and values). All three read into one model.
 - **modes**: a theme name → the file with that theme's values. Without it, a file named `…dark…` or `…light…` is that mode, and with only a dark file the base is light. Tokens Studio `$themes` are modes.
 - **cssPrefix**: when the app's custom properties carry a prefix (`--ds-color-bg` for `color.bg`).
+- **lint.ignore**: paths or globs relative to the manifest, such as `["src/vendor/**"]`.
 
 `flowstage tokens --live` reads the app's CSS custom properties in each theme and matches them: by name (`color.bg` → `--color-bg`, or `--bg` when that's unique), then colours by value. `flowstage tokens export --format dtcg|css` writes one DTCG file (modes kept in `$extensions`) or CSS custom properties. `flowstage check` reports alias cycles and unknown references as errors.
+
+`flowstage tokens lint [dir] [--json] [--fix-task]` reports hard-coded colours, spacing, radii, font sizes and shadows that match a token. It scans CSS, SCSS, static styles in JavaScript or TypeScript, and Vue and Svelte style blocks. It skips token source files, CSS custom property declarations, comments, and lines with a `flowstage-lint-ignore` comment. It uses the first brand's values across all token themes and reports the brand. Pixel and rem lengths are compared using 16px per rem. Numeric lengths in JS style objects are treated as pixels. A finding is exact, near (up to 2 RGB levels per channel and 0.01 alpha), or ambiguous (all matching paths are shown). Running lint reports findings without changing source files. `--fix-task` creates one agent task when there are findings. Design mode uses the active theme of the same model to hint at matches on unbound properties.
 
 ## grids
 

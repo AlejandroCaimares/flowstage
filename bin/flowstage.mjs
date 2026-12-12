@@ -1765,6 +1765,7 @@ function describeContext(x) {
     return lines;
   }
   if (k.kind === 'tokens') {
+    if (Array.isArray(k.findings)) return [['check', 'flowstage tokens lint, then flowstage check']];
     // Suggested on the Tokens page: make each change in the token source files (or the CSS, for code-only tokens).
     lines.push(['tokens', c.yellow('Token changes suggested on the Tokens page. Make them in the token source files, in their own format; keep aliases as aliases.')]);
     if (k.files?.length) lines.push(['files', k.files.join(' · ')]);
@@ -2031,6 +2032,8 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       and matches them: by name, then colours by value; what is only in code and only in files is listed.
   flowstage tokens export [dir] --format dtcg|css [--out file]
       Write the tokens as one DTCG file (modes kept) or as CSS custom properties (:root plus [data-fs-theme] per mode).
+  flowstage tokens lint [dir] [--json] [--fix-task]
+      Find hard-coded styles that match tokens. --fix-task sends the findings as one agent task.
   flowstage video <flow-id> [dir] [--out file] [--size 1920x1080] [--format mp4|webm|gif] [--speed 1] [--theme light|dark] [--iteration 2] [--background preset|hex] [--no-card] [--port <n>] [--all]
       Record a flow as a video for people who won't open Flowstage: headless Chrome plays it in Present, ffmpeg encodes it
       (mp4 with a chapter per step; gif ≤ 960 wide). Starts its own server on localhost (or --port: use a running one).
@@ -2076,7 +2079,7 @@ if (cmd === 'version' || (!cmd && (args.version || args.v))) { console.log(JSON.
 async function tokensCmdRun(a) {
   const { startServer } = await import('./video-cmd.mjs');
   const { launchChrome, connect, firstPage, sleep } = await import('./cdp.mjs');
-  return tokensCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage, sleep });
+  return tokensCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage, sleep, sendOps });
 }
 const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }

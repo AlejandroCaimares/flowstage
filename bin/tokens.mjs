@@ -1,9 +1,11 @@
 // Phase C1: find and read a project's token files into the model (host/tokens-core.js), and the `flowstage tokens` command.
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildBrands, cssTokenFiles, isMaterialTheme, matchLive, materialFiles, modeFilesFromDTCG, READ_CSS_VARS, toCSS, toDTCG } from '../host/tokens-core.js';
+import { buildBrands, checkTokensConfig, cssTokenFiles, isMaterialTheme, matchLive, materialFiles, modeFilesFromDTCG, READ_CSS_VARS, toCSS, toDTCG } from '../host/tokens-core.js';
+import { createTokenMatcher, lintSource } from '../host/token-lint-core.js';
+import { newId } from '../host/comments-core.js';
 
-const SKIP = new Set(['node_modules', '.git', '.flowstage', 'dist', 'build', '.next', 'coverage', 'storybook-static', 'flowstage-assets']);
+const SKIP = new Set(['node_modules', '.git', '.flowstage', 'dist', 'build', '.next', 'coverage', 'storybook-static', 'flowstage-assets', 'flowstage-export']);
 const AUTO = ['tokens/**/*.json', 'tokens/**/*.css', 'design-tokens/**/*.json', 'design-tokens/**/*.css', 'properties/**/*.json', '**/*.tokens.json', '**/*.tokens', '**/*.tokens.css', '**/material-theme.json'];
 const MODE_NAME = /(^|[._-])(light|dark)([._-]|$)/i;
 
@@ -20,14 +22,14 @@ export function globRe(glob) {
   return new RegExp('^' + re + '$');
 }
 
-function walk(dir, depth = 0, rel = '', out = []) {
-  if (depth > 6) return out;
+function walk(dir, depth = 6, rel = '', out = []) {
+  if (depth < 0) return out;
   let entries = [];
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
   for (const e of entries) {
     if (SKIP.has(e.name) || (e.name.startsWith('.') && e.name !== '.tokens')) continue;
     const r = rel ? rel + '/' + e.name : e.name;
-    if (e.isDirectory()) walk(path.join(dir, e.name), depth + 1, r, out);
+    if (e.isDirectory()) walk(path.join(dir, e.name), depth - 1, r, out);
     else if (e.isFile()) out.push(r);
   }
   return out;
@@ -71,6 +73,7 @@ export function loadTokenFiles(dir, cfg = {}) {
       files.push({ name: folder === '.' ? '(Tokens Studio)' : folder, json: assembled, format: 'tokens-studio' });
     } catch (e) { problems.push(`${folder}: ${e.message}`); }
   }
+  const paths = picked.map((f) => path.posix.normalize(f));
   picked = picked.filter((f) => ![...studio].some((s) => (s === '.' ? !f.includes('/') : f.startsWith(s + '/'))));
 
   const modeOf = new Map(modeFiles.map(([mode, f]) => [f, mode]));
@@ -119,16 +122,16 @@ export function loadTokenFiles(dir, cfg = {}) {
   if (modes.has('dark') && !modes.has('light') && !files.some((x) => x.format === 'tokens-studio')) {
     for (const x of files.filter((x) => !x.mode)) files.push({ ...x, mode: 'light' });
   }
-  return { files, problems };
+  return { files, problems, paths };
 }
 
 /**
  * The whole model for a project folder: the first brand's model, plus brands: [{ name, tokens, modes, problems,
  * collections, collectionsOn }] when the project has more than one brand (one brand is shown at a time).
  */
-export function projectTokens(dir, manifest) {
+export function projectTokens(dir, manifest, loaded) {
   const cfg = manifest?.tokens || {};
-  const { files, problems } = loadTokenFiles(dir, cfg);
+  const { files, problems } = loaded ?? loadTokenFiles(dir, cfg);
   const kinds = Object.fromEntries(Object.entries(cfg.collections || {}).map(([n, c]) => [n, typeof c === 'string' ? c : c?.kind]).filter(([, k]) => k));
   const { brands, models } = buildBrands(files.map(({ format, ...f }) => f), { format: cfg.format || 'auto', brandGroup: cfg.brandGroup, collectionKinds: kinds });
   const model = models[0];
@@ -166,11 +169,12 @@ export function tokensPayload(t, cssPrefix = '') {
     brands: t.brands.map((b) => ({ ...b, brand: b.name })), icons: t.icons || [] };
 }
 
-/** `flowstage tokens [dir] [--json] [--live] [export --format dtcg|css] [--out file]` */
-export async function tokensCmd(args, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage, sleep }) {
+/** List, export, or lint a project's design tokens. */
+export async function tokensCmd(args, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage, sleep, sendOps }) {
   const sub = args._[1] === 'export' || args._[1] === 'lint' ? args._[1] : null;
   const dir = path.resolve(args._[sub ? 2 : 1] || '.');
   const manifest = await readManifest(dir);
+  if (sub === 'lint') return lintCmd(dir, manifest, args, { c, sendOps });
   const model = projectTokens(dir, manifest);
   if (sub === 'export') {
     const format = args.format || 'dtcg';
@@ -214,6 +218,53 @@ export async function tokensCmd(args, { c, readManifest, startServer, launchChro
   }
   for (const p of model.problems) console.log(c.red('  problem ') + p);
   if (model.problems.length) process.exitCode = 1;
+}
+
+const findingLine = (f) => `${JSON.stringify(f.file)}:${f.line} ${f.property}: ${JSON.stringify(f.value)} → ${f.tokens.join(', ')} (${f.confidence})`;
+
+async function lintCmd(dir, manifest, args, { c, sendOps }) {
+  const errors = checkTokensConfig(manifest.tokens);
+  if (errors.length) throw new Error(errors.join('\n'));
+  const cfg = manifest.tokens || {};
+  const loaded = loadTokenFiles(dir, cfg);
+  const model = projectTokens(dir, manifest, loaded);
+  const brand = model.brands[0]?.name ?? null;
+  const ignore = (cfg.lint?.ignore || []).map((g) => globRe(path.posix.normalize(g)));
+  const definitions = new Set(loaded.paths);
+  const match = createTokenMatcher(model.tokens.values());
+  const findings = [];
+  const problems = [...model.problems];
+  for (const file of model.tokens.size ? walk(dir, Infinity).sort() : []) {
+    if (!/\.(css|scss|[jt]sx?|vue|svelte)$/i.test(file) || definitions.has(file) || ignore.some((g) => g.test(file))) continue;
+    let source;
+    try { source = fs.readFileSync(path.join(dir, file), 'utf8'); }
+    catch (e) { problems.push(`${file}: ${e.message}`); continue; }
+    findings.push(...lintSource(file, source, match));
+  }
+  const report = { brand, findings, problems };
+  if (args['fix-task'] && findings.length) {
+    const id = newId();
+    const at = new Date().toISOString();
+    const author = 'Flowstage token lint';
+    const text = [
+      `Replace these hard-coded values with tokens${brand ? ` for the ${JSON.stringify(brand)} brand` : ''}.`,
+      ...findings.map(findingLine),
+      '',
+      'Use the codebase’s existing token syntax, such as a CSS custom property or a theme object. Where several tokens match, choose by the property’s purpose and ask if the intended token is unclear. Preserve the intended appearance across themes. Run flowstage tokens lint and flowstage check, then mark the task done.',
+    ].join('\n');
+    const comment = { id, anchor: { view: 'tokens' }, author, created: at, text, context: { kind: 'tokens', brand, findings } };
+    const store = await sendOps(dir, {}, [{ op: 'add', comment }, { op: 'send', id, to: 'agent', by: author, at }]);
+    report.task = { id, number: store.comments.findIndex((x) => x.id === id) + 1 };
+  }
+  if (args.json) console.log(JSON.stringify(report, null, 2));
+  else {
+    console.log(c.bold(`${findings.length} token lint finding${findings.length === 1 ? '' : 's'}`) + (brand ? ` · brand ${JSON.stringify(brand)}` : ''));
+    if (!model.tokens.size) console.log(c.dim('No token files with usable values were found.'));
+    for (const finding of findings) console.log('  ' + findingLine(finding));
+    for (const problem of problems) console.log(c.red('  problem ') + problem);
+    if (report.task) console.log(`${c.green('✓')} Created agent task #${report.task.number}`);
+  }
+  if (problems.length) process.exitCode = 1;
 }
 
 /** The app's custom properties in each theme, read in headless Chrome: { '--name': { light, dark } }. */

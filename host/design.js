@@ -20,6 +20,7 @@ import { onAnyReady, onAnyEvent } from './frame.js';
 import { newId, placeOf, hashOf } from './comments-core.js';
 import { I } from './design-icons.js';
 import { LAYER_PROPS } from './tweak-requests.js';
+import { createTokenMatcher, matchTokenRow } from './token-lint-core.js';
 
 const varName = (v) => { const m = /^\s*var\(\s*(--[\w-]+)\s*(?:,[^)]*)?\)\s*$/.exec(String(v || '')); return m ? m[1] : null; };
 const short = (name) => String(name).replace(/^--/, '');
@@ -52,6 +53,8 @@ export function createDesign(ctx) {
   let sel = null;          // { L, snap }
   let past = [], future = [], lastKey = null, lastT = 0;
   let tokenCache = new Map(); // iframe -> { theme, list }
+  let lintModel = null;
+  let lintMatch = () => null;
   let tokPop = null;
   let note = '';
   let fourSides = false;   // padding: one field per side
@@ -377,6 +380,25 @@ export function createDesign(ctx) {
   }
 
   // ---------- tokens ----------
+  function lintMatcher() {
+    if (lintModel?.manifest !== ctx.manifest) {
+      const data = fetch('__fs/tokens', { cache: 'no-store' })
+        .then((r) => r.ok ? r.json() : null).catch(() => null);
+      lintModel = { manifest: ctx.manifest, data, modes: new Map() };
+    }
+    const { data, modes } = lintModel;
+    const mode = ctx.prefs.theme;
+    if (!modes.has(mode)) modes.set(mode, data.then((model) => createTokenMatcher(model?.tokens || [], { mode })));
+    return modes.get(mode);
+  }
+  function withTokenHint(field, prop, value) {
+    if (varName(value)) return field;
+    const match = matchTokenRow(lintMatch, prop, value, isEdited(prop) ? value : sel.snap.declared?.[prop]);
+    if (!match) return field;
+    const paths = match.tokens.join(', ');
+    return h('div', { class: 'ds-field-with-match' }, field,
+      h('div', { class: 'ds-token-match', title: paths }, match.confidence === 'near' ? 'Nearly matches ' : 'Matches ', h('code', null, paths)));
+  }
   async function tokens() {
     if (!sel || !sel.L.f.bridge) return [];
     const k = sel.L.f.iframe;
@@ -577,7 +599,7 @@ export function createDesign(ctx) {
         onclick: (e) => (tok ? put(computed(prop)) : pickToken(prop, e.currentTarget, o.also)) })
       : null;
     wrap.append(...[lead, control, tokBtn].filter(Boolean));
-    return wrap;
+    return o.tokens === false ? wrap : withTokenHint(wrap, prop, v);
   }
   /** Drag a field's lead sideways to change its number, like Figma. */
   function scrub(lead, put, get, parse, fmt, step) {
@@ -638,7 +660,8 @@ export function createDesign(ctx) {
     }
     const a = alphaOf(c);
     return h('div', { class: 'ds-line', title: o.title || prop },
-      h('div', { class: 'ds-f color' + (edited ? ' ch' : '') + (tok ? ' bound' : '') }, sw, value, a < 1 && !tok ? h('span', { class: 'ds-alpha' }, Math.round(a * 100) + '%') : null),
+      withTokenHint(h('div', { class: 'ds-f color' + (edited ? ' ch' : '') + (tok ? ' bound' : '') },
+        sw, value, a < 1 && !tok ? h('span', { class: 'ds-alpha' }, Math.round(a * 100) + '%') : null), prop, v),
       h('div', { class: 'ds-end' },
         h('button', { class: 'ds-ib ds-tokbtn', title: tok ? 'Detach: keep the color, drop the token' : 'Use a color token', html: tok ? I.detach : I.token, onclick: (e) => (tok ? set(prop, hexOf(c)) : pickToken(prop, e.currentTarget)) }),
         o.remove ? h('button', { class: 'ds-ib', title: o.removeTitle || 'Remove', html: I.minus, onclick: o.remove }) : null));
@@ -701,7 +724,10 @@ export function createDesign(ctx) {
 
   // ---------- the inspector ----------
   async function paintPanel() {
-    const toks = sel ? await tokens() : [];
+    const selection = sel, theme = ctx.prefs.theme, manifest = ctx.manifest;
+    const [toks, match] = sel ? await Promise.all([tokens(), lintMatcher()]) : [[], lintMatch];
+    if (sel !== selection || ctx.prefs.theme !== theme || ctx.manifest !== manifest) return;
+    lintMatch = match;
     const keep = focusOf();
     const scrollTop = panel.querySelector('.ds-body')?.scrollTop || 0;
     panel.replaceChildren();
@@ -1123,6 +1149,7 @@ export function createDesign(ctx) {
     /** Zoom changed: keep boxes and badges crisp. */
     rescale() { for (const L of overlays) paintBadge(L); },
     onTheme() { tokenCache = new Map(); if (sel) refresh(); },
+    onTokens() { lintModel = null; if (sel) paintPanel(); },
   };
 }
 

@@ -931,6 +931,11 @@ html[data-app-theme="dark"] .ds-banner { background: #3a2f1a; color: #f5d39a; }
 .sw.none { box-shadow: none; color: var(--sub); }
 
 /* tokens */
+.ds-field-with-match { min-width: 0; padding: 4px 0; }
+.ds-row2 > .ds-field-with-match { padding-top: 0; }
+.ds-token-match { margin: 4px 0 0; padding: 0 4px; color: var(--sub); font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
+.ds-token-match code { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.ds-field-with-match + .ds-end { align-self: start; margin-top: 4px; }
 .ds-tokpop { position: absolute; left: 10px; right: 10px; z-index: 20; background: var(--bg); border-radius: 12px; box-shadow: var(--float-shadow), 0 16px 40px -12px rgba(0,0,0,.35);
   padding: 10px; display: flex; flex-direction: column; gap: 8px; max-height: 320px; }
 .ds-tok-head { font-size: 12px; }
