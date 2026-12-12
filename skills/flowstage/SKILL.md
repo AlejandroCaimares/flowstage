@@ -156,3 +156,9 @@ Read the reference before doing any of these:
 - Canvas keeps up to 12 nearby screens live at zooms of 35% or higher, and shows cached pictures elsewhere. To verify a screen at a low zoom, use `#/canvas?focus=<id>` or open Design and select its card. Export bakes pictures into shared copies when Chromium is available.
 - For canvas renderers (Compose/wasm, Flutter web), read `references/stacks.md` for picture mode, `waitForPaint`, and the app-owned Canvas. Call `Flowstage.painted()` after the first real frame so Canvas and screenshot capture can reveal it.
 - Native iOS/Android (SwiftUI, Jetpack Compose on Android) cannot be framed. Use their web targets (Compose MP wasm, Expo web, Flutter web) or say so.
+
+## Storybook and components
+
+In Canvas, open Layers and choose **Pages + → Components page**. Set `components.storybook` to an HTTP(S) Storybook URL, a project-relative static build folder, or `{ "command": "npm run storybook -- --ci --port {port}" }`. Story actions open Tweaks for the story’s URL args, its state grid, or Compare. For Design mode, put Flowstage’s `bridge/flowstage-bridge.js` in a Storybook static directory and add `<script src="./flowstage-bridge.js"></script>` to `.storybook/preview-head.html`.
+
+An app can serve its own component previews with `"components": { "gallery": "#/__components?name={name}", "names": ["Button"] }`. The unconfigured page can create an **Add a components gallery route** task. For that task, build the route, make each named component directly reachable, configure the manifest, and run `flowstage check`. See `docs/manifest.md#components`.

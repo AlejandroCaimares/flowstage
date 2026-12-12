@@ -1,7 +1,7 @@
 // Ask for nearby pictures first, then fill the rest of the page at the server's capture concurrency.
 export const shotName = (id, theme) => `${String(id).replace(/[^\w@-]/g, '_')}.${String(theme).replace(/[^\w-]/g, '_')}`;
 
-export function canvasPictures(ctx, onPicture) {
+export function canvasPictures(ctx, onPicture, pictureArgs) {
   const concurrency = ctx.manifest.canvas?.concurrency || 3;
   let epoch = 0, running = 0, queue = [], closed = false;
   function pump() {
@@ -9,22 +9,22 @@ export function canvasPictures(ctx, onPicture) {
       const card = queue.shift();
       if (card.pictureEpoch === epoch) continue;
       card.pictureEpoch = epoch;
-      take(card, epoch).finally(() => { running--; pump(); });
+      take(card, epoch, card.pictureRevision).finally(() => { running--; pump(); });
     }
   }
 
-  async function take(card, version) {
+  async function take(card, version, revision) {
     running++;
     const theme = ctx.prefs.theme;
     const url = (ext) => ctx.static
       ? `__fs/shots/${shotName(card.screen.id, theme)}${ext}`
       : `__fs/shot${ext}?screen=${encodeURIComponent(card.screen.id)}&theme=${encodeURIComponent(theme)}`
-        + `&tweaks=${encodeURIComponent(JSON.stringify(ctx.prefs.tweaks || {}))}&v=${version}`;
+        + `&tweaks=${encodeURIComponent(JSON.stringify((pictureArgs ? pictureArgs(card) : ctx.prefs.tweaks) || {}))}&v=${version}`;
     const img = new Image(card.frame.outerW, card.frame.outerH);
     img.alt = '';
     img.draggable = false;
     img.src = url('.png');
-    const current = () => !closed && version === epoch;
+    const current = () => !closed && version === epoch && revision === card.pictureRevision;
     try {
       await img.decode();
     } catch {
@@ -48,6 +48,12 @@ export function canvasPictures(ctx, onPicture) {
   return {
     request(cards) { queue = cards.filter((c) => c.pictureEpoch !== epoch); pump(); },
     invalidate() { epoch++; },
+    invalidateCard(card) {
+      card.pictureRevision = (card.pictureRevision || 0) + 1;
+      card.pictureEpoch = -1;
+      card.rects = null;
+      card.pic.replaceChildren();
+    },
     epoch: () => epoch,
     close() { closed = true; queue = []; },
   };

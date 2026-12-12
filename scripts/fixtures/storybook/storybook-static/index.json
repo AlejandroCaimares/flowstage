@@ -1,0 +1,57 @@
+{
+  "v": 5,
+  "entries": {
+    "actions-button--primary": {
+      "type": "story",
+      "id": "actions-button--primary",
+      "title": "Actions / Button",
+      "name": "Primary",
+      "args": {
+        "label": "Order a latte",
+        "disabled": false,
+        "accent": "#5045cf"
+      }
+    },
+    "actions-button--quiet": {
+      "type": "story",
+      "id": "actions-button--quiet",
+      "title": "Actions / Button",
+      "name": "Quiet",
+      "args": {
+        "label": "See the menu",
+        "disabled": false
+      },
+      "argTypes": {
+        "label": {
+          "name": "Button label"
+        }
+      }
+    },
+    "feedback-order-status--ready": {
+      "type": "story",
+      "id": "feedback-order-status--ready",
+      "title": "Feedback / Order status",
+      "name": "Ready",
+      "args": {
+        "label": "Ready for pickup",
+        "count": 2
+      }
+    },
+    "feedback-order-status--preparing": {
+      "type": "story",
+      "id": "feedback-order-status--preparing",
+      "title": "Feedback / Order status",
+      "name": "Preparing",
+      "args": {
+        "label": "Preparing your order",
+        "count": 1
+      }
+    },
+    "actions-button--docs": {
+      "id": "actions-button--docs",
+      "title": "Actions / Button",
+      "name": "Docs",
+      "type": "docs"
+    }
+  }
+}

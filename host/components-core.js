@@ -1,0 +1,138 @@
+// Story indexes contain metadata; a running preview can also supply prepared args.
+import { parseColor } from './tokens-core.js';
+
+const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
+const safeKey = (v) => typeof v === 'string' && /^[\w-]+$/.test(v) && !['__proto__', 'prototype', 'constructor'].includes(v);
+const plain = /^[\w -]*$/;
+export const COMPONENT_BRIDGE = '<script src="./flowstage-bridge.js"></script>';
+export const COMPONENT_DEVICE = { id: 'component-preview', label: 'Component preview', kind: 'desktop', os: 'web', chrome: false, w: 320, h: 180 };
+export const isComponentId = (id) => /^(storybook|gallery):/.test(id || '');
+
+export function readStoryIndex(index) {
+  const modern = object(index?.entries);
+  const entries = modern ? index.entries : index?.stories;
+  if (!object(entries)) throw new Error('Expected Storybook entries or stories.');
+  const seen = new Set();
+  return Object.entries(entries).flatMap(([key, entry]) => {
+    if (!object(entry) || (entry.type && entry.type !== 'story') || entry.parameters?.docsOnly) return [];
+    const id = entry.id || key;
+    const title = entry.title || entry.kind;
+    if (typeof id !== 'string' || typeof title !== 'string' || !title.trim() || seen.has(id)) return [];
+    seen.add(id);
+    return [{ id: 'storybook:' + id, storyId: id, group: title, title: [entry.name, entry.story].find((name) => typeof name === 'string' && name) || id,
+      device: COMPONENT_DEVICE.id, controls: argsToTweaks(entry.args, entry.argTypes) }];
+  });
+}
+
+export function groupStories(stories) {
+  const groups = new Map();
+  for (const story of stories) {
+    if (!groups.has(story.group)) groups.set(story.group, []);
+    groups.get(story.group).push(story);
+  }
+  return groups;
+}
+
+function encodedArg(value, type) {
+  if (value === null) return '!null';
+  if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) return String(value);
+  if (typeof value !== 'string') return null;
+  if (type === 'color' && /^#[a-f\d]{6}$/i.test(value)) return '!hex(' + value.slice(1) + ')';
+  if (plain.test(value)) return value;
+  return null;
+}
+
+export function argsToTweaks(args, argTypes) {
+  if (!object(args)) return [];
+  return Object.entries(args).flatMap(([key, value]) => {
+    if (!safeKey(key)) return [];
+    const meta = Object.hasOwn(argTypes || {}, key) ? argTypes[key] : {};
+    const control = typeof meta?.control === 'string' ? meta.control : meta?.control?.type;
+    if (meta?.control === false || control === 'object') return [];
+    let type = { boolean: 'toggle', number: 'number', string: 'text' }[typeof value];
+    const options = Array.isArray(meta?.options) ? meta.options.filter((v) => v !== null && encodedArg(v) !== null) : [];
+    if (options.length && options.includes(value)) type = 'select';
+    if (type === 'text' && (control === 'color' || value.startsWith('#'))) {
+      const c = parseColor(value);
+      if (c && c[3] === 1 && c.slice(0, 3).every((n) => n >= 0 && n <= 255)) {
+        value = '#' + c.slice(0, 3).map((n) => Math.round(n).toString(16).padStart(2, '0')).join('');
+        type = 'color';
+      }
+    }
+    if (!type || (type === 'number' && !Number.isFinite(value))) return [];
+    return [{ key, type, label: typeof meta?.name === 'string' ? meta.name : key, default: value,
+      ...(type === 'select' && { options }) }];
+  });
+}
+
+export const canSetStoryArg = (value, control) => !!control && encodedArg(value, control.type) !== null && (!control.options || control.options.includes(value));
+
+export function storybookBase(input) {
+  if (!/^https?:\/\//i.test(input)) throw new Error('Use an HTTP or HTTPS Storybook URL.');
+  const url = new URL(input);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Use an HTTP or HTTPS Storybook URL.');
+  url.hash = url.search = '';
+  if (/\/(iframe|index)\.html$/.test(url.pathname)) return new URL('./', url).href;
+  if (!url.pathname.endsWith('/')) url.pathname += '/';
+  return url.href;
+}
+
+export function storyUrl(base, storyId, controls = [], values = {}) {
+  const url = new URL('iframe.html', base);
+  url.searchParams.set('id', storyId);
+  url.searchParams.set('viewMode', 'story');
+  const args = controls.flatMap(({ key, type, options }) => {
+    if (!safeKey(key) || !Object.hasOwn(values, key) || !canSetStoryArg(values[key], { type, options })) return [];
+    return [key + ':' + encodedArg(values[key], type)];
+  });
+  if (args.length) url.searchParams.set('args', args.join(';'));
+  return url.href;
+}
+
+export function componentUrl(story, base, appUrl, values, controls = story.controls) {
+  return story.storyId ? storyUrl(base, story.storyId, controls, values) : appUrl(story.path);
+}
+
+export function galleryStories({ gallery, names = [] }) {
+  return [...new Set(names)].map((name) => ({ id: 'gallery:' + name, title: name, group: 'Gallery',
+    path: gallery.replaceAll('{name}', encodeURIComponent(name)), device: COMPONENT_DEVICE.id, controls: [] }));
+}
+
+export function checkComponentsConfig(config) {
+  if (config === undefined) return [];
+  if (!object(config)) return ['components must be an object'];
+  const errors = [];
+  const { storybook, gallery, names } = config;
+  if (storybook !== undefined) {
+    if (typeof storybook === 'string' && storybook.trim()) {
+      if (/^[a-z][\w+.-]*:/i.test(storybook)) {
+        try { storybookBase(storybook); } catch { errors.push('components.storybook must use an HTTP or HTTPS URL without credentials'); }
+      } else if (storybook.startsWith('/') || storybook.includes('\\') || storybook.split('/').includes('..')) {
+        errors.push('components.storybook folder must be relative to the project');
+      }
+    } else if (!object(storybook) || typeof storybook.command !== 'string' || !storybook.command.includes('{port}')) {
+      errors.push('components.storybook must be a URL, a static folder or a command containing {port}');
+    }
+  }
+  if (gallery !== undefined) {
+    const origin = 'https://flowstage.invalid';
+    try {
+      if (typeof gallery !== 'string' || !gallery.includes('{name}') || new URL(gallery, origin).origin !== origin ||
+          /^[\s]*[\w+.-]+:/.test(gallery)) throw new Error();
+    } catch { errors.push('components.gallery must be an app route containing {name}'); }
+  }
+  if (names !== undefined && (!Array.isArray(names) || names.some((name) => typeof name !== 'string' || !name.trim()))) {
+    errors.push('components.names must be a list of component names');
+  }
+  return errors;
+}
+
+export function preparedStory(data) {
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data); } catch { return null; }
+  }
+  if (data?.key !== 'storybook-channel' || data.event?.type !== 'storyPrepared') return null;
+  const story = data.event.args?.[0];
+  if (typeof story?.id !== 'string') return null;
+  return { id: story.id, controls: argsToTweaks(story.initialArgs || story.args, story.argTypes) };
+}

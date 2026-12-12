@@ -1,5 +1,7 @@
 // Flowstage host: loads flowstage.json, owns shared state (device, theme, tweaks), routes between views.
 import { h, debounce } from './util.js';
+import { COMPONENT_DEVICE, isComponentId } from './components-core.js';
+import { componentCatalog } from './components-data.js';
 import { deviceTable } from './devices.js';
 import { mountPrototype } from './prototype.js';
 import { mountCanvas } from './canvas.js';
@@ -40,6 +42,8 @@ const ctx = {
   liveRoom: !!document.querySelector('meta[name="flowstage-live-room"]'), // …and has a live room (Cloudflare): cursors, presence
 };
 
+ctx.components = componentCatalog(ctx);
+
 // ---------- URLs ----------
 function fill(s, vars) {
   return String(s).replace(/\{([\w.-]+)\}/g, (all, k) => (vars[k] !== undefined ? encodeURIComponent(String(vars[k])) : all));
@@ -68,7 +72,7 @@ ctx.url = (p, device, tweaks, variant = null, settings = ctx.prefs) => {
 ctx.usesKey = (p, key) => p != null && new RegExp(`\\{${key}\\}`).test(p);
 
 /** A device by id; with none, the manifest's default device (the per-app picker lives in Prototype). */
-ctx.device = (id) => ctx.realDevice || ctx.devices[id] || ctx.devices[ctx.manifest.defaults?.device] || ctx.devices['iphone-16'];
+ctx.device = (id) => id === COMPONENT_DEVICE.id ? COMPONENT_DEVICE : ctx.realDevice || ctx.devices[id] || ctx.devices[ctx.manifest.defaults?.device] || ctx.devices['iphone-16'];
 
 ctx.env = (device, extra) => {
   const d = device || ctx.device();
@@ -372,6 +376,13 @@ function mountView(r) {
   ctx.route = r;
   renderTopbar();
   $('#dock-left > .side')?.remove();
+  const componentRoute = ['capture', 'grid', 'compare'].includes(r.name) &&
+    [...r.params.values()].some(isComponentId);
+  if (componentRoute && !ctx.components.data) {
+    ctx.view = {};
+    void ctx.components.load().then(() => { if (current === r) mountView(r); });
+    return;
+  }
   ctx.view = VIEWS[r.name](host, ctx, r);
   const side = host.querySelector(':scope > aside.side');
   if (side) $('#dock-left').append(side); // States / Flows float on the left; Tweaks on the right
@@ -563,7 +574,7 @@ function setFavicon(v) {
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 let tweaksOpen = false;
 /** The Tweaks panel has something to show: tweaks, or (on your own dev server) the way to ask the agent for one. */
-const hasTweaks = () => (ctx.manifest.tweaks || []).length > 0 || (!ctx.static && !ctx.guest);
+const hasTweaks = () => !!ctx.view?.componentTweaks?.() || (ctx.manifest.tweaks || []).length > 0 || (!ctx.static && !ctx.guest);
 function setTweaksOpen(open) {
   tweaksOpen = open && hasTweaks();
   if (tweaksOpen) { ctx.comments?.setOpen(false); ctx.design?.setOpen(false); } // one panel on the right at a time
@@ -595,6 +606,7 @@ async function loadManifest() {
   const m = await (await fetch(ctx.static ? '__fs/manifest.json' : '__fs/manifest', { cache: 'no-store' })).json();
   if (m.__error) { ctx.manifest = { name: 'Flowstage', app: {}, __error: m.__error }; renderErrors(); return false; }
   ctx.manifest = m;
+  ctx.components.invalidate();
   ctx.devices = deviceTable(m);
   loadPrefs();
   document.title = `${m.name || 'Flowstage'} · Flowstage`;
@@ -623,6 +635,7 @@ async function boot() {
   await ctx.board.refresh(true);
   tweaks = tweaksPanel(ctx, () => toggleTweaks());
   ctx.tweaksPanel = tweaks;
+  ctx.openTweaks = () => setTweaksOpen(true);
   $('#tweaks').append(tweaks.el);
   // Tweak requests go to the agent like "Send to agent" (Tweaks panel, Design mode's "Make this a tweak").
   ctx.requestTweak = (o) => requestTweak(ctx, o);

@@ -12,6 +12,8 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { createShooter } from './shots.mjs';
 import { diffCmd } from './diff.mjs';
+import { createComponents, STORYBOOK_PATH, storybookFile } from './components.mjs';
+import { checkComponentsConfig, isComponentId } from '../host/components-core.js';
 import { tokensCmd, projectTokens, tokensPayload } from './tokens.mjs';
 import { checkTokensConfig } from '../host/tokens-core.js';
 import { shotName } from '../host/canvas-pictures.js';
@@ -97,7 +99,7 @@ function checkManifest(m) {
     for (const id of sec.screens || []) if (!screens.has(id)) errs.push(`canvas section "${sec.title}" lists unknown screen "${id}"`);
   }
   if (m.cover && !screens.has(m.cover)) errs.push(`cover is unknown screen "${m.cover}"`);
-  errs.push(...checkGrids(m), ...checkPresent(m.present), ...checkTokensConfig(m.tokens));
+  errs.push(...checkGrids(m), ...checkPresent(m.present), ...checkTokensConfig(m.tokens), ...checkComponentsConfig(m.components));
   const ACTIONS = ['goto', 'tap', 'type', 'drag', 'scroll', 'cmd', 'wait', 'tweak', 'reset', 'point'];
   (m.flows || []).forEach((f) => {
     if (!f.id) errs.push('a flow has no id');
@@ -233,6 +235,9 @@ async function dev(args) {
   }
   let manifest = await readManifest(dir);
   let appUrl = null;
+  const components = createComponents({ dir, getManifest: () => manifest, freePort,
+    noApp: args['no-app'], log: (message) => console.log(c.dim('  ' + message)) });
+  process.on('exit', components.close);
   let branchesApi = null;
   const branchApi = () => branchesApi;
   const report = (m) => {
@@ -268,7 +273,7 @@ async function dev(args) {
     if (name !== MANIFEST) return;
     clearTimeout(t1);
     t1 = setTimeout(async () => {
-      try { manifest = await readManifest(dir); console.log(c.dim('manifest changed')); report(manifest); broadcast('manifest'); coverSoon(5000); }
+      try { manifest = await readManifest(dir); components.update(); console.log(c.dim('manifest changed')); report(manifest); broadcast('manifest'); coverSoon(5000); }
       catch (e) { console.log(c.red(e.message)); broadcast('error', { message: e.message }); }
     }, 120);
   });
@@ -558,6 +563,25 @@ async function dev(args) {
         return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : `Covers need ${BROWSER_NAMES} (or CHROME_PATH pointing at one).` });
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
+      if (req.method === 'GET' && p === '/__fs/components') {
+        const data = await components.catalog({ refresh: u.searchParams.has('refresh') });
+        res.writeHead(data.error ? 503 : 200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify(data));
+      }
+      if (req.method === 'POST' && p === '/__fs/components/retry') {
+        if (!local) { res.writeHead(403); return res.end(); }
+        components.restart();
+        res.writeHead(204);
+        return res.end();
+      }
+      if (req.method === 'GET' && p.startsWith(STORYBOOK_PATH)) {
+        const root = await components.staticRoot();
+        const file = root && await storybookFile(root, p.slice(STORYBOOK_PATH.length) || 'index.html');
+        if (file) return await sendFile(res, file);
+        res.writeHead(404);
+        return res.end('Storybook file not found.');
+      }
+
       // The project's design tokens (Phase C): the model from its token files, for the Tokens page.
       if (req.method === 'GET' && p === '/__fs/tokens') {
         const t = projectTokens(dir, manifest);
@@ -853,13 +877,16 @@ async function dev(args) {
       if (p === '/__fs/shot.png' || p === '/__fs/shot.json') {
         if (!shooter) { res.writeHead(503); return res.end(`No ${BROWSER_NAMES} found for canvas pictures; set CHROME_PATH.`); }
         const m = await readManifest(dir);
-        const screen = (m.screens || []).find((x) => x.id === u.searchParams.get('screen'));
+        const id = u.searchParams.get('screen');
+        const screen = (m.screens || []).find((x) => x.id === id) ||
+          (isComponentId(id) ? (await components.catalog()).stories?.find((x) => x.id === id) : null);
         if (!screen) { res.writeHead(404); return res.end('no such screen'); }
         let tw = {}, over = null;
         try { tw = JSON.parse(u.searchParams.get('tweaks') || '{}'); } catch {}
         // over: values that win over the screen's own tweaks (a state grid's cell).
         try { over = JSON.parse(u.searchParams.get('over') || 'null'); } catch {}
-        const file = await shooter.get(screen, u.searchParams.get('theme') || 'light', tw, over && Object.keys(over).length ? over : undefined, u.searchParams.get('device') || undefined);
+        const captureScreen = screen.controls ? { ...screen, source: m.components, base: (await components.catalog()).base, bare: true } : screen;
+        const file = await shooter.get(captureScreen, u.searchParams.get('theme') || 'light', tw, over && Object.keys(over).length ? over : undefined, u.searchParams.get('device') || undefined);
         return sendFile(res, p.endsWith('.json') ? file.replace(/\.png$/, '.json') : file);
       }
       if (req.method === 'POST' && p === '/__fs/shots/clear') {
@@ -979,6 +1006,7 @@ async function dev(args) {
     if (a.command) a.command = a.command.replaceAll('{port}', p);
   }
   appUrl = a.url || null;
+  components.update();
   await startAppProxy();
   if (a.command && !args['no-app']) {
     const already = a.url ? await waitForUrl(a.url, 600) : false;
@@ -1381,6 +1409,7 @@ async function exportProject(dir, opts = {}) {
 
   // Manifest: the app is now the copy in app/.
   const em = JSON.parse(JSON.stringify(m));
+  if (em.components?.storybook) delete em.components.storybook; // Storybook runs on the live workspace.
   em.app = { serve: 'app', start: a.start, entry: entry || undefined, readyTimeout: a.readyTimeout, waitForPaint: a.waitForPaint };
   // Pictures of every screen, for a static copy's Canvas: always with --pictures or "render": "image"; by default only
   // when the board has more screens than can run live at once (the rest would show as outlines); never with --no-pictures.
@@ -1763,6 +1792,9 @@ function describeContext(x) {
       for (const x of e.changes || []) lines.push(['  change', `${x.prop}: ${c.dim(String(x.from))} → ${c.bold(String(x.to))}${x.token ? c.dim(`  (token ${x.token})`) : ''}`]);
     }
     return lines;
+  }
+  if (k.kind === 'components') {
+    lines.push(['components', 'Add a components gallery route to the app and configure it in flowstage.json. See docs/manifest.md#components.']);
   }
   if (k.kind === 'tokens') {
     if (Array.isArray(k.findings)) return [['check', 'flowstage tokens lint, then flowstage check']];

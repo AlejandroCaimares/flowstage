@@ -9,14 +9,14 @@ const title = (screen) => screen.title || screen.id;
 
 async function picture(screen, settings, signal) {
   const query = new URLSearchParams({ screen: screen.id, device: settings.device.id,
-    theme: settings.theme, tweaks: JSON.stringify(settings.tweaks) });
+    theme: settings.theme, tweaks: JSON.stringify(screen.controls ? settings.componentValues(screen.id) : settings.tweaks) });
   const response = await fetch(`__fs/shot.png?${query}`, { signal, cache: 'no-store' });
   if (!response.ok) throw new Error((await response.text()).split('\n', 1)[0].slice(0, 160));
   return createImageBitmap(await response.blob());
 }
 
 export function mountCompare(root, ctx, route) {
-  const screens = compareScreens(ctx.manifest.screens || [], compareIds(route.params));
+  const screens = compareScreens([...(ctx.manifest.screens || []), ...(ctx.components.data?.stories || [])], compareIds(route.params));
   const page = route.params.get('page');
   const back = h('a', { class: 'btn ghost', href: '#/canvas' + (page ? '?page=' + encodeURIComponent(page) : '') }, 'Back to Canvas');
   const header = h('header', { class: 'compare-header' }, back, h('h1', null, 'Compare'));
@@ -36,7 +36,7 @@ export function mountCompare(root, ctx, route) {
   root.append(side, diff);
   let mode = MODES[0], position = 50, request, dialog, images, failed, swipeGesture;
   const frames = screens.map((screen) => {
-    const frame = createFrame({ device, theme: ctx.prefs.theme, readyTimeout: ctx.manifest.app.readyTimeout });
+    const frame = createFrame({ device, theme: ctx.prefs.theme, chrome: !screen.controls, readyTimeout: ctx.manifest.app.readyTimeout });
     const box = scaled(frame, 0.3);
     const label = h('div', { class: 'compare-card-label' });
     const stage = h('div', { class: 'compare-card-stage' }, box);
@@ -63,7 +63,7 @@ export function mountCompare(root, ctx, route) {
     }
   }
 
-  const settings = () => ({ device, theme: ctx.prefs.theme, tweaks: { ...ctx.prefs.tweaks } });
+  const settings = () => ({ device, theme: ctx.prefs.theme, tweaks: { ...ctx.prefs.tweaks }, componentValues: ctx.components.values });
   function reload() {
     request?.abort();
     images = null;
@@ -73,7 +73,7 @@ export function mountCompare(root, ctx, route) {
     for (const { screen, frame } of frames) {
       frame.envExtra = { variant: screen.variant ?? null };
       frame.setTheme(current.theme);
-      frame.load(ctx.url(screen.path, device, null, screen.variant, current), ctx.env(device, frame.envExtra));
+      frame.load(screen.controls ? ctx.components.url(screen, device, null, current) : ctx.url(screen.path, device, null, screen.variant, current), ctx.env(device, frame.envExtra));
       frame.iframe.title = title(screen);
     }
     if (mode !== MODES[0]) void loadDiff(current);

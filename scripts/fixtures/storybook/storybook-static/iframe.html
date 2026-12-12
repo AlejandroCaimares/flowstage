@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Storybook fixture</title>
+<style>
+  :root { color-scheme: light; font: 14px system-ui; background: #f6f3ee; color: #29251f; }
+  :root[data-fs-theme="dark"] { color-scheme: dark; background: #28242a; color: #f9ece4; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
+  button { font: inherit; font-weight: 650; border: 0; border-radius: 10px; padding: 11px 18px; background: var(--accent, #5045cf); color: white; }
+  button.quiet { background: transparent; color: inherit; border: 1px solid #999; }
+  button:disabled { opacity: .45; }
+  .notice { display: flex; gap: 12px; align-items: center; border: 1px solid #9a8a78; padding: 12px 16px; border-radius: 12px; }
+  .count { font-weight: bold; border-radius: 999px; padding: 5px 10px; background: #d5e7ca; color: #243a1f; }
+</style>
+</head>
+<body>
+<main></main>
+<script type="module">
+  const params = new URLSearchParams(location.search);
+  const id = params.get('id');
+  const index = await fetch('./index.json').then((r) => r.json());
+  const entry = index.entries[id];
+  const initialArgs = entry?.args || {};
+  const args = { ...initialArgs };
+  for (const pair of (params.get('args') || '').split(';')) {
+    const [key, value] = pair.split(':');
+    if (!Object.hasOwn(initialArgs, key)) continue;
+    args[key] = value?.startsWith('!hex(') ? '#' + value.slice(5, -1) : value;
+  }
+  if (entry) {
+    parent.postMessage(JSON.stringify({ key: 'storybook-channel', event: { type: 'storyPrepared',
+      args: [{ id, initialArgs, args, argTypes: entry.argTypes }] } }), location.origin);
+  }
+  const main = document.querySelector('main');
+  if (id?.startsWith('feedback-')) {
+    const notice = document.createElement('div');
+    notice.className = 'notice';
+    notice.dataset.fs = 'order-status';
+    const count = document.createElement('span');
+    count.className = 'count';
+    count.textContent = args.count;
+    notice.append(count, args.label);
+    main.append(notice);
+  } else {
+    const button = document.createElement('button');
+    button.dataset.fs = 'order-button';
+    button.classList.toggle('quiet', id?.endsWith('quiet'));
+    button.textContent = args.label || entry?.name || 'Missing story';
+    button.disabled = args.disabled === true || args.disabled === 'true';
+    if (args.accent) button.style.setProperty('--accent', args.accent);
+    main.append(button);
+  }
+</script>
+</body>
+</html>

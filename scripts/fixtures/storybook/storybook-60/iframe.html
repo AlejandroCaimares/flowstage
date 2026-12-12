@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Large Storybook fixture</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 14px system-ui; background: #f3eee6; }
+  button { border: 0; border-radius: 8px; padding: 10px 16px; font: inherit; background: #5045cf; color: white; }
+</style>
+</head>
+<body><button data-fs="variant"></button>
+<script>
+  const id = new URLSearchParams(location.search).get('id');
+  document.querySelector('button').textContent = 'Variant ' + (id?.split('--')[1] || 'unknown');
+</script>
+</body>
+</html>

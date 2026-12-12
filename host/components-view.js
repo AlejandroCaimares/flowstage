@@ -1,0 +1,276 @@
+import { canvasFrames } from './canvas-frames.js';
+import { newId } from './comments-core.js';
+import { canSetStoryArg, COMPONENT_BRIDGE, groupStories, preparedStory } from './components-core.js';
+import { compareHash } from './compare-core.js';
+import { createFrame } from './frame.js';
+import { gridHash } from './grid-core.js';
+import { menu } from './menu.js';
+import { h } from './util.js';
+
+export function createComponentsView(ctx, { pageId }) {
+  const catalog = ctx.components;
+  const status = h('p', { class: 'muted', role: 'status' });
+  const help = h('details', { class: 'cp-help' },
+    h('summary', null, 'Enable Design in Storybook'),
+    h('p', null, 'Copy the Flowstage bridge into Storybook’s static files and add this line to .storybook/preview-head.html. Rebuild or restart Storybook.'),
+    h('code', null, COMPONENT_BRIDGE));
+  const nav = h('nav', { class: 'tk-nav', 'aria-label': 'Component groups' });
+  const main = h('div', { class: 'tk-main' });
+  const el = h('div', { class: 'tk-view cp-view', hidden: true },
+    h('header', { class: 'tk-head' }, h('div', { class: 'tk-title' }, h('h1', null, 'Components'), status), help),
+    h('div', { class: 'tk-body' }, nav, main));
+
+  let cards = [], selected = null, scheduler, generation = 0, active = false, currentPage;
+  let focusId, data, sending = false;
+  const resize = new ResizeObserver(() => scheduler?.schedule());
+  const anchor = (screen) => ({ view: 'canvas', page: pageId(), screen });
+  const setSelection = (card) => {
+    if (selected === card) return;
+    selected?.el.classList.remove('on');
+    selected?.name.setAttribute('aria-pressed', 'false');
+    selected = card;
+    selected.el.classList.add('on');
+    selected.name.setAttribute('aria-pressed', 'true');
+    ctx.tweaksPanel?.refresh();
+    scheduler?.schedule();
+  };
+  const lookup = (id) => cards.find((card) => card.screen.id === id);
+  const values = (card) => catalog.values(card.screen.id);
+
+  function onMessage(event) {
+    const card = cards.find((c) => c.frame.iframe?.isConnected && c.frame.iframe.contentWindow === event.source);
+    if (!card?.screen.storyId || !card.frame.url || new URL(card.frame.url).origin !== event.origin) return;
+    const story = preparedStory(event.data);
+    if (story?.id === card.screen.storyId && catalog.prepared(card.screen, story.controls) && selected === card) ctx.tweaksPanel?.refresh();
+  }
+
+  function cardOf(screen) {
+    const d = ctx.device(screen.device);
+    const f = createFrame({ device: d, theme: ctx.prefs.theme, chrome: false, defer: true, readyTimeout: ctx.manifest.app.readyTimeout,
+      onEvent(_, msg) {
+        if (msg.event === 'ready') {
+          ctx.comments.paint();
+          paintBridge(card);
+        }
+      } });
+    f.envExtra = { frozen: false };
+    const pic = h('div', { class: 'cv-card-picture', 'aria-hidden': 'true' });
+    const frameBox = h('div', { class: 'cv-frame cv-virtual', style: `width:${f.outerW}px;height:${f.outerH}px` }, f.el, pic);
+    const pins = h('div', { class: 'cv-pins' },
+      ctx.comments.layer({
+        w: d.w, h: d.h, device: d.id, key: 'card:' + screen.id, shows: () => screen.id,
+        resolve: (target) => f.bridge ? f.rpc('rect', { target }, 1500).then((r) => r ? { x: r.x + r.w / 2, y: r.y + r.h / 2 } : null).catch(() => null) : card.rects?.[target],
+        inspect: (x, y) => f.bridge ? f.rpc('inspect', { x, y }, 1500) : null,
+        epoch: () => `${scheduler?.epoch()}:${card.geometry ?? 0}:${f.bridge}`,
+        anchor: () => anchor(screen.id),
+        match: (c) => c.anchor.screen === screen.id && c.anchor.view !== 'flow',
+      }),
+      ctx.design.layer(f, { anchor: () => anchor(screen.id), name: () => screen.title }));
+    const designLayer = pins.querySelector('.ds-layer');
+    pins.style.cssText = `width:${d.w}px;height:${d.h}px`;
+    frameBox.append(pins);
+    const name = h('button', { class: 'cp-name', type: 'button', title: screen.title, 'aria-pressed': 'false',
+      onclick: () => setSelection(card) }, screen.title);
+    const bridge = h('span', { class: 'cp-bridge', hidden: true }, 'URL only');
+    const signoff = h('span', { class: 'cp-signoff' });
+    const actions = menu({ title: 'Story actions', align: 'right', items: [
+      ...(screen.storyId ? [{ value: 'args', label: 'Edit args' }, { value: 'grid', label: 'State grid' }] : []),
+      ...(data.stories.length > 1 ? [{ value: 'compare', label: 'Compare with…' }] : []),
+      { value: 'preview', label: 'Open preview' },
+    ], value: 'actions', onPick: (value) => action(value, card) });
+    actions.querySelector('.fs-menu-cur').textContent = '⋯';
+    actions.setAttribute('aria-label', 'Story actions');
+    const cardEl = h('article', { class: 'cp-card', 'data-story': screen.id },
+      h('div', { class: 'cp-card-head' }, name, signoff, actions), frameBox, bridge);
+    const card = { el: cardEl, name, bridge, signoff, designLayer, screen, frame: f, pic, frameBox };
+    frameBox.addEventListener('pointerdown', () => setSelection(card), true);
+    return card;
+  }
+
+  function paintBridge(card) {
+    card.bridge.hidden = !card.frame.loaded || card.frame.bridge;
+    card.bridge.title = 'Add the Flowstage bridge to inspect layers.';
+  }
+  function paintFrames() {
+    for (const card of cards) paintBridge(card);
+    ctx.comments.paint();
+  }
+  function onComments() {
+    for (const card of cards) card.signoff.replaceChildren(ctx.signoff.pill('screen', card.screen.id));
+    if (active && data && !data.error && !data.stories.length && !data.source) paintEmpty();
+  }
+
+  function action(value, card) {
+    const sc = card.screen;
+    setSelection(card);
+    if (value === 'args') ctx.openTweaks();
+    if (value === 'preview') window.open(catalog.url(sc, card.frame.device), '_blank', 'noopener');
+    if (value === 'grid') {
+      const controls = catalog.controls(sc);
+      const axis = controls.find((t) => t.type === 'toggle' || t.options?.length) || controls[0];
+      if (!axis) return ctx.toast('This story has no editable URL args.');
+      const grid = { screen: sc.id, x: axis.key, ...(!axis.options && axis.type !== 'toggle' && { xv: [String(axis.default)] }) };
+      ctx.go(gridHash(grid) + '&page=' + encodeURIComponent(pageId()));
+    }
+    if (value === 'compare') {
+      const picker = menu({ title: 'Compare stories', items: data.stories.filter((s) => s.id !== sc.id)
+        .map((s) => ({ value: s.id, label: s.title, group: s.group })), onPick: (id) => ctx.go(compareHash([sc.id, id], pageId())) });
+      card.name.after(picker);
+      picker.classList.add('cp-compare-picker');
+      picker.open();
+      const observer = new MutationObserver(() => {
+        if (picker.getAttribute('aria-expanded') === 'false') { observer.disconnect(); picker.remove(); }
+      });
+      observer.observe(picker, { attributes: true, attributeFilter: ['aria-expanded'] });
+    }
+  }
+
+  function paintEmpty() {
+    if (ctx.static && !data.source) {
+      main.replaceChildren(h('div', { class: 'tk-empty' }, h('h2', null, 'Open the project to view components'),
+        h('p', null, 'The live Flowstage workspace can load Storybook or an app gallery.')));
+      return;
+    }
+    const task = ctx.comments.all().findLast((c) => c.context?.kind === 'components' && c.context.request === 'gallery' &&
+      c.anchor.page === pageId() && !c.resolved);
+    const canAsk = !ctx.static && !ctx.guest && !data.source;
+    main.replaceChildren(h('div', { class: 'tk-empty' },
+      h('h2', null, data.source ? 'No components found' : 'Connect a component source'),
+      h('p', null, data.source === 'gallery' ? 'List the components to show in components.names.'
+        : data.source === 'storybook' ? 'Add stories to your Storybook and reload this page.'
+        : 'Set components.storybook in flowstage.json, or ask your agent to add a gallery route.'),
+      canAsk && (task ? h('button', { class: 'btn ghost cp-task', 'data-cm-thread': task.id, onclick: (e) => ctx.comments.openThread(task.id, e.currentTarget) },
+        task.task?.status === 'done' ? 'Gallery task complete' : h('span', { class: 'tk-tray-wait' }, 'Waiting for the agent'))
+        : h('button', { class: 'btn primary', disabled: sending, onclick: addGalleryTask }, 'Add a components gallery route'))));
+  }
+
+  async function addGalleryTask() {
+    const author = ctx.comments.author() || null, at = new Date().toISOString();
+    const c = { id: newId(), anchor: { view: 'components', page: pageId() }, author, created: at,
+      context: { kind: 'components', request: 'gallery' }, task: { to: 'agent' },
+      text: 'Add a components gallery route to the app. Each component should open directly by name (for example, #/__components?name={name}). Set components.gallery and components.names in flowstage.json, load the Flowstage bridge, and run flowstage check.' };
+    sending = true;
+    paintEmpty();
+    const ok = await ctx.comments.apply([{ op: 'add', comment: c }, { op: 'send', id: c.id, to: 'agent', by: author, at }]);
+    sending = false;
+    if (!ok) ctx.toast('Could not send the gallery task.', 'error');
+    if (active && data && !data.source && !data.error) paintEmpty();
+  }
+
+  function release() {
+    scheduler?.close();
+    scheduler = null;
+    resize.disconnect();
+    for (const card of cards) {
+      ctx.design.removeLayer(card.designLayer);
+      card.frame.destroy();
+    }
+    cards = [];
+    selected = null;
+    nav.replaceChildren();
+    main.replaceChildren();
+  }
+  function focus(id) {
+    const card = lookup(id);
+    if (!card) return;
+    card.el.scrollIntoView({ block: 'nearest' });
+    setSelection(card);
+  }
+
+  async function load(refresh = false, restart = false) {
+    const id = ++generation;
+    release();
+    data = null;
+    ctx.tweaksPanel?.refresh();
+    status.textContent = 'Loading components…';
+    help.hidden = true;
+    nav.hidden = true;
+    if (restart) await fetch('__fs/components/retry', { method: 'POST' }).catch(() => {});
+    if (!active || id !== generation) return;
+    const result = await catalog.load(refresh);
+    if (!active || id !== generation) return;
+    data = result;
+    if (data.error) {
+      status.textContent = '';
+      main.replaceChildren(h('div', { class: 'tk-empty' }, h('h2', null, 'Could not load components'),
+        h('p', null, data.error),
+        h('button', { class: 'btn', onclick: () => load(true, data.restartable && !ctx.guest && !ctx.static) }, 'Retry')));
+      return;
+    }
+    status.textContent = data.stories.length ? `${data.stories.length} ${data.source === 'storybook' ? (data.stories.length === 1 ? 'story' : 'stories') : (data.stories.length === 1 ? 'component' : 'components')}` : '';
+    help.hidden = data.source !== 'storybook' || !data.stories.length;
+    if (!data.stories.length) return paintEmpty();
+    nav.hidden = false;
+    for (const [title, stories] of groupStories(data.stories)) {
+      const group = h('section', { class: 'tk-section' }, h('h2', null, title));
+      nav.append(h('button', { class: 'tk-nav-item', onclick: () => group.scrollIntoView({ block: 'start' }) },
+        title, h('span', { class: 'tk-count' }, String(stories.length))));
+      const entries = stories.map(cardOf);
+      cards.push(...entries);
+      group.append(h('div', { class: 'cp-grid' }, ...entries.map((card) => card.el)));
+      main.append(group);
+    }
+    scheduler = canvasFrames(ctx, main, {
+      cards: () => cards, zoom: () => 1, forced: () => [selected].filter(Boolean),
+      eligible: () => true, waitForPaint: false, pictures: !ctx.static,
+      url(card) { return catalog.url(card.screen, card.frame.device); },
+      pictureArgs: values,
+      paint: paintFrames,
+      onLoad(card) { card.frame.iframe.title = card.screen.title; paintBridge(card); },
+    });
+    resize.observe(main);
+    setSelection(lookup(focusId) || cards[0]);
+    focus(focusId);
+    scheduler.schedule();
+    onComments();
+    ctx.comments.paint();
+    ctx.renderTopbar();
+  }
+
+  main.addEventListener('scroll', () => { scheduler?.schedule(); ctx.comments.rescale(); ctx.design.rescale(); }, { passive: true });
+  return {
+    el, onComments,
+    open(params) {
+      if (params) focusId = params.get('focus');
+      if (active && currentPage === pageId()) { if (params) focus(focusId); return; }
+      if (!active) addEventListener('message', onMessage);
+      active = true;
+      currentPage = pageId();
+      el.hidden = false;
+      void load(!catalog.data);
+    },
+    close() {
+      if (!active) return;
+      active = false;
+      el.hidden = true;
+      generation++;
+      focusId = null;
+      removeEventListener('message', onMessage);
+      release();
+      ctx.tweaksPanel?.refresh();
+    },
+    reload() { focusId = selected?.screen.id || focusId; return load(true); },
+    onTheme() { scheduler?.reload(cards); },
+    onToolChange() { scheduler?.schedule(); },
+    tweaks() {
+      if (!active || !selected) return null;
+      const card = selected;
+      const set = (next) => {
+        catalog.set(card.screen.id, next);
+        scheduler.refresh(card);
+        scheduler.invalidatePicture(card);
+      };
+      const controls = catalog.controls(card.screen);
+      return { title: card.screen.title, controls, values: values(card), reset: () => set({}),
+        set(key, value) {
+          const control = controls.find((entry) => entry.key === key);
+          if (canSetStoryArg(value, control)) set({ ...values(card), [key]: value });
+          else {
+            ctx.toast('Storybook URL text accepts letters, numbers, spaces, underscores and dashes.', 'error');
+            ctx.tweaksPanel?.refresh();
+          }
+        } };
+
+    },
+  };
+}

@@ -75,9 +75,9 @@ export function tweaksPanel(ctx, onClose) {
   const form = { open: false, ask: '', type: 'auto', group: '', busy: false };
   const canAsk = () => !ctx.static && !ctx.guest && !!ctx.comments;
 
-  function control(t) {
-    const v = ctx.prefs.tweaks[t.key];
-    const set = (val) => ctx.setTweak(t.key, val, { quiet: true });
+  function control(t, component) {
+    const v = component ? component.values[t.key] ?? t.default : ctx.prefs.tweaks[t.key];
+    const set = (val) => component ? component.set(t.key, val) : ctx.setTweak(t.key, val, { quiet: true });
     switch (t.type) {
       case 'button':
         return h('button', { class: 'btn block', onclick: () => ctx.runCommand(t.cmd || t.key, t.args || {}, { on: t.on, everywhere: t.everywhere }) }, t.label || t.cmd);
@@ -114,7 +114,8 @@ export function tweaksPanel(ctx, onClose) {
 
   function rebuild() {
     el.innerHTML = '';
-    const list = ctx.manifest.tweaks || [];
+    const component = ctx.view?.componentTweaks?.();
+    const list = component ? component.controls : ctx.manifest.tweaks || [];
     const groups = new Map();
     for (const t of list) {
       const g = t.group || 'Tweaks';
@@ -124,31 +125,32 @@ export function tweaksPanel(ctx, onClose) {
     body = h('div', { class: 'tw-body' });
     pendingEl = h('div', { class: 'tw-pending-list' });
     body.append(pendingEl);
-    paintPending();
+    if (!component) paintPending();
     for (const [g, items] of groups) {
       const sec = h('section', null, h('h4', null, g));
       for (const t of items) {
         const row = h('div', { class: 'tw-row' + (t.type === 'button' ? ' btnrow' : ''), 'data-key': t.key || null });
         if (t.type !== 'button') row.append(h('label', null, t.label || t.key));
-        row.append(control(t));
+        row.append(control(t, component));
         if (t.help) row.append(h('p', { class: 'help' }, t.help));
         sec.append(row);
       }
       body.append(sec);
     }
-    if (!list.length) body.append(h('p', { class: 'tw-empty muted' }, canAsk()
+    if (component && !list.length) body.append(h('p', { class: 'tw-empty muted' }, 'This story has no editable URL args.'));
+    if (!component && !list.length) body.append(h('p', { class: 'tw-empty muted' }, canAsk()
       ? 'No tweaks yet. A tweak is anything you want to flip while looking: empty or full, a role, a feature flag, long text, a color. Ask your agent for one.'
       : 'No tweaks in flowstage.json.'));
-    if (canAsk()) body.append(addBlock());
+    if (!component && canAsk()) body.append(addBlock());
     el.append(
-      h('header', null, h('b', null, 'Tweaks'), h('div', { class: 'grow' }),
-        canAsk() ? h('button', { class: 'btn ghost tw-suggest', title: 'Ask your agent which states of this app are worth a tweak (it replies with a list)', onclick: suggest, html: SPARK + '<span>Suggest</span>' }) : null,
+      h('header', null, h('b', null, 'Tweaks'), component ? h('span', { class: 'muted' }, component.title) : null, h('div', { class: 'grow' }),
+        !component && canAsk() ? h('button', { class: 'btn ghost tw-suggest', title: 'Ask your agent which states of this app are worth a tweak (it replies with a list)', onclick: suggest, html: SPARK + '<span>Suggest</span>' }) : null,
         h('button', { class: 'btn icon ghost', onclick: onClose, html: '&times;', title: 'Close (T)' })),
       body,
       list.length ? h('footer', null,
-        h('button', { class: 'btn ghost', title: 'Put every tweak back to its default from flowstage.json', onclick: resetAll }, 'Reset'),
+        h('button', { class: 'btn ghost', title: 'Put every tweak back to its default from flowstage.json', onclick: component ? () => { component.reset(); rebuild(); } : resetAll }, 'Reset'),
         h('div', { class: 'grow' }),
-        ctx.static || ctx.guest ? null : h('button', { class: 'btn', title: 'Write the current values into flowstage.json as the defaults', onclick: saveDefaults }, 'Save as defaults')) : null,
+        component || ctx.static || ctx.guest ? null : h('button', { class: 'btn', title: 'Write the current values into flowstage.json as the defaults', onclick: saveDefaults }, 'Save as defaults')) : null,
     );
   }
 

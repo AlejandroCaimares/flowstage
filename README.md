@@ -131,6 +131,13 @@ It reads W3C DTCG, Tokens Studio, Style Dictionary, Figma's variables export (`C
 
 Point Flowstage at your token files (W3C DTCG, Tokens Studio or Style Dictionary) with `"tokens"` in `flowstage.json`, or keep them in `tokens/`. `flowstage tokens` lists them with their light and dark values; `flowstage tokens --live` checks them against the CSS custom properties the running app actually uses, and lists what is only in code and only in files. `flowstage tokens export --format css` writes them as custom properties.
 
+### Components and Storybook
+
+Choose **Pages + → Components page** in Canvas Layers. Set `components.storybook` in `flowstage.json` to a running URL, a static build such as `storybook-static/`, or `{ "command": "npm run storybook -- --ci --port {port}" }`. Story cards are grouped by component and use Canvas comments and review status. The story actions open Tweaks for URL args, a state grid, or Compare.
+
+To inspect a story in Design, place `flowstage-bridge.js` from Flowstage in a Storybook static directory and add `<script src="./flowstage-bridge.js"></script>` to `.storybook/preview-head.html`. A project can also configure an [app-owned gallery](docs/manifest.md#components).
+
+
 ## Present
 
 In Prototype or Flow, press `P` or click **Present**. **Frame** and **No frame** control the device chrome. **Background** offers three solids, four gradients, a custom color, and **Brand** when your project supplies one. Flowstage remembers your choice in this browser. Owners can save the displayed background as the project default. A link with `?present=1&bg=light` or `?present=1&bg=ffde59` opens with that background.

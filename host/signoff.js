@@ -17,8 +17,12 @@ export function createSignoff(ctx) {
   /** Who can record a status: whoever can comment (there are no read-only viewers of comments), outside Present. */
   const can = () => !!ctx.comments && !ctx.present;
   const store = () => ({ comments: ctx.comments ? ctx.comments.all() : [] });
-  const state = (of, id) => signoffOf(store(), ctx.manifest, of, id);
-  const titleOf = (of, id) => entryOf(ctx.manifest, of, id)?.title || id;
+  const manifest = (of, id) => {
+    const story = of === 'screen' && ctx.components.story(id);
+    return story ? { screens: [story] } : ctx.manifest;
+  };
+  const state = (of, id) => signoffOf(store(), manifest(of, id), of, id);
+  const titleOf = (of, id) => entryOf(manifest(of, id), of, id)?.title || id;
   const key = (of, id) => `${of}:${id}`;
   const tip = (s) => s.status === 'draft' && !s.record ? 'Draft: no review yet'
     : `${SIGNOFF_LABEL[s.shown]}${s.by ? ` · ${s.by}` : ''}${s.at ? ` · ${ago(s.at)}` : ''}${s.stale ? ` (approved by ${s.by}; the flowstage.json entry changed since)` : ''}${s.note ? `\n“${s.note.slice(0, 120)}”` : ''}`;
@@ -158,10 +162,14 @@ export function createSignoff(ctx) {
   async function submit(text, name) {
     const { of, id, choice } = pop;
     if (name) ctx.comments.setAuthor(name);
-    const entry = entryOf(ctx.manifest, of, id);
+    const entry = entryOf(manifest(of, id), of, id);
     let c;
     try { c = signoffComment({ of, target: id, status: choice, note: text, author: ctx.comments.author() || 'Someone', entry, id: newId('s'), title: titleOf(of, id) }); }
     catch (e) { return ctx.toast(e.message, 'error'); }
+    if (entry?.controls) {
+      const page = ctx.view?.paletteCanvas?.page() || ctx.route.params.get('page') || ctx.board.value()?.pages.find((p) => p.kind === 'components')?.id;
+      c.anchor = { view: 'canvas', screen: id, ...(page && { page }), scope: 'screen' };
+    }
     const ops = [{ op: 'add', comment: c }];
     const task = choice === 'changes' && pop.send && !ctx.static;
     if (task) {

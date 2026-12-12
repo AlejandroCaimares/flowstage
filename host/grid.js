@@ -6,7 +6,9 @@ import { menu } from './menu.js';
 import { axisChoices, gridCells, gridHash, MAX_CELLS, parseValues } from './grid-core.js';
 
 export function mountGrid(root, ctx, route) {
-  const m = ctx.manifest;
+  const component = ctx.components.story(route.params.get('screen'));
+  const componentPage = route.params.get('page');
+  const m = component ? { ...ctx.manifest, screens: [component], tweaks: ctx.components.controls(component), grids: [] } : ctx.manifest;
   const screens = m.screens || [];
   const choices = axisChoices(m);
   const saved = Array.isArray(m.grids) ? m.grids : [];
@@ -37,7 +39,7 @@ export function mountGrid(root, ctx, route) {
       h('button', { class: 'btn icon ghost', title: 'Zoom in (+)', onclick: () => zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '+'),
       h('button', { class: 'btn ghost', title: 'Fit (F)', onclick: () => fit() }, 'Fit'),
       h('span', { class: 'sep' }),
-      h('span', { class: 'muted cv-hint' }, 'Double-click a cell to open it')));
+      h('span', { class: 'muted cv-hint' }, component ? 'Double-click a cell to use its args' : 'Double-click a cell to open it')));
 
   let frames = [];
   let grid = null;
@@ -57,8 +59,8 @@ export function mountGrid(root, ctx, route) {
     };
     bar.replaceChildren(...[
       h('b', { class: 'gr-title' }, 'State grid'),
-      h('label', null, 'Screen'),
-      menu({ items: screens.map((s) => ({ value: s.id, label: s.title || s.id })), value: g.screen, onPick: (v) => { g.screen = v; go(); }, class: 'gr-menu' }),
+      component ? h('a', { class: 'btn ghost gr-component-back', href: '#/canvas' + (componentPage ? '?page=' + encodeURIComponent(componentPage) : '') }, 'Back to Components') : h('label', null, 'Screen'),
+      component ? h('b', null, component.title) : menu({ items: screens.map((s) => ({ value: s.id, label: s.title || s.id })), value: g.screen, onPick: (v) => { g.screen = v; go(); }, class: 'gr-menu' }),
       h('label', null, 'Across'),
       menu({ items: axisItems(false), value: g.x, onPick: (v) => { g.x = v; g.xv = ''; if (g.y === v) g.y = ''; go(); }, class: 'gr-menu' }),
       valuesField('xv', 'x'),
@@ -66,7 +68,7 @@ export function mountGrid(root, ctx, route) {
       menu({ items: axisItems(true), value: g.y, onPick: (v) => { g.y = v; g.yv = ''; go(); }, class: 'gr-menu' }),
       g.y ? valuesField('yv', 'y') : null,
       saved.length ? menu({ items: saved.map((s, i) => ({ value: String(i), label: s.title || `${s.screen}: ${s.x}${s.y ? ' × ' + s.y : ''}` })), value: null, onPick: (i) => openSaved(saved[Number(i)]), class: 'gr-saved', title: 'Grids saved in flowstage.json' }) : null,
-      !ctx.static && !ctx.guest ? h('button', { class: 'btn ghost', title: 'Save this grid to flowstage.json ("grids")', disabled: !grid || !!grid.error || isSaved(), onclick: save }, isSaved() ? 'Saved' : 'Save') : null,
+      !component && !ctx.static && !ctx.guest ? h('button', { class: 'btn ghost', title: 'Save this grid to flowstage.json ("grids")', disabled: !grid || !!grid.error || isSaved(), onclick: save }, isSaved() ? 'Saved' : 'Save') : null,
     ].filter(Boolean));
     if (saved.length) bar.querySelector('.gr-saved .fs-menu-cur').textContent = 'Saved grids';
   }
@@ -80,7 +82,7 @@ export function mountGrid(root, ctx, route) {
   }
   /** The URL follows the controls (a grid is a link you can send), without remounting. */
   function go() {
-    const hash = gridHash(g);
+    const hash = gridHash(g) + (componentPage ? '&page=' + encodeURIComponent(componentPage) : '');
     ctx.setHash(hash);
     route.params = new URLSearchParams(hash.split('?')[1] || '');
     fitted = false;
@@ -115,13 +117,13 @@ export function mountGrid(root, ctx, route) {
 
   function cellEl(cell, sc, d) {
     const theme = cell.theme || ctx.prefs.theme;
-    const f = createFrame({ device: d, theme, bezel: false, interactive: false, readyTimeout: m.app.readyTimeout });
+    const f = createFrame({ device: d, theme, bezel: false, chrome: !component, interactive: false, readyTimeout: m.app.readyTimeout });
     frames.push(f);
     const title = [grid.x, grid.y].filter(Boolean).map((ax, i) => `${ax.label}: ${(i ? grid.y.values[cell.row] : grid.x.values[cell.col]).label}`).join(' · ');
     let box;
     if (pictures) {
       const over = { ...cell.set }; if (grid.x.theme) delete over[grid.x.key]; if (grid.y?.theme) delete over[grid.y.key];
-      const src = `__fs/shot.png?screen=${encodeURIComponent(sc.id)}&theme=${encodeURIComponent(theme)}&tweaks=${encodeURIComponent(JSON.stringify(ctx.prefs.tweaks || {}))}&over=${encodeURIComponent(JSON.stringify(over))}`;
+      const src = `__fs/shot.png?screen=${encodeURIComponent(sc.id)}&theme=${encodeURIComponent(theme)}&tweaks=${encodeURIComponent(JSON.stringify(component ? ctx.components.values(sc.id) : ctx.prefs.tweaks || {}))}&over=${encodeURIComponent(JSON.stringify(over))}`;
       box = h('div', { class: 'cv-frame cv-pic loading', style: `width:${f.outerW}px;height:${f.outerH}px` }, h('span', { class: 'cv-pic-msg' }, 'Taking a picture…'));
       const img = new Image(f.outerW, f.outerH);
       img.className = 'cv-pic-img'; img.draggable = false;
@@ -133,9 +135,9 @@ export function mountGrid(root, ctx, route) {
       f.envExtra = { frozen: m.canvas?.frozen !== false, variant: sc.variant ?? null };
       // The cell's values win over the screen's own tweaks and the panel's (that is the point of the grid).
       const tw = { ...ctx.prefs.tweaks, ...cell.tweaks };
-      f.load(ctx.url(sc.path, d, { ...cell.tweaks, ...(cell.theme ? { theme: cell.theme } : {}) }, sc.variant), ctx.env(d, { ...f.envExtra, tweaks: tw, ...(cell.theme ? { theme: cell.theme } : {}) }));
+      f.load(component ? ctx.components.url(component, d, cell.tweaks, { ...ctx.prefs, theme }) : ctx.url(sc.path, d, { ...cell.tweaks, ...(cell.theme ? { theme: cell.theme } : {}) }, sc.variant), ctx.env(d, { ...f.envExtra, tweaks: tw, ...(cell.theme ? { theme: cell.theme } : {}) }));
     }
-    const el = h('div', { class: 'gr-cell', title: `${title}\nDouble-click to open it in Prototype` }, box);
+    const el = h('div', { class: 'gr-cell', title: `${title}\n${component ? 'Double-click to use these args' : 'Double-click to open it in Prototype'}` }, box);
     el.addEventListener('dblclick', () => openCell(cell, sc));
     return el;
   }
@@ -145,6 +147,11 @@ export function mountGrid(root, ctx, route) {
     if (cell.theme && cell.theme !== ctx.prefs.theme) ctx.setTheme(cell.theme);
     const tw = { ...cell.set };
     for (const ax of [grid.x, grid.y]) if (ax && ax.theme) delete tw[ax.key];
+    if (component) {
+      ctx.components.set(sc.id, { ...ctx.components.values(sc.id), ...tw });
+      ctx.go('#/canvas?' + new URLSearchParams({ ...(componentPage && { page: componentPage }), focus: sc.id }));
+      return;
+    }
     // The Tweaks panel shows what is on stage.
     for (const [k, v] of Object.entries(tw)) ctx.prefs.tweaks[k] = v;
     ctx.savePrefs();

@@ -152,7 +152,7 @@ export function createPages(ctx, opts) {
       commit(before, copy.board);
       opts.open(copy.page.id);
     });
-    if (page.kind !== 'tokens' && opts.items(page, board).some((i) => i.type === 'screen')) add('Duplicate as iteration', () => duplicateIteration(getPage(page.id), false));
+    if ((page.kind ?? 'board') === 'board' && opts.items(page, board).some((i) => i.type === 'screen')) add('Duplicate as iteration', () => duplicateIteration(getPage(page.id), false));
     const group = board.pages.filter((p) => !!p.archived === !!page.archived);
     const index = group.indexOf(page);
     const move = (target, after) => {
@@ -350,6 +350,7 @@ export function createPages(ctx, opts) {
       add = menu({ title: 'Add page', class: 'ds-ib cv-page-add', value: null, items: [
         { value: 'board', label: 'Board page', action: true },
         { value: 'tokens', label: 'Tokens page', action: true },
+        { value: 'components', label: 'Components page', action: true },
       ], onPick: (kind) => {
         const before = opts.model();
         const next = addPage(before, kind);

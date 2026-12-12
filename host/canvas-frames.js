@@ -21,7 +21,7 @@ export function canvasFrames(ctx, viewport, board) {
       const r = c.el.getBoundingClientRect();
       return { id: c, box: { x: r.left, y: r.top, w: r.width, h: r.height },
         // A branch page (B5) has no pictures of its own: its cards go live (iteration pages are small).
-        eligible: !!ctx.appOverride || (!imageOnly && (!ctx.static || c.pictureMissing === true)) };
+        eligible: board.eligible?.(c) ?? (!!ctx.appOverride || (!imageOnly && (!ctx.static || c.pictureMissing === true))) };
     });
     const { keep, evict, visible, near } = chooseLiveFrames({
       cards: boxes, viewport: { x: vr.left, y: vr.top, w: vr.width, h: vr.height },
@@ -37,7 +37,7 @@ export function canvasFrames(ctx, viewport, board) {
       if (visible.has(c)) live.set(c, now);
     }
     const nearby = new Set(near);
-    if (!ctx.appOverride) photos.request([...near, ...activeCards.filter((c) => !nearby.has(c))]);
+    if (!ctx.appOverride && board.pictures !== false) photos.request([...near, ...activeCards.filter((c) => !nearby.has(c))]);
   }
 
   function reveal(c) {
@@ -53,12 +53,14 @@ export function canvasFrames(ctx, viewport, board) {
     c.frameBox.classList.remove('cv-live');
     ctx.live.add(f);
     f.setTheme(ctx.prefs.theme);
-    const ready = f.load(ctx.url(sc.path, f.device, sc.tweaks, sc.variant),
+    const ready = f.load(board.url ? board.url(c) : ctx.url(sc.path, f.device, sc.tweaks, sc.variant),
       ctx.env(f.device, { ...f.envExtra, tweaks: { ...ctx.prefs.tweaks, ...(sc.tweaks || {}) } }));
     const iframe = f.iframe;
+    board.onLoad?.(c);
     ready.then((bridged) => {
       if (!live.has(c) || f.iframe !== iframe || (!bridged && !f.loaded)) return;
-      if (!bridged || !ctx.manifest.app.waitForPaint || f.painted) reveal(c);
+      board.onLoad?.(c);
+      if (!bridged || !(board.waitForPaint ?? ctx.manifest.app.waitForPaint) || f.painted) reveal(c);
     });
   }
 
@@ -76,10 +78,10 @@ export function canvasFrames(ctx, viewport, board) {
     c.geometry = (c.geometry || 0) + 1;
     repaintPictures();
     if (ctx.static && c.pictureMissing) mountVisible();
-  });
+  }, board.pictureArgs);
 
   return {
-    schedule: mountVisible, reconcile: reconcileFrames, reveal, unload, epoch: photos.epoch,
+    schedule: mountVisible, invalidatePicture(c) { photos.invalidateCard(c); mountVisible(); }, refresh(c) { if (live.has(c)) loadLive(c); }, reconcile: reconcileFrames, reveal, unload, epoch: photos.epoch,
     reload(cards) {
       photos.invalidate();
       for (const c of cards) {

@@ -1875,3 +1875,33 @@ html[data-app-theme="dark"] .tk-fx-glass i { background: rgba(20,20,24,.35); box
 .tk-icon small { max-width: 100%; font: 11px var(--tk-mono); color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html[data-app-theme="dark"] .tk-icon-art img, html[data-app-theme="dark"] .tk-icon-stage img { filter: invert(1) hue-rotate(180deg); }
 .tk-icon-stage { display: flex; align-items: flex-end; justify-content: center; gap: 28px; height: 130px; margin: 12px 0; padding-bottom: 28px; border-radius: 12px; background: var(--bg2); background-image: radial-gradient(var(--line2) 1px, transparent 1px); background-size: 12px 12px; }
+
+/* Components shares the Tokens page surface and navigation. */
+.cv-components-page > .cv-viewport, .cv-components-page > .cv-tools.cv-view { visibility: hidden; }
+.cv-components-page > .cv-tools:not(.cv-view) > :not(.cv-page-nav):not([data-tb="Layers"]) { display: none; }
+.cv-components-page > .tk-view.cp-view:not([hidden]) { display: flex; }
+.gr-component-back { color: var(--text); text-decoration: none; }
+.cp-view .tk-body:has(.tk-nav[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.cp-view .tk-nav[hidden], .cp-help[hidden], .cp-bridge[hidden] { display: none; }
+.cp-view .tk-nav-item { border: 0; background: none; font-family: inherit; text-align: left; gap: 6px; cursor: pointer; }
+.cp-view .tk-nav-item:hover { background: var(--bg2); }
+.cp-view .tk-head { align-items: flex-start; }
+.cp-help { max-width: 390px; font-size: 12.5px; color: var(--sub); }
+.cp-help summary { cursor: pointer; color: var(--accent); }
+.cp-help p { margin: 8px 0; line-height: 1.45; }
+.cp-help code { overflow-wrap: anywhere; }
+.cp-grid { display: grid; grid-template-columns: repeat(auto-fill, 322px); gap: 16px; padding: 14px 0 18px; }
+.cp-card { position: relative; border: 1px solid var(--line2); border-radius: var(--radius); overflow: hidden; }
+.cp-card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.cp-card-head { display: flex; align-items: center; gap: 8px; padding: 6px 8px; min-height: 38px; }
+.cp-card-head .fs-menu-btn { padding: 3px 6px; border: 0; min-height: 24px; }
+.cp-card-head .fs-menu-chev { display: none; }
+.cp-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 4px; font: inherit; font-size: 13px; font-weight: 600; text-align: left; color: var(--text); background: none; border: 0; border-radius: 5px; cursor: pointer; }
+.cp-name:hover { background: var(--bg2); }
+.cp-card .cv-frame { border-top: 1px solid var(--line); background: var(--bg2); }
+.cp-card .fs-device { box-shadow: none; border-radius: 0; }
+.cp-card .cv-pins { inset: 0 auto auto 0; }
+.cp-bridge { position: absolute; bottom: 6px; left: 8px; z-index: 2; padding: 2px 6px; border-radius: 5px; color: var(--sub); background: var(--bg2); font-size: 11px; pointer-events: none; }
+.cp-pages-only .ds-layers > :not(.cv-pages) { display: none; }
+.cp-compare-picker { position: absolute; margin-top: 26px; opacity: 0; pointer-events: none; }
+.cv-components-page > .cv-tools:not(.cv-view) { z-index: 4; }

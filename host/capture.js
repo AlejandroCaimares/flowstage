@@ -7,12 +7,13 @@ export function mountCapture(root, ctx, route) {
   document.body.classList.add('capture');
   const m = ctx.manifest;
   const p = route.params;
-  const sc = (m.screens || []).find((s) => s.id === p.get('screen'));
+  const component = ctx.components.story(p.get('screen'));
+  const sc = component || (m.screens || []).find((s) => s.id === p.get('screen'));
   window.__fsCapture = { ready: false };
   if (!sc) { window.__fsCapture = { ready: true, error: `No screen "${p.get('screen')}"` }; return { unmount() {} }; }
 
   const theme = p.get('theme') || ctx.prefs.theme;
-  let tweaks = ctx.prefs.tweaks;
+  let tweaks = component ? {} : ctx.prefs.tweaks;
   try { if (p.get('tweaks')) tweaks = JSON.parse(p.get('tweaks')); } catch {}
   // over: values that win over the screen's own (a state grid's cell).
   let over = null;
@@ -21,17 +22,18 @@ export function mountCapture(root, ctx, route) {
   if (!exact) tweaks = { ...tweaks, ...(sc.tweaks || {}), ...(over || {}) };
   document.documentElement.dataset.appTheme = theme;
   const d = ctx.device(p.get('device') || sc.device);
-  const f = createFrame({ device: d, theme, bezel: false, interactive: false, readyTimeout: m.app.readyTimeout });
+  const f = createFrame({ device: d, theme, bezel: false, chrome: !component, interactive: false, readyTimeout: m.app.readyTimeout });
   const wrap = h('div', { class: 'cap-wrap', style: `width:${f.outerW}px;height:${f.outerH}px` }, f.el);
   root.append(wrap);
 
   (async () => {
     try {
       f.painted = false;
-      const url = ctx.url(sc.path, d, null, sc.variant, { theme, tweaks });
+      const settings = { theme, tweaks };
+      const url = component ? ctx.components.url(component, d, tweaks, settings, true) : ctx.url(sc.path, d, null, sc.variant, settings);
       await f.load(url, ctx.env(d, { frozen: true, tweaks, variant: sc.variant ?? null, theme }));
       // Canvas renderers say when they have drawn (Flowstage.painted()); "app.waitForPaint": true waits for it.
-      if (m.app.waitForPaint) await waitFor(() => f.painted, 45000);
+      if (!component && m.app.waitForPaint) await waitFor(() => f.painted, 45000);
       await sleep(m.canvas?.settle ?? 800); // late fonts, images, map tiles
       // Named link targets, for the arrows (coordinates need nothing).
       const rects = {};

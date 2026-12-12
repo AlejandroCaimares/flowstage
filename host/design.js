@@ -1123,7 +1123,12 @@ export function createDesign(ctx) {
   paintPanel();
   return {
     sourceHint: (frame) => frame && sel?.L.f === frame ? sel.snap.source : null,
-    load, layer, setOpen, toggle: () => setOpen(!open), isOpen: () => open, panel, layersPanel: layersEl,
+    load, layer, removeLayer(el) {
+      const overlay = [...overlays].find((entry) => entry.el === el);
+      if (!overlays.delete(overlay)) return;
+      if (sel?.L === overlay) deselect();
+      if (open) treeSoon();
+    }, setOpen, toggle: () => setOpen(!open), isOpen: () => open, panel, layersPanel: layersEl,
     /** For the Canvas Layers panel: a live screen's layer tree (null when it can't be read), and its kind icons. */
     async screenTree(f, { open: openIds = [], closed = [] } = {}) {
       if (!f?.bridge || stale(overlayOf(f))) return null;

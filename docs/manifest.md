@@ -16,6 +16,7 @@ Edits reload the host live; `flowstage check` validates the file.
   "tweaks": [ … ],       // live controls (Tweaks panel)
   "screens": [ … ],      // states of the app, each one a URL
   "canvas": { … },       // how screens are laid out on the board
+  "components": { … },   // Storybook or an app-owned component gallery
   "present": { … },      // optional default stage background
   "flowDefaults": { "hold": 1800 },
   "flows": [ … ],        // playable stories: steps a finger performs
@@ -203,7 +204,7 @@ Commit `flowstage.board.json` next to `flowstage.json`. It is plain JSON and can
 }
 ```
 
-Page IDs are unique, and item IDs are unique across all pages. Older pages without `kind` are treated as board pages. Each screen placement has its own item ID, so the same screen can appear on multiple pages. Item coordinates are integer board pixels at 100% zoom and can be negative. Screen items take their size from their device. Sections, stickies and images have positive integer dimensions. Sections can have a `title` and a Markdown `note`. All items support optional `z`, `locked`, `hidden` and `name`. Screens, stickies, text and images can set `parent` to a section ID on the same page. Sections sit beneath their contents, with larger sections behind smaller ones. Equal-area sections follow `z` and then file order. Flowstage keeps item order, appends new items and writes one item per line to make moves easy to review in Git.
+Use `"kind": "tokens"` for a Tokens page or `"kind": "components"` for a [Components page](#components). Page IDs are unique, and item IDs are unique across all pages. Older pages without `kind` are treated as board pages. Each screen placement has its own item ID, so the same screen can appear on multiple pages. Item coordinates are integer board pixels at 100% zoom and can be negative. Screen items take their size from their device. Sections, stickies and images have positive integer dimensions. Sections can have a `title` and a Markdown `note`. All items support optional `z`, `locked`, `hidden` and `name`. Screens, stickies, text and images can set `parent` to a section ID on the same page. Sections sit beneath their contents, with larger sections behind smaller ones. Equal-area sections follow `z` and then file order. Flowstage keeps item order, appends new items and writes one item per line to make moves easy to review in Git.
 
 #### Pages and iterations
 
@@ -396,3 +397,37 @@ Every change is one comment in `comments.json` with a `signoff` field, added wit
 ```
 
 `hash` is a hash of the screen's or flow's entry in `flowstage.json` (as stable JSON, key order ignored) when it was recorded. If that entry changes after an approval (a new path, a step, a caption, notes), the status shows as **Changed since approved** instead of Approved. Only the manifest entry is compared: a change to the app's own code does not show up this way, so re-review after code changes yourself. **Changes requested** needs a note, and can go to the agent as a task (the same as **Send to agent**: `flowstage tasks` lists it, with the entry it was about). Sign-off records stay out of the Comments panel, pins and `flowstage comments`; `flowstage status [dir] [--json]` lists every screen and flow with its status, who set it, when, and whether an approval went stale.
+
+## components
+
+Add a **Components page** from **Pages → +** in the Canvas Layers panel. Its board page has `"kind": "components"`.
+
+Configure one Storybook source in `flowstage.json`.
+
+```jsonc
+"components": { "storybook": "http://localhost:6006" }
+// or a static build inside the project:
+"components": { "storybook": "storybook-static/" }
+// or start Storybook with Flowstage, from the project directory:
+"components": { "storybook": { "command": "npm run storybook -- --ci --port {port}" } }
+```
+
+Flowstage reads `index.json` (Storybook 7+) or `stories.json` (6.4+), groups stories by title, and opens each story through `iframe.html`. For a URL, allow Flowstage to embed the preview and use an address that reviewers can reach. Command-backed Storybook uses a free port beginning at 6006 and runs while `flowstage dev` is open. Static folders use assets relative to their build directory. Use **Retry** if Storybook is still starting or unavailable.
+
+Story actions offer Compare, a state grid, and **Edit args** in the Tweaks panel. Flowstage reads args supplied by the index or published by the running preview. It supports toggle, number, text, select and solid hex colour controls when the preview accepts URL overrides. Text overrides use Storybook’s letters, numbers, spaces, underscores and dashes. Changes live in the current Flowstage tab. The story card uses the usual comments and review status.
+
+For Design mode and layer trees, copy `bridge/flowstage-bridge.js` from Flowstage into a Storybook static directory (one of `staticDirs`), so it serves beside `iframe.html`. Add the following line to `.storybook/preview-head.html`, then rebuild or restart.
+
+```html
+<script src="./flowstage-bridge.js"></script>
+```
+
+Without the bridge, story previews still load and the page explains how to enable inspection.
+
+For an app-owned gallery, omit `storybook` and list the component names the app route can render. Flowstage URL-encodes each name into the route.
+
+```json
+"components": { "gallery": "#/__components?name={name}", "names": ["Button", "Order status"] }
+```
+
+The **Add a components gallery route** action on an unconfigured page creates an agent task for this setup.

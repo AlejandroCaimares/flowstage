@@ -1,3 +1,4 @@
+import { createComponentsView } from './components-view.js';
 import { canvasFrames } from './canvas-frames.js';
 import { createPages } from './pages.js';
 import { paintVariationCard, variationMenu } from './variations.js';
@@ -65,7 +66,7 @@ export function mountCanvas(root, ctx, route) {
   let designCard = null;
   const treeFrames = new Set();
   const frames = canvasFrames(ctx, viewport, {
-    cards: () => activeCards, zoom: () => z,
+    cards: () => isComponents() ? [] : activeCards, zoom: () => z,
     forced() {
       const ids = editor.selectionRaw();
       const preferred = ctx.design?.isOpen() && (designCard
@@ -300,7 +301,7 @@ export function mountCanvas(root, ctx, route) {
   }
 
   function unplacedOn(data, page) {
-    if (!savedLayout || data.pages[0].id !== page.id) return [];
+    if (!savedLayout || page.kind === 'components' || data.pages[0].id !== page.id) return [];
     const sizes = new Map(screens.map((sc) => [sc.id, pool.get(sc.id)[0].frame.outerW]));
     return unplacedScreens(data, sizes, Math.max(40, cfg.gap ?? 120));
   }
@@ -848,6 +849,19 @@ export function mountCanvas(root, ctx, route) {
       count, designCount));
 
   // ---------- a Tokens page (Phase C) shows the design tokens instead of a board ----------
+  let componentsView = null;
+  const isComponents = () => pageOf(model())?.kind === 'components';
+  function paintComponentsPage(params) {
+    root.classList.toggle('cv-components-page', isComponents());
+    side.classList.toggle('cp-pages-only', isComponents());
+    if (!isComponents()) { componentsView?.close(); return; }
+    if (!componentsView) {
+      componentsView = createComponentsView(ctx, { pageId: () => pageId });
+      root.append(componentsView.el);
+    }
+    componentsView.open(params);
+  }
+
   let tokensView = null;
   function paintTokensPage(params) {
     const isTokens = pageOf(model())?.kind === 'tokens';
@@ -871,6 +885,7 @@ export function mountCanvas(root, ctx, route) {
   function repaintPage() {
     applyBranch();
     paintTokensPage();
+    paintComponentsPage();
     renderLayout();
     paintSignoff();
     editor.paint();
@@ -931,6 +946,7 @@ export function mountCanvas(root, ctx, route) {
   refreshBranches();
   pollBranches();
   paintTokensPage(p);
+  paintComponentsPage(p);
   const reloadAll = () => {
     resolved.clear();
     frames.reload([...pool.values()].flat());
@@ -941,6 +957,7 @@ export function mountCanvas(root, ctx, route) {
       clearTimeout(branchTimer);
       ctx.appOverride = null;
       tokensView?.close();
+      componentsView?.close();
       editor.unmount();
       pages.close();
       if (sectionNav.firstChild?.getAttribute('aria-expanded') === 'true') closeMenu();
@@ -951,10 +968,10 @@ export function mountCanvas(root, ctx, route) {
       resolveArrows.cancel();
       for (const list of pool.values()) for (const c of list) c.frame.destroy();
     },
-    reload: reloadAll,
-    onTheme: reloadAll,
+    reload: () => isComponents() ? componentsView.reload() : reloadAll(),
+    onTheme: () => isComponents() ? componentsView.onTheme() : reloadAll(),
     onShots: reloadAll,
-    onComments() { paintSignoff(); pages.paint(); tokensView?.onComments(); },
+    onComments() { componentsView?.onComments(); paintSignoff(); pages.paint(); tokensView?.onComments(); },
     onBoard(source) {
       if (source === 'disk') editor.diskChanged();
       const board = model();
@@ -977,6 +994,7 @@ export function mountCanvas(root, ctx, route) {
     },
     onUndo: editor.onUndo,
     onModifiedKey(e) {
+      if (isComponents()) return;
       if (e.altKey && !e.shiftKey && (e.code === 'KeyG' || e.key.toLowerCase() === 'g')) {
         if (editor.wrap()) e.preventDefault();
       } else if (e.altKey && e.ctrlKey && !e.metaKey && e.code === 'KeyT') {
@@ -988,13 +1006,14 @@ export function mountCanvas(root, ctx, route) {
       const entry = cards.get(editor.selected()) || activeCards[0];
       return entry ? { screen: entry.screen, frame: entry.frame, board: model, page: pageId } : null;
     },
-    sectionTool: () => ctx.board.editable(),
+    sectionTool: () => !isComponents() && ctx.board.editable(),
     paletteCanvas: { focus, focusItem, hasScreen: (id) => cards.has(id), fit, tidy, toggleNotes: () => notesToggle.click(), toggleArrows: () => arrowsToggle.click(), duplicateIteration: () => pages.duplicateIteration(), page: () => pageId },
     sectionToolOn: editor.drawing,
     annotationToolOn: editor.placement,
-    setAnnotationTool: editor.setPlacement,
-    setSectionTool: editor.setDrawing,
+    setAnnotationTool: (tool) => editor.setPlacement(isComponents() ? null : tool),
+    setSectionTool: (on) => editor.setDrawing(!isComponents() && on),
     onToolChange() {
+      if (isComponents()) componentsView.onToolChange();
       if (!ctx.design?.isOpen()) designCard = null;
       editor.paintOverlay();
       side.classList.toggle('gone', !layersOpen());
@@ -1006,6 +1025,10 @@ export function mountCanvas(root, ctx, route) {
     onTokens: () => tokensView?.refresh(),
     onTokenEdits: () => tokensView?.editsChanged(),
     onKey(e) {
+      if (isComponents()) {
+        if (e.key.toLowerCase() === 'l' && !e.shiftKey) setLayersOpen(!layersOpen());
+        return;
+      }
       if (editor.onKey(e)) return;
       if (e.key === 'f' || e.key === 'F' || (e.shiftKey && (e.code === 'Digit1' || e.key === '!'))) fit();
       else if (e.shiftKey && (e.code === 'Digit2' || e.key === '@')) zoomToSelection();
@@ -1017,12 +1040,14 @@ export function mountCanvas(root, ctx, route) {
       const data = model();
       switchPage(pageFor(data, q) ?? 'main');
       paintTokensPage(q);
+      paintComponentsPage(q);
       pageIndex = data?.pages.findIndex((p) => p.id === pageId) ?? 0;
       if (q.has('section')) focusSection(q.get('section'));
       else if (q.has('focus')) focus(q.get('focus'));
       else if (q.has('item')) focusItem(q.get('item'));
     },
     /** The screen picked on the board (a tweak request says which screen was showing). */
+    componentTweaks: () => componentsView?.tweaks(),
     selected: editor.selected,
     // Multiplayer: the camera as the board point in the middle of the window, and the zoom.
     mpState: () => ({ cx: Math.round((viewport.clientWidth / 2 - tx) / z), cy: Math.round((viewport.clientHeight / 2 - ty) / z), z: Math.round(z * 1000) / 1000 }),
