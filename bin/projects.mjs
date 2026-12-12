@@ -78,7 +78,7 @@ export async function nextPort(list, { skip = [], from = FIRST_PORT } = {}) {
 }
 
 /** Add a project folder (or return it if it's there). Its port is picked once and kept. */
-export async function addProject(dir, { touch = false, trusted, packageManager } = {}) {
+export async function addProject(dir, { touch = false, trusted, packageManager, remote } = {}) {
   const abs = path.resolve(dir);
   if (!fs.existsSync(path.join(abs, MANIFEST))) throw new Error(`No ${MANIFEST} in ${tilde(abs)}.`);
   let entry;
@@ -88,6 +88,7 @@ export async function addProject(dir, { touch = false, trusted, packageManager }
       entry = { id: idFor(abs), path: abs, port: await nextPort(list), added: new Date().toISOString() };
       list.projects.push(entry);
     }
+    if (remote) entry.remote = remote;
     if (trusted !== undefined) entry.trusted = trusted;
     if (packageManager) entry.packageManager = packageManager;
     if (touch) entry.opened = new Date().toISOString();
@@ -240,7 +241,7 @@ function coverOf(dir) {
 /** Everything the projects home shows about one project. Cheap: a few small files. */
 export async function statusOf(p) {
   const dir = p.path;
-  const out = { id: p.id, path: dir, display: tilde(dir), port: p.port, opened: p.opened || null, added: p.added || null, key: p.key || null };
+  const out = { id: p.id, path: dir, display: tilde(dir), port: p.port, opened: p.opened || null, added: p.added || null, key: p.key || null, trusted: p.trusted, packageManager: p.packageManager };
   if (!fs.existsSync(path.join(dir, MANIFEST))) return { ...out, missing: true, name: p.name || path.basename(dir) };
   let m = {};
   try { m = JSON.parse(await fsp.readFile(path.join(dir, MANIFEST), 'utf8')); } catch { out.broken = true; }

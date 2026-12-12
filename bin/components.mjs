@@ -1,3 +1,4 @@
+import { splitCommand } from './git-import-core.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -31,7 +32,7 @@ export async function readStorybook(read) {
   throw new Error('Could not read index.json or stories.json.');
 }
 
-export function createComponents({ dir, getManifest, freePort, log, noApp }) {
+export function createComponents({ dir, getManifest, freePort, log, noApp, shellFree }) {
   let command, child, starting, commandBase, cached;
   function stopCommand() {
     if (!child?.pid) return;
@@ -59,8 +60,10 @@ export function createComponents({ dir, getManifest, freePort, log, noApp }) {
       if (starting !== launch) return;
       commandBase = 'http://localhost:' + port + '/';
       log('starting Storybook on port ' + port);
-      const processHandle = child = spawn(script.replaceAll('{port}', port), {
-        cwd: dir, shell: true, detached: process.platform !== 'win32',
+      const commandLine = script.replaceAll('{port}', port);
+      const [executable, ...argv] = shellFree ? splitCommand(commandLine) : [commandLine];
+      const processHandle = child = spawn(executable, argv, {
+        cwd: dir, shell: !shellFree, detached: process.platform !== 'win32',
         env: { ...process.env, FLOWSTAGE: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
       });
       for (const stream of [processHandle.stdout, processHandle.stderr]) stream.on('data', (chunk) => log('Storybook │ ' + String(chunk).trimEnd()));

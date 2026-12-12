@@ -60,3 +60,53 @@ test('CLI dry run and import never run hooks or overwrite a manifest', async (t)
   assert.equal(await fs.readFile(file, 'utf8'), original);
   await assert.rejects(fs.stat(path.join(app, 'marker')), { code: 'ENOENT' });
 });
+
+const { cloneRepo, gitRemote, splitCommand } = await import('../bin/git-import-core.mjs');
+const { pathToFileURL } = await import('node:url');
+
+test('Git imports accept only HTTPS and SSH transports plus GitHub shorthand', () => {
+  for (const url of ['https://gitlab.com/team/app.git', 'ssh://git@git.example/a/b', 'git@git.example:a/b.git', 'team/app']) {
+    assert.equal(gitRemote(url)?.name, url.includes('/b') ? 'b' : 'app');
+  }
+  assert.equal(gitRemote('team/app').url, 'https://github.com/team/app.git');
+  for (const url of ['ext::python foo', 'file:///tmp/repo', '--upload-pack=x', 'https://a/b c', 'ssh://a/b\n', 'http://a/repo', 'git://a/repo', 'https://secret:a@host/repo']) {
+    assert.equal(gitRemote(url), null);
+  }
+  assert.deepEqual(splitCommand('npm run dev -- --port 5173'), ['npm', 'run', 'dev', '--', '--port', '5173']);
+  assert.throws(() => splitCommand('npm run dev && another-command'), /app.argv/);
+});
+
+test('shallow-clones a local bare fixture and detects its app without running it', async (t) => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'fs-git-import-'));
+  t.after(() => fs.rm(temp, { recursive: true, force: true }));
+  const source = path.join(temp, 'source');
+  await fs.cp(path.join(fixtures, 'hooks'), source, { recursive: true });
+  const git = (...argv) => execFileSync('git', ['-C', source, ...argv], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  git('init', '-b', 'demo');
+  git('add', '.');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'Fixture');
+  const bare = path.join(temp, 'demo.git');
+  git('clone', '--bare', '.', bare);
+  const into = path.join(temp, 'imported');
+  await fs.mkdir(into);
+  const cloned = await cloneRepo(null, { into, branch: 'demo', localFixture: pathToFileURL(bare) });
+  assert.equal(cloned, into + '-2');
+  assert.equal(detect(fileReader(await fs.realpath(cloned))).stack, 'vite');
+  assert.match(await fs.readFile(path.join(cloned, '.git', 'shallow'), 'utf8'), /^[a-f0-9]+\n$/);
+  await assert.rejects(fs.stat(path.join(cloned, 'marker')), { code: 'ENOENT' });
+});
+
+test('CLI refuses an untrusted start before running a command or opening a port', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fs-trust-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dir = await fs.realpath(root), home = path.join(dir, 'registry');
+  await fs.mkdir(home);
+  await fs.writeFile(path.join(dir, 'flowstage.json'), JSON.stringify({ app: { url: 'http://localhost:5173', argv: ['npm', 'run', 'dev'] } }));
+  await fs.writeFile(path.join(home, 'projects.json'), JSON.stringify({ projects: [{ id: 'demo', path: dir, trusted: false }] }));
+  const run = (...args) => execFileSync(process.execPath, ['bin/flowstage.mjs', ...args], {
+    encoding: 'utf8', env: { ...process.env, FLOWSTAGE_HOME: home }, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  assert.throws(() => run('dev', dir), /untrusted[\s\S]*npm run dev[\s\S]*--yes/);
+  assert.match(run('trust', 'demo'), /Trusted/);
+  assert.equal(JSON.parse(await fs.readFile(path.join(home, 'projects.json'), 'utf8')).projects[0].trusted, true);
+});

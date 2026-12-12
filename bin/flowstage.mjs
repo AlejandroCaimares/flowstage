@@ -10,7 +10,9 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { importFolder } from './import.mjs';
+import { importFolder, importGit } from './import.mjs';
+import { gitRemote, installArgs, projectCommands, runCommand, splitCommand } from './git-import-core.mjs';
+import { createInterface } from 'node:readline/promises';
 import { createShooter } from './shots.mjs';
 import { diffCmd } from './diff.mjs';
 import { createComponents, STORYBOOK_PATH, storybookFile, componentsCmd } from './components.mjs';
@@ -29,7 +31,7 @@ import { launchChrome, firstPage, connect } from './cdp.mjs';
 import { videoCmd } from './video-cmd.mjs';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
 import { publishCmd, unpublishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
-import { addProject, ensureLocationFor } from './projects.mjs';
+import { addProject, ensureLocationFor, findProject, readList, setProject } from './projects.mjs';
 import { MIME, readBody, lanAddresses } from './net.mjs';
 import { createAppProxy, guestAppUrl, isLoopbackUrl } from './proxy.mjs';
 import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
@@ -66,7 +68,7 @@ function parseArgs(argv) {
     if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split('=');
       if (v !== undefined) out[k] = a.slice(a.indexOf('=') + 1);
-      else if (['dry-run', 'json', 'yes'].includes(k)) out[k] = true;
+      else if (['dry-run', 'json', 'yes', 'ignore-scripts'].includes(k)) out[k] = true;
       else if (argv[i + 1] && !argv[i + 1].startsWith('--')) out[k] = argv[++i];
       else out[k] = true;
     } else out._.push(a);
@@ -252,9 +254,13 @@ async function dev(args) {
     process.exit(1);
   }
   let manifest = await readManifest(dir);
+  const project = findProject(await readList(), await fsp.realpath(dir));
+  if (project?.trusted === false && !args['no-app']) {
+    await consent(projectCommands(manifest).join('\n') || 'Open the imported app', args, project);
+  }
   let appUrl = null;
   const components = createComponents({ dir, getManifest: () => manifest, freePort,
-    noApp: args['no-app'], log: (message) => console.log(c.dim('  ' + message)) });
+    noApp: args['no-app'], shellFree: !!project?.remote, log: (message) => console.log(c.dim('  ' + message)) });
   process.on('exit', components.close);
   // Figma (C6): the token stays in this process; only file keys, cached data and local picture paths leave it.
   const figma = createFigma({ dir, getManifest: () => manifest, log: (message) => console.log(c.dim('  ' + message)) });
@@ -1099,6 +1105,9 @@ async function dev(args) {
       if (a.argv) {
         if (appPort) options.env.PORT = String(appPort);
         child = spawn(a.argv[0], a.argv.slice(1), options);
+      } else if (project?.remote) {
+        const [executable, ...argv] = splitCommand(a.command);
+        child = spawn(executable, argv, options);
       } else child = spawn(a.command, { ...options, shell: true });
       child.on('error', (error) => console.error(c.red(error.message)));
       const pipe = (s) => s.on('data', (d) => String(d).split('\n').filter(Boolean).forEach((l) => console.log(c.dim('  app │ ') + l)));
@@ -1320,17 +1329,59 @@ async function check(args) {
   process.exit(errs.length ? 1 : 0);
 }
 
+async function consent(command, args, project) {
+  if (args.yes || project.trusted !== false) return;
+  const message = `Imported project "${project.name || project.path}" is untrusted.\n${command}`;
+  if (process.stdin.isTTY) {
+    const input = createInterface({ input: process.stdin, output: process.stderr });
+    try {
+      if (/^y(?:es)?$/i.test((await input.question(message + '\nRun this now? [y/N] ')).trim())) return;
+    } finally { input.close(); }
+  }
+  throw new Error(message + '\nUse --yes for this run or flowstage trust to allow future runs.');
+}
+
+async function trustCmd(args) {
+  const project = findProject(await readList(), args._[1] || process.cwd());
+  if (!project) throw new Error('Project is not registered.');
+  await setProject(project.id, { trusted: true });
+  console.log(`Trusted ${project.name || project.path}`);
+}
+
+async function installCmd(args) {
+  const project = findProject(await readList(), args._[1] || process.cwd());
+  if (!project) throw new Error('Project is not registered.');
+  const ignoreScripts = !!args['ignore-scripts'];
+  const [command, ...argv] = installArgs(project.packageManager, ignoreScripts);
+  await consent([command, ...argv].join(' ') + (ignoreScripts && command === 'yarn' ? ' (scripts disabled)' : ''), args, project);
+  await runCommand(command, argv, { cwd: project.path, progress: (line) => process.stderr.write(line),
+    env: { ...process.env, ...(ignoreScripts && command === 'yarn' ? { YARN_ENABLE_SCRIPTS: 'false', YARN_IGNORE_SCRIPTS: 'true' } : {}) } });
+  await setProject(project.id, { ignoreScripts });
+}
+
 async function importCmd(args) {
-  if (!args._[1]) throw new Error('Use flowstage import <folder>.');
-  const result = await importFolder(args._[1], {
-    app: args.app, port: args.port, dryRun: args['dry-run'], validate: checkManifest,
-  });
-  if (result.exists) throw new Error(result.error);
+  const target = args._[1];
+  if (!target) throw new Error('Use flowstage import <folder|git-url>.');
+  const local = !args.into && !args.branch && fs.existsSync(path.resolve(target.replace(/^~\//, os.homedir() + '/')));
+  const remote = !local && gitRemote(target);
+  const options = { app: args.app, port: args.port, dryRun: args['dry-run'], validate: checkManifest };
+  if (remote && options.dryRun) throw new Error('Use --dry-run on a local folder.');
+  if (!remote && (args.into || args.branch || /^(?:\w+:|[-])/.test(target))) throw new Error('Enter an HTTPS or SSH Git URL.');
+  const result = remote ? await importGit(remote.url, { ...options, into: args.into, branch: args.branch,
+    progress: (line) => process.stderr.write(line) }) : await importFolder(target, options);
+  if (result.exists && !result.project) throw new Error(result.error);
   if (args.json) console.log(JSON.stringify(result, null, 2));
-  else if (result.apps) console.log('Choose a workspace app with --app <path>:\n' + result.apps.join('\n'));
+  else if (result.apps) {
+    const folder = result.clone ? ` in ${result.clone}` : '';
+    console.log(`Choose a workspace app with --app <path>${folder}:\n` + result.apps.join('\n'));
+  } else if (result.exists) console.log(result.error);
   else {
     console.log(result.detection.reasons.join('\n'));
     console.log(args['dry-run'] ? JSON.stringify(result.manifest, null, 2) : `Imported ${result.dir}`);
+  }
+  if (!args.json && result.project?.trusted === false) {
+    const options = result.project.packageManager ? ' Run flowstage install to install dependencies.' : '';
+    console.log('The clone is untrusted.' + options);
   }
 }
 
@@ -2214,6 +2265,9 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       behind the same code, HMR included. Through a tunnel: tunnel that port too and pass --app-tunnel <its https URL>.
       Open on device (top right in the browser) switches the network on later and shows a QR code for a phone.
   flowstage import <folder> [--dry-run] [--json] [--app <path>] [--port N]
+  flowstage import <git-url> [--into <dir>] [--branch <name>]
+  flowstage trust <project>
+  flowstage install <project> [--yes] [--ignore-scripts]
   flowstage init [dir] [--stack html|react|<other>] [--name "My app"] [--design-system]
       Scaffold a project (html and react have templates; other stacks get a manifest only).
       --design-system: a design-system repo with Tokens, Components and Docs pages, and no screens or flows.
@@ -2301,6 +2355,6 @@ async function componentsCmdRun(a) {
   const { launchChrome, connect, firstPage } = await import('./cdp.mjs');
   return componentsCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage });
 }
-const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, import: importCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
+const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, import: importCmd, trust: trustCmd, install: installCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(e.exitCode || 1); });
