@@ -220,7 +220,9 @@ export async function tokensCmd(args, { c, readManifest, startServer, launchChro
   if (model.problems.length) process.exitCode = 1;
 }
 
-const findingLine = (f) => `${JSON.stringify(f.file)}:${f.line} ${f.property}: ${JSON.stringify(f.value)} → ${f.tokens.join(', ')} (${f.confidence})`;
+// Plain names stay plain; anything with spaces or odd characters is quoted so a file name can't pass for more text.
+const plain = (x) => (/^[\w./@+-]+$/.test(x) ? x : JSON.stringify(x));
+const findingLine = (f) => `${plain(f.file)}:${f.line} ${f.property}: ${plain(f.value)} → ${f.tokens.join(', ')} (${f.confidence})`;
 
 async function lintCmd(dir, manifest, args, { c, sendOps }) {
   const errors = checkTokensConfig(manifest.tokens);
