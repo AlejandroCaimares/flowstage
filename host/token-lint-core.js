@@ -95,6 +95,28 @@ function role(token) {
   return section;
 }
 
+// What a colour is for, from the property: text, background, border or icon.
+function colorJob(prop) {
+  if (/^(?:color|caret-color|text-decoration(?:-color)?|-webkit-text-fill-color|text-emphasis-color)$/.test(prop)) return 'text';
+  if (/^background/.test(prop)) return 'bg';
+  if (/^(?:border|outline|column-rule)/.test(prop)) return 'border';
+  if (prop === 'fill' || prop === 'stroke') return 'icon';
+  return null;
+}
+const JOB_WORDS = {
+  text: ['text', 'fg', 'foreground', 'ink', 'on', 'content', 'label', 'heading', 'body', 'copy', 'link', 'title', 'caption'],
+  bg: ['bg', 'background', 'surface', 'card', 'canvas', 'page', 'panel', 'backdrop', 'overlay', 'base', 'sheet', 'container', 'paper', 'layer', 'well'],
+  border: ['border', 'stroke', 'outline', 'divider', 'separator', 'rule', 'ring', 'line', 'hairline', 'edge'],
+  icon: ['icon', 'fill', 'stroke', 'glyph', 'symbol'],
+};
+/** +1 when the token's name says it is for this job, -1 when it only names another job, 0 when it says neither. */
+function jobFit(job, path) {
+  const words = new Set(String(path).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+  const says = (j) => JOB_WORDS[j].some((w) => words.has(w));
+  if (says(job)) return 1;
+  return Object.keys(JOB_WORDS).some((j) => j !== job && says(j)) ? -1 : 0;
+}
+
 function normalized(value, kind, token = false) {
   if (kind === 'color') return color(value);
   if (kind.endsWith('-shadow')) return shadow(value, kind, token);
@@ -133,8 +155,15 @@ export function createTokenMatcher(tokens, { mode } = {}) {
       const confidence = levels.includes('exact') ? 'exact' : levels.includes('near') ? 'near' : null;
       if (confidence) matches.push({ path: token.path, confidence });
     }
-    matches.sort((a, b) => Number(a.confidence === 'near') - Number(b.confidence === 'near') || a.path.localeCompare(b.path));
-    return matches.length ? { confidence: matches.length > 1 ? 'ambiguous' : matches[0].confidence, tokens: matches.map((m) => m.path) } : null;
+    // A colour token named for another job (a background token for text) only counts when nothing named for this job matches.
+    const job = kind === 'color' ? colorJob(property) : null;
+    for (const m of matches) m.fit = job ? jobFit(job, m.path) : 0;
+    const kept = matches.some((m) => m.fit > 0) ? matches.filter((m) => m.fit >= 0) : matches;
+    kept.sort((a, b) => Number(a.confidence === 'near') - Number(b.confidence === 'near') || b.fit - a.fit || a.path.localeCompare(b.path));
+    if (!kept.length) return null;
+    const out = { confidence: kept.length > 1 ? 'ambiguous' : kept[0].confidence, tokens: kept.map((m) => m.path) };
+    if (kept.every((m) => m.fit < 0)) out.otherUse = true;
+    return out;
   };
 }
 

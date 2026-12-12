@@ -222,7 +222,7 @@ export async function tokensCmd(args, { c, readManifest, startServer, launchChro
 
 // Plain names stay plain; anything with spaces or odd characters is quoted so a file name can't pass for more text.
 const plain = (x) => (/^[\w./@+-]+$/.test(x) ? x : JSON.stringify(x));
-const findingLine = (f) => `${plain(f.file)}:${f.line} ${f.property}: ${plain(f.value)} → ${f.tokens.join(', ')} (${f.confidence})`;
+const findingLine = (f) => `${plain(f.file)}:${f.line} ${f.property}: ${plain(f.value)} → ${f.tokens.join(', ')} (${f.confidence}${f.otherUse ? ', named for another use' : ''})`;
 
 async function lintCmd(dir, manifest, args, { c, sendOps }) {
   const errors = checkTokensConfig(manifest.tokens);

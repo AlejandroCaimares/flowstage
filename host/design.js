@@ -397,7 +397,8 @@ export function createDesign(ctx) {
     if (!match) return field;
     const paths = match.tokens.join(', ');
     return h('div', { class: 'ds-field-with-match' }, field,
-      h('div', { class: 'ds-token-match', title: paths }, match.confidence === 'near' ? 'Nearly matches ' : 'Matches ', h('code', null, paths)));
+      h('div', { class: 'ds-token-match', title: match.otherUse ? `${paths}: same value, but named for another use` : paths },
+        match.confidence === 'near' ? 'Nearly matches ' : 'Matches ', h('code', null, paths), match.otherUse ? ' (named for another use)' : null));
   }
   async function tokens() {
     if (!sel || !sel.L.f.bridge) return [];

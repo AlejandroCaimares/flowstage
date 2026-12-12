@@ -116,3 +116,20 @@ test('Design hints require a literal declaration and respect bindings and shorth
   assert.deepEqual(matchTokenRow(match, 'padding-top', '8px', '8px 12px'), hit('ambiguous', 'space.alias', 'space.sm'));
   assert.deepEqual(matchTokenRow(match, 'color', 'rgb(254, 0, 0)', '#fe0000'), hit('near', 'color.red'));
 });
+
+test('prefers colour tokens named for the property’s job, and falls back when none is', () => {
+  const white = [
+    { path: 'color.card', type: 'color', value: '#fff' },
+    { path: 'color.text.on-accent', type: 'color', value: '#fff' },
+    { path: 'color.white', type: 'color', value: '#fff' },
+    { path: 'color.border.subtle', type: 'color', value: '#eee' },
+  ];
+  const m = createTokenMatcher(white);
+  assert.deepEqual(m('color', '#fff'), hit('ambiguous', 'color.text.on-accent', 'color.white'));
+  assert.deepEqual(m('background-color', '#fff'), hit('ambiguous', 'color.card', 'color.white'));
+  assert.deepEqual(m('border-color', '#eee'), hit('exact', 'color.border.subtle'));
+  // Nothing named for borders: every match stays, neutral names first.
+  assert.deepEqual(m('border-color', '#fff'), hit('ambiguous', 'color.white', 'color.card', 'color.text.on-accent'));
+  // Only a background token matches text: still suggested.
+  assert.deepEqual(createTokenMatcher([white[0]])('color', '#fff'), { ...hit('exact', 'color.card'), otherUse: true });
+});
