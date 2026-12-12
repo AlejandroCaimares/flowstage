@@ -2076,3 +2076,32 @@ html[data-app-theme="dark"] .tk-sync { color-scheme: dark; }
 .cp-source { margin-block: 20px; }
 .cp-source > header { display: flex; align-items: center; gap: 10px; }
 .cp-source-chip { background: var(--bg2); color: var(--sub); }
+
+.cv-code-page > .cv-viewport, .cv-code-page > .cv-tools.cv-view { visibility: hidden; }
+.cv-code-page > .cv-tools:not(.cv-view) { z-index: 4; }
+.cv-code-page > .cv-tools:not(.cv-view) > :not(.cv-page-nav):not([data-tb="Layers"]) { display: none; }
+.cv-code-page > .tk-view.fs-code-view:not([hidden]) { display: flex; }
+.fs-code-body { display: grid; grid-template-columns: minmax(135px, 230px) minmax(0, 1fr); flex: 1; min-height: 0; }
+.fs-code-body[hidden] { display: none; }
+.fs-code-tree { overflow: auto; padding: 14px 10px; border-right: 1px solid var(--line); font-size: 12px; }
+.fs-code-tree details div { padding-left: 12px; }
+.fs-code-tree summary { padding: 5px; cursor: pointer; }
+.fs-code-tree a { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-code-tree a, .fs-code-matches a { padding: 5px 8px; border-radius: var(--radius); color: var(--text); text-decoration: none; }
+.fs-code-tree a:hover, .fs-code-matches a:hover { background: var(--bg2); }
+.fs-code-tree a[aria-current], .fs-code-line.on { background: var(--accent-bg); }
+.fs-code-source { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 12px; }
+.fs-code-source h2 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.fs-code-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 4px 0; }
+.fs-code-tools h2 { flex: 1 0 100%; }
+.fs-code-matches { margin: 8px 0; font-size: 12px; }
+.fs-code-matches a { display: block; }
+.fs-code-lines { flex: 1; overflow: auto; margin: 8px 0; border: 1px solid var(--line); border-radius: var(--radius); }
+.fs-code-line { display: grid; grid-template-columns: 50px 1fr; min-width: max-content; min-height: 1.5em; font: 12px/1.5 var(--tk-mono); }
+.fs-code-line a { color: var(--sub); text-align: right; padding-right: 9px; text-decoration: none; user-select: none; }
+.fs-code-line code { font: inherit; white-space: pre; padding-right: 16px; }
+.fs-code-line code.match { background: var(--accent-bg); }
+.fs-syntax-comment { color: var(--sub); }
+.fs-syntax-string { color: var(--ok); }
+.fs-syntax-tag, .fs-syntax-keyword { color: var(--accent); }
+.fs-jump-source { margin: 0 12px 8px; }

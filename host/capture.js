@@ -41,7 +41,7 @@ export function mountCapture(root, ctx, route) {
       if (candidate) {
         try {
           const url = new URL(f.iframe.contentWindow.location.href);
-          if (authPath(url.pathname) && !authPath(candidate)) {
+          if (authPath(url.pathname + url.hash) && !authPath(candidate)) {
             window.__fsCapture = { ready: true, signIn: true };
             return;
           }

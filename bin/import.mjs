@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { detect, workspaceApps } from './detect-core.mjs';
 import { cloneRepo } from './git-import-core.mjs';
-import { addProject, ensureLocationFor, readList, updateList, untilde, MANIFEST } from './projects.mjs';
+import { addProject, cloneRemoteFor, ensureLocationFor, readList, updateList, untilde, MANIFEST } from './projects.mjs';
 
 export function fileReader(root) {
   function inside(file) {
@@ -31,12 +31,11 @@ export function fileReader(root) {
   };
 }
 
-export async function importFolder(folder, { app, port, dryRun, validate, trusted, remote } = {}) {
+export async function importFolder(folder, { app, port, dryRun, validate, trusted = false, remote } = {}) {
   const root = await fsp.realpath(untilde(folder));
   if (!(await fsp.stat(root)).isDirectory()) throw new Error('Choose a folder to import.');
   if (!remote) {
-    const clones = (await readList()).importedClones || {};
-    remote = Object.entries(clones).find(([clone]) => root === clone || root.startsWith(clone + path.sep))?.[1];
+    remote = cloneRemoteFor(await readList(), root);
     if (remote) trusted = false;
   }
   const reader = fileReader(root);
@@ -86,7 +85,7 @@ export async function importFolder(folder, { app, port, dryRun, validate, truste
 }
 
 export async function importGit(remote, options = {}) {
-  const dir = await cloneRepo(remote, options);
+  const dir = await fsp.realpath(await cloneRepo(remote, options));
   await updateList((list) => { list.importedClones = { ...list.importedClones, [dir]: remote }; });
   await ensureLocationFor(dir);
   return { ...await importFolder(dir, { ...options, trusted: false, remote }), clone: dir };

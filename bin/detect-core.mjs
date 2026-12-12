@@ -61,13 +61,13 @@ export function detect(reader, root = reader) {
   const envPort = reader.read('.env')?.match(/^\s*(?:export\s+)?PORT\s*=\s*['"]?(\d+)['"]?\s*(?:#.*)?$/m)?.[1];
   const portOptions = [[scriptPort, 'package script'], [configPort, 'Vite config'], [envPort, '.env PORT'], [defaultPort, 'framework default']];
   const [port, source] = portOptions.find(([number]) => Number(number) > 0 && Number(number) <= 65535);
-  const fixed = stack === 'compose' || !!scriptPort;
+  const fixed = stack === 'compose';
   const flag = stack === 'flutter' ? '--web-port' : '--port';
   let argv = fallback;
   if (script && stack !== 'flutter' && stack !== 'compose') {
     argv = [packageManager, 'run', script];
     if (stack === 'expo' && !/\b--web\b/.test(scriptText)) argv.push(...(packageManager === 'npm' ? ['--'] : []), '--web');
-    if (!fixed && stack !== 'cra') {
+    if (stack !== 'cra') {
       if (packageManager === 'npm' && !argv.includes('--')) argv.push('--');
       argv.push(flag, '{port}');
     }

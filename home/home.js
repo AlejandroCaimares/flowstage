@@ -51,7 +51,7 @@ function route() {
 }
 const filter = () => store.get('filter', 'recent');
 function go(hash) { if (location.hash === hash) paintDialog(); else location.hash = hash; }
-const close = () => go('#/home');
+const close = () => { dialogState.startConfirm = null; return go('#/home'); };
 
 // ---------- helpers ----------
 const byId = (id) => S.projects.find((p) => p.id === id);
@@ -199,7 +199,7 @@ function main() {
     body = (dir && !q ? where(dir) : '') + `<table class="list"><thead><tr><th>Name</th><th>Status</th><th>Port</th><th>Network</th><th>Comments</th><th>${dir ? 'Devices' : 'Location'}</th><th>Opened</th></tr></thead><tbody>
       ${sub.map((d) => { const n = countIn(d), k = kids(d).length; return `<tr class="row" data-filter="folder:${esc(d)}" data-drop="${esc(d)}"><td><div class="nmcell"><span class="lg fic">${I.folder}</span>${esc(fname(d))}</div></td><td colspan="4" class="muted">Folder · ${n} project${n === 1 ? '' : 's'}${k ? ` · ${k} folder${k === 1 ? '' : 's'}` : ''}</td><td></td><td class="muted">—</td></tr>`; }).join('')}
       ${pick.map((p) => `<tr class="row" data-open="${p.id}" draggable="true" data-drag="${p.id}">
-        <td><div class="nmcell"><span class="lg">${logo(p)}</span>${esc(p.name)}</div></td>
+        <td><div class="nmcell"><span class="lg">${logo(p)}</span>${esc(p.name)}${p.trusted === false ? ' <small class="muted">Untrusted</small>' : ''}</div></td>
         <td><span class="status ${p.missing ? 'missing' : p.running ? '' : 'stopped'}"><span class="dot"></span>${p.missing ? 'Folder missing' : p.running ? 'Running' : 'Stopped'}</span></td>
         <td class="mono">:${portOf(p)}</td>
         <td>${p.hosting || p.published?.length ? `<span style="color:var(--accent);font-weight:600;display:inline-flex;gap:8px;align-items:center">${p.hosting ? `${I.wifi} Hosted` : ''}${p.published?.length ? `${I.globe} Published` : ''}</span>` : '<span class="muted">Local only</span>'}</td>
@@ -555,10 +555,42 @@ async function act(a, el) {
   switch (a) {
     case 'open': menuFor = null; return openProject(id);
     case 'newtab': menuFor = null; paint(); return openProject(id, true);
-    case 'start': menuFor = null; return openProject(id);
-    case 'confirmstart':
-      dialogState.startConfirm.accepted = true;
-      return openDialog(p);
+    case 'start': {
+      menuFor = null;
+      try {
+        const result = await api(`projects/${id}/start`, {});
+        if (result.confirm) {
+          dialogState.startConfirm = { id, command: result.command, stay: true };
+          return go(`#/open/${id}`);
+        }
+        if (result.conflict) {
+          dialogState.conflict = { id, data: result.conflict };
+          return go(`#/open/${id}`);
+        }
+        toast(`${p.name} is starting on :${result.port || p.port}`);
+      } catch (error) { toast(error.message, true); }
+      return refresh();
+    }
+    case 'confirmstart': {
+      const consent = dialogState.startConfirm;
+      if (!consent || consent.id !== id) return;
+      if (!consent.stay) {
+        consent.accepted = true;
+        return openDialog(p);
+      }
+      try {
+        const result = await api(`projects/${id}/start`, { command: consent.command });
+        if (result.confirm) { consent.command = result.command; return openDialog(p); }
+        if (result.conflict) {
+          consent.accepted = true;
+          dialogState.conflict = { id, data: result.conflict };
+          return openDialog(p);
+        }
+        toast(`${p.name} is starting on :${result.port || p.port}`);
+        await refresh();
+        return close();
+      } catch (error) { return toast(error.message, true); }
+    }
     case 'trustproject':
       try { await api(`projects/${id}/trust`, {}); await refresh(); return close(); }
       catch (error) { return toast(error.message, true); }
@@ -600,7 +632,11 @@ async function act(a, el) {
     case 'dignore': { const paths = found.map((f) => f.path); found = null; paint(); try { await api('discover', { ignore: true, paths }); } catch {} return; }
     case 'cover': {
       menuFor = null; paint(); toast(p.running ? `Taking ${p.name}'s picture…` : `Starting ${p.name} for a moment to take its picture…`);
-      try { await api(`projects/${id}/cover`, {}); toast(`${p.name} has a new cover`); } catch (e) { toast(e.message, true); }
+      try {
+        const result = await api(`projects/${id}/cover`, {});
+        if (result.confirm) return openProject(id);
+        toast(`${p.name} has a new cover`);
+      } catch (e) { toast(e.message, true); }
       return refresh();
     }
     case 'fmenu': folderMenu = folderMenu === el.dataset.path ? null : el.dataset.path; menuFor = null; return paint();
@@ -633,7 +669,14 @@ async function act(a, el) {
     case 'toggle': { const d = el.dataset.path; collapsed.has(d) ? collapsed.delete(d) : collapsed.add(d); store.set('collapsed', [...collapsed]); return paint(); }
     case 'hosttoggle': {
       dialogState.busy = true; paintDialog();
-      try { await api(`projects/${id}/host`, { on: !p.hosting }); for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 300)); await refresh(); if (!!byId(id)?.hosting === !p.hosting && byId(id)?.running) break; if (p.hosting && !byId(id)?.running) break; } }
+      try {
+        let result = await api(`projects/${id}/host`, { on: !p.hosting });
+        if (result.confirm) {
+          if (!confirm(`Run this project command to change hosting?\n\n${result.command}`)) { dialogState.busy = false; return paintDialog(); }
+          result = await api(`projects/${id}/host`, { on: !p.hosting, command: result.command });
+          if (result.confirm) throw new Error('The project command changed. Review it and try again.');
+        }
+        for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 300)); await refresh(); if (!!byId(id)?.hosting === !p.hosting && byId(id)?.running) break; if (p.hosting && !byId(id)?.running) break; } }
       catch (e) { toast(e.message, true); }
       dialogState.busy = false; return paintDialog();
     }
@@ -683,15 +726,17 @@ async function act(a, el) {
           dialogState.importFolder = { path, apps: result.apps };
           return go('#/import-app');
         }
+        toast(`Imported ${result.project.name}`);
         await refresh();
-        return go(`#/open/${result.project.id}`);
+        return close();
       } catch (e) { return toast(e.message, true); }
     }
     case 'importapp': {
       try {
         const { project } = await api('import-folder', { path: dialogState.importFolder.path, app: $('#import-app').value });
+        toast(`Imported ${project.name}`);
         await refresh();
-        return go(`#/open/${project.id}`);
+        return close();
       } catch (e) { return errIn('#import-error', e); }
     }
     case 'addfolder': {

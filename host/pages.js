@@ -353,6 +353,7 @@ export function createPages(ctx, opts) {
         { value: 'tokens', label: 'Tokens page', action: true },
         { value: 'components', label: 'Components page', action: true },
         { value: 'docs', label: 'Docs page', action: true },
+        { value: 'code', label: 'Code page', action: true },
       ], onPick: (kind) => {
         const before = opts.model();
         const next = addPage(before, kind);

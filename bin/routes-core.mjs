@@ -6,7 +6,7 @@ const paramList = (pattern) => pattern.split('/').map(routeParam).filter(Boolean
 
 function linkedPaths(source) {
   const matches = source.matchAll(/\b(?:href|to)\s*=\s*(?:\{\s*)?(['"])(\/[^'"\n]*)\1|\brouter\.push\(\s*(['"])(\/[^'"\n]*)\3/g);
-  return [...new Set([...matches].map((match) => match[2] || match[4]).filter(localRoute))];
+  return [...new Set([...matches].map((match) => match[2] || match[4]).filter(localRoute).map((url) => url.split(/[?#]/)[0]))];
 }
 
 function matchValues(pattern, candidate) {

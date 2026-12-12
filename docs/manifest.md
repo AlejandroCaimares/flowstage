@@ -224,6 +224,8 @@ Pages are at the top of **Layers** (L). Use **+** to add a page, double-click to
 
 **Mark final** drops the other open iterations from the same source. **Promote to base…** sends one task asking the agent to make the chosen versions the defaults. Open **View promotion task** and accept the agent’s result with **Looks good**. Then **Clean up variants** removes the retired screen entries, points their placements back to the base screens, and puts dropped pages under **Archive**. Their layouts stay on the board. The final page records `iteration.promoted: true`, and pages under Archive have `archived: true`.
 
+A Code page uses `kind: "code"`. Add it from Pages + in the local workspace. File and line links use `#/canvas?page=<page>&file=<path>&line=<number>`. For a layer with an explicit source location, set `data-fs-src="src/Button.tsx:24"` in the app. Code pages and source viewer data are omitted from shared copies.
+
 #### Sections
 
 Choose **Draw section** in the bottom toolbar and drag on the Canvas. Select board items and use **Section from selection** in the **Sections** menu or press Cmd/Ctrl+Alt+G to wrap them with 40 px of padding. Select a section, then use its eight handles, color swatches, or **Fit to contents**. Double-click its label to rename it. Press Enter on a selected section to select its members, or Shift+Enter on a member to select its section.

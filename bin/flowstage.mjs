@@ -15,6 +15,8 @@ import { authPath, resolveRoute } from '../host/routes-path-core.js';
 import { importFolder, importGit } from './import.mjs';
 import { gitRemote, installArgs, projectCommands, runCommand, splitCommand } from './git-import-core.mjs';
 import { createInterface } from 'node:readline/promises';
+import { codeFiles, matchSource, readCode } from './code.mjs';
+import { directoryRules, excludedSourceName, isIgnored, relativeSourcePath, safeProjectFile } from './source-files-core.mjs';
 import { createShooter } from './shots.mjs';
 import { diffCmd } from './diff.mjs';
 import { EXTERNAL_STORYBOOK } from './external-storybooks.mjs';
@@ -34,7 +36,7 @@ import { launchChrome, firstPage, connect } from './cdp.mjs';
 import { videoCmd } from './video-cmd.mjs';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
 import { publishCmd, unpublishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
-import { addProject, ensureLocationFor, findProject, readList, setProject } from './projects.mjs';
+import { addProject, ensureLocationFor, findProject, projectAt, readList, setProject } from './projects.mjs';
 import { MIME, readBody, lanAddresses } from './net.mjs';
 import { createAppProxy, guestAppUrl, isLoopbackUrl } from './proxy.mjs';
 import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
@@ -221,6 +223,13 @@ const fromTunnel = (req) => !!(req.headers['x-forwarded-for'] || req.headers['fo
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).find((x) => x.startsWith(name + '=')) || '').slice(name.length + 1);
 const sameKey = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
+function isLocalWorkspaceRequest(req, local) {
+  const host = req.headers.host || '';
+  return local && /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) &&
+    req.headers['sec-fetch-site'] !== 'cross-site' &&
+    (!req.headers.origin || req.headers.origin === `http://${host}`);
+}
+
 // ---------- dev ----------
 async function waitForUrl(url, ms = 90000) {
   const until = Date.now() + ms;
@@ -258,7 +267,7 @@ async function dev(args) {
     process.exit(1);
   }
   let manifest = await readManifest(dir);
-  const project = findProject(await readList(), await fsp.realpath(dir));
+  const project = projectAt(await readList(), await fsp.realpath(dir));
   if (project?.trusted === false && !args['no-app']) {
     await consent(projectCommands(manifest).join('\n') || 'Open the imported app', args, project);
   }
@@ -286,6 +295,7 @@ async function dev(args) {
   };
 
   // Manifest edits reload the host; static app edits reload the frames.
+  const watchError = (error) => console.log(c.yellow(`  File watcher stopped: ${error.code || error.message}`));
   let t1, t2, boardWatch;
   let commentsWrote = 0, t3;
   const isolated = process.env.FLOWSTAGE_ISOLATED === '1';
@@ -308,7 +318,7 @@ async function dev(args) {
       try { manifest = await readManifest(dir); components.update(); console.log(c.dim('manifest changed')); report(manifest); broadcast('manifest'); coverSoon(5000); }
       catch (e) { console.log(c.red(e.message)); broadcast('error', { message: e.message }); }
     }, 120);
-  });
+  }).on('error', watchError);
 
   // Token files (Phase C) anywhere in the project: the Tokens page reloads them.
   let tokensWatch = 0;
@@ -319,7 +329,7 @@ async function dev(args) {
         if (!/(^|[\\/])(tokens|design-tokens|properties)[\\/]|\.tokens(\.json|\.css)?$|material-theme\.json$|\$(themes|metadata)\.json$/.test(name) &&
             !(manifest.tokens?.files || []).some((f) => name.split(path.sep).join('/').startsWith(f.split('*')[0]))) return;
         clearTimeout(tokensWatch); tokensWatch = setTimeout(() => broadcast('tokens'), 150);
-      });
+      }).on('error', watchError);
     } catch {}
   }
   // Markdown docs (Phase C7): the Docs page reloads its cards.
@@ -329,7 +339,7 @@ async function dev(args) {
       fs.watch(path.join(dir, 'docs'), { recursive: true }, (ev, name) => {
         if (!name || !/\.md$/i.test(name) || /(^|[\\/])(node_modules|\.git|\.flowstage)([\\/]|$)/.test(name)) return;
         clearTimeout(docsWatch); docsWatch = setTimeout(() => broadcast('docs'), 150);
-      });
+      }).on('error', watchError);
     } catch {}
   }
   const staticDir = manifest.app && manifest.app.serve ? path.resolve(dir, manifest.app.serve) : null;
@@ -344,7 +354,7 @@ async function dev(args) {
           if (leaf === BOARD_FILE || (leaf.startsWith('.' + BOARD_FILE + '.') && leaf.endsWith('.tmp'))) return;
         }
         clearTimeout(t2); t2 = setTimeout(async () => { if (shooter) await shooter.clear(); broadcast('app'); coverSoon(20000); }, 150);
-      });
+      }).on('error', watchError);
     } catch {}
   }
   const assetsDir = path.join(dir, '.flowstage');
@@ -412,12 +422,29 @@ async function dev(args) {
         try { const o = new URL(req.headers.origin).host; same = o === req.headers.host || o === String(req.headers['x-forwarded-host'] || '').split(',')[0].trim(); } catch {} // a tunnel may forward its public host
         if (!same) { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Cross-site request refused.'); }
       }
+      if (p === '/__fs/code' || p === '/__fs/code/match') {
+        const reply = (code, body) => {
+          res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+          return res.end(JSON.stringify(body));
+        };
+        if (!isLocalWorkspaceRequest(req, local)) return reply(403, { error: 'Source is available on this machine only.' });
+        if (p.endsWith('/match') && req.method === 'POST') {
+          try {
+            const hints = JSON.parse(await readBody(req, 16 * 1024));
+            return reply(200, { candidates: matchSource(dir, hints || {}) });
+          } catch { return reply(400, { error: 'Could not match this layer to source.' }); }
+        }
+        if (req.method !== 'GET' || p.endsWith('/match')) return reply(405, { error: 'Unsupported request.' });
+        if (!u.searchParams.has('file')) return reply(200, codeFiles(dir));
+        const file = readCode(dir, u.searchParams.get('file'));
+        return file ? reply(200, file) : reply(404, { error: 'File is unavailable.' });
+      }
       if (p === '/__fs/screens/find' || p === '/__fs/screens/preview') {
         const reply = (code, body) => {
           res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
           return res.end(JSON.stringify(body));
         };
-        if (!local) return reply(403, { error: 'Available on this machine only.' });
+        if (!isLocalWorkspaceRequest(req, local)) return reply(403, { error: 'Available on this machine only.' });
         const m = await readManifest(dir);
         if (p.endsWith('/find')) {
           if (req.method === 'GET') return reply(200, findRoutes(dir, m));
@@ -440,8 +467,9 @@ async function dev(args) {
               const probe = await fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(2000) });
               const location = probe.headers.get('location');
               await probe.body?.cancel();
-              if (location && authPath(new URL(location, target).pathname) && !authPath(candidate)) {
-                return reply(409, { signIn: true });
+              if (location) {
+                const redirect = new URL(location, target);
+                if (authPath(redirect.pathname + redirect.hash) && !authPath(candidate)) return reply(409, { signIn: true });
               }
             } catch {}
           }
@@ -451,6 +479,10 @@ async function dev(args) {
         } catch (error) {
           return error.signIn ? reply(409, { signIn: true }) : reply(500, { error: 'The app did not produce a preview.' });
         }
+      }
+      if ((p === '/__fs/components/source' || p.startsWith(EXTERNAL_STORYBOOK)) && !isLocalWorkspaceRequest(req, local)) {
+        res.writeHead(403, { 'Content-Type': MIME['.json'] });
+        return res.end(JSON.stringify({ error: 'Available on this machine only.' }));
       }
       if (gate(req, res, u)) return;
       if (!local) {
@@ -646,7 +678,7 @@ async function dev(args) {
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
       if (req.method === 'GET' && p === '/__fs/components') {
-        const catalog = await components.catalog({ refresh: u.searchParams.has('refresh'), includeExternal: local });
+        const catalog = await components.catalog({ refresh: u.searchParams.has('refresh'), includeExternal: isLocalWorkspaceRequest(req, local) });
         const data = { ...catalog };
         if (data.stories?.length) {
           const own = data.stories.filter((story) => !story.external);
@@ -668,7 +700,6 @@ async function dev(args) {
           res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
           return res.end(JSON.stringify(body));
         };
-        if (!local) return reply(403, { error: 'Available on this machine only.' });
         if (req.method === 'POST' && p === '/__fs/components/source') {
           try {
             const body = JSON.parse(await readBody(req, 8192));
@@ -1026,7 +1057,13 @@ async function dev(args) {
         if (rel.startsWith(BOARD_ASSETS + '/')) return await serveBoardAsset(res, lastExport.out, rel);
         return serveDir(res, lastExport.out, rel);
       }
-      if (p.startsWith('/__fs/logo/')) return serveDir(res, dir, p.slice('/__fs/logo/'.length)); // flowstage.json "logo": a file next to it
+      if (p.startsWith('/__fs/logo/')) {
+        const rel = decodeURIComponent(p.slice('/__fs/logo/'.length));
+        const logo = rel === manifest.logo && safeProjectFile(await fsp.realpath(dir), rel);
+        if (logo) return sendFile(res, logo.file);
+        res.writeHead(404);
+        return res.end('Logo not found.');
+      }
       if (p.startsWith('/__fs/assets/')) return serveDir(res, assetsDir, p.slice('/__fs/assets/'.length));
       // Canvas pictures: /__fs/shot.png|.json?screen=id&theme=light&tweaks={…} (waits while the picture is taken).
       if (p === '/__fs/shot.png' || p === '/__fs/shot.json') {
@@ -1052,7 +1089,14 @@ async function dev(args) {
       }
       if (staticDir && (p === '/app' || p.startsWith('/app/'))) {
         if (p === '/app') { res.writeHead(302, { Location: '/app/' + u.search }); return res.end(); }
-        return serveDir(res, staticDir, p.slice('/app/'.length), { inject: true });
+        const rel = decodeURIComponent(p.slice('/app/'.length)).replace(/\/$/, '') || 'index.html';
+        const root = await fsp.realpath(staticDir);
+        if (!relativeSourcePath(rel)) { res.writeHead(404); return res.end('File not found.'); }
+        const file = safeProjectFile(root, rel) || safeProjectFile(root, rel + '/index.html') ||
+          (!path.extname(rel) && safeProjectFile(root, 'index.html'));
+        if (file) return sendFile(res, file.file, { inject: true });
+        res.writeHead(404);
+        return res.end('File not found.');
       }
       return serveDir(res, HOST_DIR, p === '/' ? 'index.html' : p.slice(1));
     } catch (e) {
@@ -1066,7 +1110,7 @@ async function dev(args) {
 
   // Every project is on the list in ~/.flowstage, with a port of its own that it keeps (so bookmarks, layouts and shared links survive).
   const saved = process.env.FLOWSTAGE_NO_REGISTRY === '1' ? null : await addProject(dir, { touch: true }).catch(() => null);
-  branchesApi = createBranches({ dir, getManifest: () => manifest, projectId: saved?.id, freePort, waitForUrl,
+  branchesApi = createBranches({ dir, getManifest: () => manifest, projectId: saved?.id, freePort, waitForUrl, imported: !!project?.remote, allowRun: project?.trusted !== false && !args['no-app'],
     log: (s) => console.log(c.dim('  ' + s)), onChange: () => broadcast('branches') });
   process.on('exit', () => branchesApi.close());
   if (saved) await ensureLocationFor(dir).catch(() => {}); // so it shows under its folder in the projects home
@@ -1451,7 +1495,7 @@ async function importCmd(args) {
   }
   if (!args.json && result.project?.trusted === false) {
     const options = result.project.packageManager ? ' Run flowstage install to install dependencies.' : '';
-    console.log('The clone is untrusted.' + options);
+    console.log('The imported project is untrusted.' + options);
   }
 }
 
@@ -1532,13 +1576,16 @@ async function shot(args) {
 const SKIP = new Set(['node_modules', '.git', '.DS_Store', '.flowstage', EXPORT_MARK]);
 
 /** Copy a folder; HTML files go through `html(text, relPath)`. Returns the number of files. */
-async function copyTree(from, to, html) {
+async function copyTree(from, to, html, appRoot, folder = '', inherited = []) {
   let n = 0;
   await fsp.mkdir(to, { recursive: true });
+  const rules = appRoot ? inherited.concat(directoryRules(appRoot, folder)) : inherited;
   for (const e of await fsp.readdir(from, { withFileTypes: true })) {
-    if (SKIP.has(e.name)) continue;
+    const rel = folder ? folder + '/' + e.name : e.name;
+    if (SKIP.has(e.name) || excludedSourceName(e.name) ||
+        (appRoot && (/\.map$/i.test(e.name) || isIgnored(rel, e.isDirectory(), rules)))) continue;
     const s = path.join(from, e.name), d = path.join(to, e.name);
-    if (e.isDirectory()) n += await copyTree(s, d, html && ((t, rel) => html(t, path.join(e.name, rel))));
+    if (e.isDirectory()) n += await copyTree(s, d, html && ((t, rel) => html(t, path.join(e.name, rel))), appRoot, rel, rules);
     else if (e.isFile()) {
       if (html && /\.html?$/i.test(e.name)) await fsp.writeFile(d, html(await fsp.readFile(s, 'utf8'), e.name));
       else await fsp.copyFile(s, d);
@@ -1662,7 +1709,8 @@ async function exportProject(dir, opts = {}) {
   const inside = insideDir;
   const out = path.resolve(opts.out || defaultOut(dir, appSrc));
   if (!fs.existsSync(appSrc)) throw new Error(`The app folder ${appSrc} does not exist${a.serve ? '' : ' (build the app first)'}.`);
-  if (inside(appSrc, out) || inside(dir, out) || inside(out, appSrc)) throw new Error(`--out ${out} overlaps the project or the app; pick another folder.`);
+  const managedOutput = opts.managed && inside(out, path.join(dir, '.flowstage')) && !inside(appSrc, path.join(dir, '.flowstage'));
+  if (inside(appSrc, out) || inside(dir, out) || (inside(out, appSrc) && !managedOutput)) throw new Error(`--out ${out} overlaps the project or the app; pick another folder.`);
   if (fs.existsSync(out) && (await fsp.readdir(out)).length && !fs.existsSync(path.join(out, EXPORT_MARK)) && !opts.force) {
     throw new Error(`${out} is not empty and was not made by flowstage export. Pick another --out, or add --force to replace it.`);
   }
@@ -1677,10 +1725,11 @@ async function exportProject(dir, opts = {}) {
     .replace(/<head>/i, '<head>\n<meta name="flowstage-static" content="1">' + (opts.live ? '\n<meta name="flowstage-live-comments" content="1">' : '') + (opts.room ? '\n<meta name="flowstage-live-room" content="1">' : '') + '\n' + FILE_NOTICE)
     .replace(/<title>[^<]*<\/title>/i, `<title>${esc(m.name || 'Flowstage')} · Flowstage</title>`));
   await fsp.copyFile(BRIDGE, path.join(out, '__fs', 'bridge.js'));
-  if (typeof m.logo === 'string' && /\.(svg|png|jpe?g|webp|gif|ico)$/i.test(m.logo) && !/^(https?:|data:)/i.test(m.logo)) {
+  if (relativeSourcePath(m.logo) && /\.(svg|png|jpe?g|webp|gif|ico)$/i.test(m.logo) && !/^(https?:|data:)/i.test(m.logo)) {
     const dest = path.join(out, '__fs', 'logo', m.logo);
     await fsp.mkdir(path.dirname(dest), { recursive: true });
-    await fsp.copyFile(path.resolve(dir, m.logo), dest).catch(() => console.log(c.yellow('  warn ') + `logo ${m.logo} not found`));
+    const logo = safeProjectFile(await fsp.realpath(dir), m.logo);
+    if (logo) await fsp.copyFile(logo.file, dest);
   }
 
   // App: every HTML page loads the bridge from the copy (relative, so any folder on any host works).
@@ -1688,11 +1737,14 @@ async function exportProject(dir, opts = {}) {
     const up = '../'.repeat(rel.split(path.sep).length) + '__fs/bridge.js';
     text = text.replace(/(["'])(?:https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?)?\/__fs\/bridge\.js\1/g, `$1${up}$1`);
     return injectBridge(text, up);
-  });
+  }, appSrc);
 
   // Manifest: the app is now the copy in app/.
   const em = JSON.parse(JSON.stringify(m));
-  if (em.components?.storybook) delete em.components.storybook; // Storybook runs on the live workspace.
+  if (em.components) {
+    delete em.components.storybook;
+    delete em.components.sources;
+  }
   em.app = { serve: 'app', start: a.start, entry: entry || undefined, readyTimeout: a.readyTimeout, waitForPaint: a.waitForPaint };
   // Pictures of every screen, for a static copy's Canvas: always with --pictures or "render": "image"; by default only
   // when the board has more screens than can run live at once (the rest would show as outlines); never with --no-pictures.
@@ -1703,8 +1755,11 @@ async function exportProject(dir, opts = {}) {
   em.__exported = new Date().toISOString();
   em.__check = checkManifest(em);
   if (board.board) {
-    em.__board = true;
-    await fsp.writeFile(path.join(out, BOARD_FILE), board.text);
+    const pages = board.board.pages.filter((page) => page.kind !== 'code');
+    if (pages.length) {
+      em.__board = true;
+      await fsp.writeFile(path.join(out, BOARD_FILE), pages.length === board.board.pages.length ? board.text : serializeBoard({ ...board.board, pages }));
+    }
   }
   // The token model, for the Tokens page of a static copy. Figma data comes from the export file or the local
   // cache only: never a token, never a request from a copy.

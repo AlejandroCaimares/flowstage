@@ -1,3 +1,4 @@
+import { safeProjectFile } from './source-files-core.mjs';
 import { createExternalStorybooks } from './external-storybooks.mjs';
 import { splitCommand } from './git-import-core.mjs';
 import { spawn } from 'node:child_process';
@@ -20,8 +21,7 @@ export async function storybookFile(root, relative) {
     const rel = decodeURIComponent(relative);
     const candidate = path.resolve(root, rel);
     if (!within(root, candidate)) return null;
-    const file = await fs.realpath(candidate);
-    if (within(root, file) && (await fs.stat(file)).isFile()) return file;
+    return safeProjectFile(await fs.realpath(root), rel)?.file || null;
   } catch {}
   return null;
 }

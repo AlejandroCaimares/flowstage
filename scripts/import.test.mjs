@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { detect, workspaceApps } from '../bin/detect-core.mjs';
-import { fileReader } from '../bin/import.mjs';
+import { fileReader, importGit } from '../bin/import.mjs';
 
 const fixtures = path.resolve('scripts/fixtures/detect');
 const expected = {
@@ -44,16 +44,23 @@ test('port precedence does not expose other environment values', () => {
 test('CLI dry run and import never run hooks or overwrite a manifest', async (t) => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'fs-import-'));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
-  const app = path.join(temp, 'app');
+  const app = path.join(await fs.realpath(temp), 'app');
+  const home = path.join(temp, 'home');
+  await fs.mkdir(home);
+  // Exercise re-importing a known folder with a saved port. Port allocation is covered by projects.test.mjs.
+  await fs.writeFile(path.join(home, 'projects.json'), JSON.stringify({ projects: [{ id: 'known', path: app, port: 4786 }] }));
   await fs.cp(path.join(fixtures, 'hooks'), app, { recursive: true });
   const run = (...args) => execFileSync(process.execPath, ['bin/flowstage.mjs', ...args], {
-    encoding: 'utf8', env: { ...process.env, FLOWSTAGE_HOME: path.join(temp, 'home') }, stdio: ['ignore', 'pipe', 'pipe'],
+    encoding: 'utf8', env: { ...process.env, FLOWSTAGE_HOME: home }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   const preview = JSON.parse(run('import', app, '--dry-run', '--json'));
   assert.equal(preview.detection.devPort, 5173);
   const file = path.join(app, 'flowstage.json');
   await assert.rejects(fs.stat(file), { code: 'ENOENT' });
-  assert.ok(JSON.parse(run('import', app, '--json')).project.id);
+  const result = JSON.parse(run('import', app, '--json'));
+  assert.equal(result.project.id, 'known');
+  assert.equal(result.project.port, 4786);
+  assert.equal(JSON.parse(await fs.readFile(path.join(home, 'projects.json'), 'utf8')).projects[0].packageManager, 'npm');
   const original = await fs.readFile(file, 'utf8');
   assert.match(run('check', app), /1 screens/);
   assert.throws(() => run('import', app), /already exists/);
@@ -94,6 +101,27 @@ test('shallow-clones a local bare fixture and detects its app without running it
   assert.equal(detect(fileReader(await fs.realpath(cloned))).stack, 'vite');
   assert.match(await fs.readFile(path.join(cloned, '.git', 'shallow'), 'utf8'), /^[a-f0-9]+\n$/);
   await assert.rejects(fs.stat(path.join(cloned, 'marker')), { code: 'ENOENT' });
+
+  const home = path.join(temp, 'registry'), planned = path.join(await fs.realpath(temp), 'known');
+  await fs.mkdir(home);
+  await fs.writeFile(path.join(home, 'projects.json'), JSON.stringify({ projects: [{ id: 'known', path: planned, port: 4787 }] }));
+  const previous = process.env.FLOWSTAGE_HOME;
+  process.env.FLOWSTAGE_HOME = home;
+  try {
+    const result = await importGit('https://git.example.test/team/demo.git', {
+      into: planned, branch: 'demo', localFixture: pathToFileURL(bare),
+    });
+    assert.equal(result.project.trusted, false);
+    assert.equal(result.project.port, 4787);
+    const registry = JSON.parse(await fs.readFile(path.join(home, 'projects.json'), 'utf8'));
+    assert.equal(registry.projects[0].trusted, false);
+    const manifest = JSON.parse(await fs.readFile(path.join(planned, 'flowstage.json'), 'utf8'));
+    assert.equal(manifest.screens[0].path, '/');
+    await assert.rejects(fs.stat(path.join(planned, 'marker')), { code: 'ENOENT' });
+  } finally {
+    if (previous === undefined) delete process.env.FLOWSTAGE_HOME;
+    else process.env.FLOWSTAGE_HOME = previous;
+  }
 });
 
 test('CLI refuses an untrusted start before running a command or opening a port', async (t) => {
@@ -109,4 +137,25 @@ test('CLI refuses an untrusted start before running a command or opening a port'
   assert.throws(() => run('dev', dir), /untrusted[\s\S]*npm run dev[\s\S]*--yes/);
   assert.match(run('trust', 'demo'), /Trusted/);
   assert.equal(JSON.parse(await fs.readFile(path.join(home, 'projects.json'), 'utf8')).projects[0].trusted, true);
+});
+
+test('dependency install requires consent and records lifecycle-script choice', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fs-install-consent-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dir = await fs.realpath(root);
+  const tools = path.join(dir, 'tools'), registry = path.join(dir, 'registry'), marker = path.join(dir, 'marker');
+  await fs.mkdir(tools);
+  await fs.mkdir(registry);
+  await fs.writeFile(path.join(tools, 'npm'), '#!/bin/sh\nprintf "%s\\n" "$@" > marker\n', { mode: 0o700 });
+  const list = path.join(registry, 'projects.json');
+  await fs.writeFile(list, JSON.stringify({ projects: [{ id: 'demo', path: dir, trusted: false, packageManager: 'npm' }] }));
+  const run = (...args) => execFileSync(process.execPath, ['bin/flowstage.mjs', 'install', 'demo', ...args], {
+    encoding: 'utf8', env: { ...process.env, FLOWSTAGE_HOME: registry, PATH: tools + path.delimiter + process.env.PATH },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  assert.throws(() => run('--ignore-scripts'), /untrusted[\s\S]*npm install --ignore-scripts/);
+  await assert.rejects(fs.stat(marker), { code: 'ENOENT' });
+  run('--yes', '--ignore-scripts');
+  assert.equal(await fs.readFile(marker, 'utf8'), 'install\n--ignore-scripts\n');
+  assert.equal(JSON.parse(await fs.readFile(list, 'utf8')).projects[0].ignoreScripts, true);
 });

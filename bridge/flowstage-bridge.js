@@ -496,7 +496,12 @@
   }
   // The component that drew an element and its source file, where the framework leaves it on the DOM (dev builds).
   function sourceOf(el) {
+    var tagged = el.closest && el.closest('[data-fs-src]');
     var out = { components: [] };
+    if (tagged) out.explicit = tagged.getAttribute('data-fs-src');
+    var own = Object.keys(el).find(function (key) { return key.indexOf('__reactFiber$') === 0; });
+    var origin = own && el[own] && el[own]._debugSource;
+    if (origin && origin.fileName) out.react = origin.fileName + ':' + origin.lineNumber;
     for (var n = el; n && n.nodeType === 1 && !out.framework; n = n.parentElement) {
       var keys = Object.keys(n);
       var rk = keys.find(function (k) { return k.indexOf('__reactFiber$') === 0; });
@@ -524,7 +529,7 @@
         out.file = loc.file + ':' + (loc.line + 1);
       }
     }
-    return out.framework ? out : null;
+    return out.framework || out.explicit ? out : null;
   }
 
   // ---------- component tree: which named components drew this screen, for the where-used map ----------

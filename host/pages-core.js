@@ -13,8 +13,8 @@ function insertPage(board, name, fields, after) {
 
 export function addPage(board, kind = 'board') {
   const names = new Set(board.pages.map((p) => p.name));
-  if (kind === 'tokens' || kind === 'components' || kind === 'docs') {
-    const base = kind === 'tokens' ? 'Tokens' : kind === 'components' ? 'Components' : 'Docs';
+  const base = { tokens: 'Tokens', components: 'Components', docs: 'Docs', code: 'Code' }[kind];
+  if (base) {
     let name = base;
     for (let n = 2; names.has(name); n++) name = `${base} ${n}`;
     return insertPage(board, name, { kind, items: [] });
