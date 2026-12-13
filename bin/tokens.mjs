@@ -272,7 +272,7 @@ async function lintCmd(dir, manifest, args, { c, sendOps }) {
 /** The app's custom properties in each theme, read in headless Chrome: { '--name': { light, dark } }. */
 async function readLive(dir, manifest, { startServer, launchChrome, findChrome, connect, firstPage, sleep, c }) {
   const chromePath = findChrome();
-  if (!chromePath) throw new Error('--live needs Chrome, Edge or another Chromium browser (or CHROME_PATH).');
+  if (!chromePath) throw new Error('--live needs Chrome, Edge or another Chromium browser. Run flowstage setup-browser or set CHROME_PATH.');
   const server = await startServer(dir);
   const chrome = await launchChrome(chromePath, { size: { w: 800, h: 800 } });
   try {

@@ -41,7 +41,7 @@ async function scanScreen(cdp, url, env, device) {
 /** Every screen × chosen theme, judged. Exported for the dev server's "Check accessibility" fallback and tests. */
 export async function runA11y(dir, manifest, { screenIds, themes, startServer, launchChrome, findChrome, connect, firstPage }) {
   const chromePath = findChrome();
-  if (!chromePath) throw new Error(`No Chrome found. Install ${BROWSER_NAMES} to check accessibility.`);
+  if (!chromePath) throw new Error(`No Chrome found. Install ${BROWSER_NAMES} or run flowstage setup-browser to check accessibility.`);
   const screens = (manifest.screens || []).filter((s) => !screenIds?.length || screenIds.includes(s.id));
   const server = await startServer(dir);
   const chrome = await launchChrome(chromePath, { size: { w: 1280, h: 900 } });

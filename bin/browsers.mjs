@@ -3,6 +3,8 @@
 // Arc and Opera are left out: their headless mode is not reliable.
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
+import { browserPlatform, shellExecutable, VERSION } from './setup-browser-core.mjs';
 
 export const BROWSER_NAMES = 'Chrome, Edge, Brave, Vivaldi or Chromium';
 
@@ -38,7 +40,16 @@ export function browserCandidates({ env = process.env, platform = process.platfo
   return [...new Set(list)];
 }
 
-/** The first candidate that exists, or undefined. */
-export function findChrome({ env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
-  return browserCandidates({ env, platform }).find((p) => exists(p));
+/** The first installed browser, falling back to Flowstage's managed shell. */
+export function findChrome({ env = process.env, platform = process.platform, arch = process.arch,
+  exists = fs.existsSync, list = fs.readdirSync } = {}) {
+  const installed = browserCandidates({ env, platform }).find((p) => exists(p));
+  if (installed) return installed;
+  const target = browserPlatform(platform, arch);
+  if (!target) return undefined;
+  const root = path.resolve(env.FLOWSTAGE_HOME || path.join(env.HOME || os.homedir(), '.flowstage'), 'browser');
+  let versions;
+  try { versions = list(root); } catch { return undefined; }
+  return versions.filter((v) => VERSION.test(v)).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+    .map((v) => path.join(root, v, shellExecutable(target))).find((p) => exists(p));
 }

@@ -1,0 +1,18 @@
+{
+  "timestamp": "2025-06-09T22:12:13.318Z",
+  "channels": {
+    "Stable": {
+      "channel": "Stable",
+      "version": "137.0.7151.70",
+      "revision": "1453031",
+      "downloads": {
+        "chrome-headless-shell": [
+          {
+            "platform": "mac-arm64",
+            "url": "https://storage.googleapis.com/chrome-for-testing-public/137.0.7151.70/mac-arm64/chrome-headless-shell-mac-arm64.zip"
+          }
+        ]
+      }
+    }
+  }
+}

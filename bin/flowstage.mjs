@@ -34,6 +34,7 @@ import { shotName } from '../host/canvas-pictures.js';
 import { LIVE_FRAME_LIMIT } from '../host/live-frames-core.js';
 import { launchChrome, firstPage, connect } from './cdp.mjs';
 import { videoCmd } from './video-cmd.mjs';
+import { setupBrowser } from './setup-browser.mjs';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
 import { publishCmd, unpublishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
 import { addProject, ensureLocationFor, findProject, projectAt, readList, setProject } from './projects.mjs';
@@ -682,7 +683,7 @@ async function dev(args) {
           manifest = m;
         }
         const ok = await takeCover();
-        return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : `Covers need ${BROWSER_NAMES} (or CHROME_PATH pointing at one).` });
+        return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : `Covers need ${BROWSER_NAMES}; run flowstage setup-browser or set CHROME_PATH.` });
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
       if (req.method === 'GET' && p === '/__fs/components') {
@@ -1075,7 +1076,7 @@ async function dev(args) {
       if (p.startsWith('/__fs/assets/')) return serveDir(res, assetsDir, p.slice('/__fs/assets/'.length));
       // Canvas pictures: /__fs/shot.png|.json?screen=id&theme=light&tweaks={…} (waits while the picture is taken).
       if (p === '/__fs/shot.png' || p === '/__fs/shot.json') {
-        if (!shooter) { res.writeHead(503); return res.end(`No ${BROWSER_NAMES} found for canvas pictures; set CHROME_PATH.`); }
+        if (!shooter) { res.writeHead(503); return res.end(`No ${BROWSER_NAMES} found for canvas pictures. Run flowstage setup-browser or set CHROME_PATH.`); }
         const m = await readManifest(dir);
         const id = u.searchParams.get('screen');
         const screen = (m.screens || []).find((x) => x.id === id) ||
@@ -1534,7 +1535,7 @@ async function screensCmd(args) {
  */
 async function shot(args) {
   const chrome = findChrome();
-  if (!chrome) { console.error(`No ${BROWSER_NAMES} found; install one or set CHROME_PATH.`); process.exit(1); }
+  if (!chrome) { console.error(`No ${BROWSER_NAMES} found; install one, set CHROME_PATH, or run flowstage setup-browser.`); process.exit(1); }
   let target = args._[1] || '#/canvas';
   if (target.startsWith('#') || target.startsWith('/')) target = `http://localhost:${args.port || 4400}/${target.replace(/^\//, '')}`;
   const out = path.resolve(args.out || 'flowstage-shot.png');
@@ -1836,7 +1837,7 @@ async function exportCmd(args) {
 async function takePictures(out, em, opts = {}) {
   const chrome = findChrome();
   if (!chrome) {
-    console.log(c.yellow('  warn ') + `No ${BROWSER_NAMES} found for canvas pictures (set CHROME_PATH); the copy shows live screens on the canvas instead.`);
+    console.log(c.yellow('  warn ') + `No ${BROWSER_NAMES} found for canvas pictures (run flowstage setup-browser or set CHROME_PATH); the copy shows live screens on the canvas instead.`);
     if (em.canvas?.render === 'image') { delete em.canvas.render; await fsp.writeFile(path.join(out, '__fs', 'manifest.json'), JSON.stringify(em)); }
     return { done: 0, total: 0, failed: 0, noChrome: true };
   }
@@ -2008,7 +2009,7 @@ async function targetsCmd(args) {
   const sc = (m.screens || []).find((x) => x.id === id);
   if (!sc) throw new Error(`flowstage targets <screen>  (screens: ${(m.screens || []).map((x) => x.id).join(', ')})`);
   const chrome = findChrome();
-  if (!chrome) throw new Error(`flowstage targets needs ${BROWSER_NAMES} (or CHROME_PATH).`);
+  if (!chrome) throw new Error(`flowstage targets needs ${BROWSER_NAMES}; run flowstage setup-browser or set CHROME_PATH.`);
   const url = await serverFor(dir, args);
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'flowstage-targets-'));
   const shooter = createShooter({ chrome, hostUrl: () => url, cacheDir: tmp, concurrency: 1 });
@@ -2441,6 +2442,8 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       On macOS, an interactive install offers to add Flowstage to the Dock. --dock opts in for scripted installs.
   flowstage where · flowstage --version
       The folder this Flowstage runs from (docs/manifest.md, examples/ are in it) · its version.
+  flowstage setup-browser [--yes] [--channel stable] | --remove
+      Install or remove the managed Chrome headless shell for screenshots and video.
   flowstage shot [#/canvas | #/flow/<id>?step=3 | url] [--out file.png] [--size 1600x1000] [--wait 5000] [--clicks x,y;x,y] [--hover selector] [--eval js]
       Screenshot the running host in headless Chrome (real time) and list console errors.
   flowstage tokens [dir] [--json] [--live]
@@ -2522,6 +2525,6 @@ async function componentsCmdRun(a) {
   const { launchChrome, connect, firstPage } = await import('./cdp.mjs');
   return componentsCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage });
 }
-const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, dev, init, check, import: importCmd, trust: trustCmd, install: installCmd, screens: screensCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, a11y: a11yCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
+const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, 'setup-browser': setupBrowser, dev, init, check, import: importCmd, trust: trustCmd, install: installCmd, screens: screensCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, a11y: a11yCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(e.exitCode || 1); });

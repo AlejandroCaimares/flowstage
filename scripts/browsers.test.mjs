@@ -41,3 +41,16 @@ test('Linux: microsoft-edge and snap chromium', () => {
 test('nothing installed → undefined', () => {
   assert.equal(findChrome({ env: {}, platform: 'linux', exists: () => false }), undefined);
 });
+
+test('managed browser is checked last and newer versions are preferred', () => {
+  const custom = '/custom/chrome';
+  const installed = '/Applications/Vivaldi.app/Contents/MacOS/Vivaldi';
+  const managed = '/temporary/browser/99.1.0.0/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+  const options = {
+    env: { CHROME_PATH: custom, FLOWSTAGE_HOME: '/temporary' }, platform: 'darwin', arch: 'arm64',
+    list: () => ['98.10.0.0', '99.1.0.0', '.install-new'],
+  };
+  assert.equal(findChrome({ ...options, exists: () => true }), custom);
+  assert.equal(findChrome({ ...options, exists: (file) => file === installed || file === managed }), installed);
+  assert.equal(findChrome({ ...options, exists: (file) => file.startsWith('/temporary/') }), managed);
+});

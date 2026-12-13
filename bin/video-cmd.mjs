@@ -249,7 +249,7 @@ export async function videoCmd(args, { c, readManifest }) {
   if (opts.theme && manifest.themes && !manifest.themes.includes(opts.theme)) throw new Error(`--theme ${opts.theme}: ${project} has the themes ${manifest.themes.join(', ')}.`);
 
   const chrome = findChrome();
-  if (!chrome) throw new Error(`No ${BROWSER_NAMES} found; install one or set CHROME_PATH.`);
+  if (!chrome) throw new Error(`No ${BROWSER_NAMES} found; install one, set CHROME_PATH, or run flowstage setup-browser.`);
   const ffmpeg = args['no-ffmpeg'] ? null : findFfmpeg(); // --no-ffmpeg: the frames and player page even with ffmpeg here
   if (!ffmpeg && !args['no-ffmpeg']) {
     console.log(c.yellow('ffmpeg is not installed, so no video file can be made.') + ` Install it: ${c.bold(ffmpegHint())}`);

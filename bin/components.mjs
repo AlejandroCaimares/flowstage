@@ -225,7 +225,7 @@ export async function componentsCmd(args, { c, readManifest, startServer, launch
     return;
   }
   const chromePath = findChrome();
-  if (!chromePath) throw new Error(`No Chrome found. Install ${BROWSER_NAMES} to read component names from screens.`);
+  if (!chromePath) throw new Error(`No Chrome found. Install ${BROWSER_NAMES} or run flowstage setup-browser to read component names from screens.`);
 
   const server = await startServer(dir);
   const chrome = await launchChrome(chromePath, { size: { w: 1280, h: 900 } });
