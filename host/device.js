@@ -75,9 +75,10 @@ export function createDeviceSheet(ctx) {
     } catch (e) { error = e.message; }
     busy = false; paint();
   }
-  async function setBoardAccess(enabled) {
+  const rotateBoardAccess = () => setBoardAccess(null, true);
+  async function setBoardAccess(enabled, rotate = false) {
     try {
-      const result = await fetch('__fs/network/edit-access', { method: 'POST', body: JSON.stringify({ enabled }) });
+      const result = await fetch('__fs/network/edit-access', { method: 'POST', body: JSON.stringify(rotate ? { rotate: true } : { enabled }) });
       const data = await result.json();
       if (!result.ok) throw new Error(data.error);
       net = data;
@@ -135,7 +136,9 @@ export function createDeviceSheet(ctx) {
       editLink ? h('div', { class: 'dv-link' }, h('code', { title: editLink }, editLink),
         h('button', { class: 'btn', 'data-fs': 'copy-board-edit-link', onclick: async () => {
           if (await copyText(editLink)) ctx.toast('Board edit link copied.');
-        } }, 'Copy edit link')) : null));
+        } }, 'Copy edit link'),
+        h('button', { class: 'btn ghost', 'data-fs': 'new-board-edit-code', title: 'Make a new edit link. The old one stops working right away.', onclick: () => rotateBoardAccess() }, 'New code')) : null,
+      editLink ? h('p', { class: 'dv-hint' }, 'This edit link is saved with the project and works every time you share it, until you turn editing off or make a new code.') : null));
     const phones = (ctx.mp?.list() || []).filter(isPhone);
     add(h('div', { class: 'dv-phones' },
       h('b', null, 'Connected'),

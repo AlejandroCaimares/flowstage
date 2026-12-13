@@ -375,7 +375,21 @@ async function dev(args) {
   let hosting = !!args.host;
   const newKey = () => crypto.randomBytes(6).toString('base64url');
   let key = hosting && !args['no-key'] ? String(args.key && args.key !== true ? args.key : newKey()) : null;
-  const editAccess = boardEditAccess(hosting);
+  // A saved board edit code: .flowstage/board-access.json (mode 0600; .flowstage is never committed, exported,
+  // published or shown in the Code view).
+  const accessFile = path.join(dir, '.flowstage', 'board-access.json');
+  const savedEdit = (() => { try { return JSON.parse(fs.readFileSync(accessFile, 'utf8')).editCode; } catch { return null; } })();
+  const editAccess = boardEditAccess(hosting, { saved: savedEdit, save(code) {
+    try {
+      if (!code) { fs.rmSync(accessFile, { force: true }); return; }
+      fs.mkdirSync(path.dirname(accessFile), { recursive: true });
+      const ig = path.join(path.dirname(accessFile), '.gitignore');
+      if (!fs.existsSync(ig)) fs.writeFileSync(ig, '*\n');
+      const tmp = accessFile + '.' + process.pid + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({ editCode: code, created: new Date().toISOString() }, null, 2) + '\n', { mode: 0o600 });
+      fs.renameSync(tmp, accessFile);
+    } catch (e) { console.error(c.yellow('Could not save the board edit code: ' + e.message)); }
+  } });
   const editedBy = new Map();
   const isEditor = (req) => hosting && editAccess.has(cookieOf(req, 'fs_edit'));
   let appProxy = null, proxyPort = null; // the app's dev server, for guests (bin/proxy.mjs)
@@ -558,13 +572,12 @@ async function dev(args) {
         const reply = (status, body) => { res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
         if (!isLocalWorkspaceRequest(req, local)) return reply(403, { error: 'Only the person hosting can change edit access.' });
         const body = JSON.parse(await readBody(req, 1024));
-        if (!hosting || typeof body.enabled !== 'boolean') return reply(400, { error: 'Enable network hosting first.' });
-        editAccess.set(body.enabled);
-        if (!body.enabled) {
-          for (const peer of peers.values()) if (peer.guest && peer.editing?.length) {
-            peer.editing = [];
-            broadcast('presence', peer);
-          }
+        if (!hosting || (typeof body.enabled !== 'boolean' && body.rotate !== true)) return reply(400, { error: 'Enable network hosting first.' });
+        const before = editAccess.code();
+        if (body.rotate === true) editAccess.rotate(); else editAccess.set(body.enabled);
+        if (before && editAccess.code() !== before) {
+          // The old code no longer works: guests who used it lose editing now.
+          for (const peer of peers.values()) if (peer.guest && peer.editing?.length) { peer.editing = []; broadcast('presence', peer); }
         }
         broadcast('board');
         return reply(200, { ok: true, ...networkInfo() });

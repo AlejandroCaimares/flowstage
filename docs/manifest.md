@@ -545,7 +545,7 @@ An image’s `hotspots` array uses fractional item coordinates. Each hotspot has
 
 ### Editing together on a local host
 
-`flowstage dev --host` prints a view code and a board edit code. Share the edit link with someone who should move or edit Canvas items. In **Open on device**, **Let guests edit the board** controls this access. Turning it off revokes the current edit link. A new host session starts with a new edit code.
+`flowstage dev --host` prints a view code and a board edit code. Share the edit link with someone who should move or edit Canvas items. In **Open on device**, **Let guests edit the board** controls this access. The edit code is saved with the project in `.flowstage/board-access.json` (mode 0600; `.flowstage` is never committed, exported, published or shown in the Code view), so the same edit link works every time you share the project. Turning editing off deletes the code and revokes the link; **New code** replaces it, and the old link stops working at once.
 
 When two people change different items, Flowstage keeps both edits. For changes to the same item, Flowstage reloads the item and reapplies compatible fields. It shows **Changed by …** for fields that the other person already changed.
 

@@ -109,3 +109,22 @@ test('hosted board accepts edit-code guests and refuses view-code and manifest w
   assert.equal((await post({ origin: url }, '/__fs/network/edit-access', { enabled: false })).status, 200);
   assert.equal((await post(editorA, '/__fs/board', { base, changes: a })).status, 403);
 });
+
+test('the board edit code is saved: reused next time, deleted when turned off, replaced by a new code', () => {
+  let stored = null, n = 0;
+  const opts = () => ({ newCode: () => 'edit-code-number-' + ++n, saved: stored, save: (code) => { stored = code; } });
+  const first = boardEditAccess(true, opts());
+  const code = first.code();
+  assert.equal(stored, code); // saved when first made
+  const next = boardEditAccess(true, opts()); // the next time the project is shared
+  assert.equal(next.code(), code);
+  assert.ok(next.has(code));
+  const fresh = next.rotate();
+  assert.notEqual(fresh, code);
+  assert.equal(stored, fresh);
+  assert.equal(next.has(code), false); // the old link stops working at once
+  next.set(false);
+  assert.equal(stored, null);
+  assert.equal(boardEditAccess(false, opts()).code(), null); // off stays off when not hosting
+  assert.equal(boardEditAccess(false, { saved: 'too-short' }).code(), null);
+});
