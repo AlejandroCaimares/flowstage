@@ -44,7 +44,7 @@ export function upstreamHeaders(headers, target) {
   if (out.origin) out.origin = t.origin;
   if (out.referer) { try { const r = new URL(out.referer); out.referer = t.origin + r.pathname + r.search; } catch { delete out.referer; } }
   if (out.cookie) {
-    const rest = String(out.cookie).split(/;\s*/).filter((x) => x && !x.startsWith('fs_key='));
+    const rest = String(out.cookie).split(/;\s*/).filter((x) => x && !/^fs_(?:key|edit)=/.test(x));
     if (rest.length) out.cookie = rest.join('; '); else delete out.cookie;
   }
   return out;

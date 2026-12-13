@@ -16,6 +16,8 @@ const itemFields = {
   connector: ['from', 'to', 'label', 'line', 'style', 'head'],
 };
 const common = ['z', 'parent', 'locked', 'hidden', 'name'];
+export const knownBoardItem = (item) => item && Object.hasOwn(itemFields, item.type) &&
+  Object.keys(item).every((key) => ['id', 'type', 'x', 'y', ...common, ...itemFields[item.type]].includes(key));
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const id = (value) => typeof value === 'string' && value.trim().length > 0;
 export const openPage = (board, pageId) => board?.pages.find((page) => page.id === pageId) ?? board?.pages[0];

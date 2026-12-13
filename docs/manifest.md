@@ -542,3 +542,9 @@ An image’s `hotspots` array uses fractional item coordinates. Each hotspot has
 **Pages → + → Starter kit…** inserts the Wireframe kit, Common flows, or Device sets on the current board page. The insertion is centred in the viewport and takes one undo step. Common flows includes playable onboarding, sign-in, and checkout placeholders.
 
 `flowstage init [dir] --kit wireframe|flows|devices` scaffolds a project and inserts the kit. On an existing project it adds the kit to the first board page.
+
+### Editing together on a local host
+
+`flowstage dev --host` prints a view code and a board edit code. Share the edit link with someone who should move or edit Canvas items. In **Open on device**, **Let guests edit the board** controls this access. Turning it off revokes the current edit link. A new host session starts with a new edit code.
+
+When two people change different items, Flowstage keeps both edits. For changes to the same item, Flowstage reloads the item and reapplies compatible fields. It shows **Changed by …** for fields that the other person already changed.

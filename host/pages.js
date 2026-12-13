@@ -328,7 +328,7 @@ export function createPages(ctx, opts) {
         : `${b?.ahead ?? 0} ahead${b?.changed ? ` · ${b.changed} changed` : ''}`) : null;
     const row = h('div', { class: 'cv-page-row' + (current ? ' on' : '') + (page.kind === 'tokens' ? ' tokens' : ''), 'data-page': page.id },
       button, branchChip, status ? h('span', { class: 'chip' }, status) : null);
-    if (editable()) {
+    if (editable() && !ctx.guest) {
       const more = menu({ title: `Actions for ${page.name}`, class: 'ds-ib cv-page-more', items: pageActions(board, page, button, row),
         onPick: (_, item) => { if (editable()) item.run(); } });
       more.replaceChildren(h('span', { html: MORE }));
@@ -368,7 +368,7 @@ export function createPages(ctx, opts) {
     if (panel.querySelector('[aria-expanded="true"]') || switcher.querySelector('[aria-expanded="true"]')) closeMenu();
     // + : a board page, or a Tokens, Components or Docs page (Phase C) that shows the project's design system.
     let add = null;
-    if (editable()) {
+    if (editable() && !ctx.guest) {
       add = menu({ title: 'Add page', class: 'ds-ib cv-page-add', value: null, items: [
         { value: 'board', label: 'Board page', action: true },
         { value: 'tokens', label: 'Tokens page', action: true },

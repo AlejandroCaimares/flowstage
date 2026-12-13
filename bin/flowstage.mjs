@@ -49,8 +49,9 @@ import { desktopCmd, offerDock } from './desktop.mjs';
 import { applyOps, emptyStore, readStore, placeOf, hashOf, taskFor, isSent, TASK_LABEL } from '../host/comments-core.js';
 import { isSignoff, signoffReport, summaryText, SIGNOFF_LABEL } from '../host/signoff-core.js';
 import { checkGrids } from '../host/grid-core.js';
-import { BOARD_FILE, serializeBoard } from '../host/board-core.js';
-import { readBoard, saveBoard } from './board.mjs';
+import { knownBoardItem, BOARD_FILE, serializeBoard } from '../host/board-core.js';
+import { boardEditAccess, sameAccessCode as sameKey } from './board-access-core.mjs';
+import { readBoard, saveBoard, saveBoardChanges } from './board.mjs';
 import { saveVariants } from './variants.mjs';
 import { createBranches } from './branches.mjs';
 import { isSlug } from './branches-core.mjs';
@@ -226,7 +227,6 @@ function isLocal(req) {
 /** A request a tunnel or proxy forwarded (it says who it came from). */
 const fromTunnel = (req) => !!(req.headers['x-forwarded-for'] || req.headers['forwarded'] || req.headers['cf-connecting-ip'] || req.headers['x-real-ip']);
 const cookieOf = (req, name) => (String(req.headers.cookie || '').split(/;\s*/).find((x) => x.startsWith(name + '=')) || '').slice(name.length + 1);
-const sameKey = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 function isLocalWorkspaceRequest(req, local) {
   const host = req.headers.host || '';
@@ -372,6 +372,9 @@ async function dev(args) {
   let hosting = !!args.host;
   const newKey = () => crypto.randomBytes(6).toString('base64url');
   let key = hosting && !args['no-key'] ? String(args.key && args.key !== true ? args.key : newKey()) : null;
+  const editAccess = boardEditAccess(hosting);
+  const editedBy = new Map();
+  const isEditor = (req) => hosting && editAccess.has(cookieOf(req, 'fs_edit'));
   let appProxy = null, proxyPort = null; // the app's dev server, for guests (bin/proxy.mjs)
   const netServers = []; // listeners on the network added after start
   // A tunnel's public URL for the app proxy (one tunnel reaches one port): guests who came through a tunnel load the app there.
@@ -392,9 +395,25 @@ async function dev(args) {
   const coverSoon = (ms) => { if (args['no-cover']) return; clearTimeout(coverT); coverT = setTimeout(() => takeCover(), ms); coverT.unref?.(); };
 
   /** Guests from the network: the access code, once (the link's ?key= becomes a cookie). True = answered here. */
-  const gate = (req, res, u = new URL(req.url, 'http://x')) => {
+  const gate = (req, res, u = new URL(req.url, 'http://x'), claimEdit = true) => {
     if (isLocal(req)) return false;
     if (!hosting) { res.writeHead(403); res.end('Forbidden'); return true; }
+    const edit = u.searchParams.get('edit');
+    if (claimEdit && edit !== null && req.method === 'GET' && u.pathname === '/') {
+      const status = editAccess.claim(edit);
+      if (status !== 200) {
+        res.writeHead(status, { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+        res.end(status === 429 ? 'Too many edit-code attempts. Try again in a minute.' : 'This board edit link is no longer valid.');
+        return true;
+      }
+      u.searchParams.delete('edit');
+      u.searchParams.delete('key');
+      const cookies = [`fs_edit=${edit}; Path=/; HttpOnly; SameSite=Lax`];
+      if (key) cookies.push(`fs_key=${key}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`);
+      res.writeHead(302, { 'Set-Cookie': cookies, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', Location: u.pathname + u.search });
+      res.end();
+      return true;
+    }
     if (!key) return false;
     const given = u.searchParams.get('key');
     if (given && sameKey(given, key)) {
@@ -498,22 +517,23 @@ async function dev(args) {
         return res.end(JSON.stringify({ error: 'Available on this machine only.' }));
       }
       if (gate(req, res, u)) return;
+      const boardEditor = !local && isEditor(req);
       if (!local) {
         // Guests look and comment; only this machine writes the project.
-        if (req.method === 'POST' && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes', '/__fs/variants', '/__fs/branch', '/__fs/variations', '/__fs/token-edits'].includes(p)) {
+        if (req.method === 'POST' && !(boardEditor && p === '/__fs/board') && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes', '/__fs/variants', '/__fs/branch', '/__fs/variations', '/__fs/token-edits'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
         }
       }
       if (p === '/__fs/session') {
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
-        return res.end(JSON.stringify({ local, hosting, name: local ? (me ?? (me = gitName(dir) || '')) : null, dir: local ? dir : undefined }));
+        return res.end(JSON.stringify({ local, boardEditor, hosting, name: local ? (me ?? (me = gitName(dir) || '')) : null, dir: local ? dir : undefined }));
       }
       if (p === '/__fs/presence' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify([...peers.values()]));
       }
       if (p === '/__fs/presence' && req.method === 'POST') {
-        const b = JSON.parse((await readBody(req)) || '{}');
+        const b = JSON.parse((await readBody(req, 32 * 1024)) || '{}');
         if (!b.id || typeof b.id !== 'string' || b.id.length > 64) { res.writeHead(400); return res.end(); }
         if (b.leave) { if (peers.delete(b.id)) { broadcast('leave', { id: b.id }); phonesLeft(); } }
         else {
@@ -521,6 +541,7 @@ async function dev(args) {
           const pick = (k, max) => (typeof b[k] === 'string' ? b[k].slice(0, max) : prev[k]);
           const next = { ...prev, id: b.id, name: pick('name', 60) || 'Guest', color: pick('color', 20), hash: pick('hash', 2000), view: pick('view', 200),
             listening: local && 'listening' in b ? !!b.listening : prev.listening,
+            editing: local || boardEditor ? (Array.isArray(b.editing) ? b.editing.filter((id) => typeof id === 'string' && id.length <= 200).slice(0, 32) : prev.editing) : [],
             cursor: 'cursor' in b ? b.cursor : prev.cursor, state: 'state' in b ? b.state : prev.state, following: 'following' in b ? b.following : prev.following, guest: !local, seen: Date.now(),
             // An agent (flowstage who/go/point/watch, from this machine) stays 10 minutes after its last word; people need a heartbeat.
             kind: local && b.kind === 'agent' ? 'agent' : prev.kind };
@@ -530,9 +551,24 @@ async function dev(args) {
         res.writeHead(204); return res.end();
       }
       // Open on device: is this server on the network, at which addresses, with which code; POST switches it on.
+      if (p === '/__fs/network/edit-access' && req.method === 'POST') {
+        const reply = (status, body) => { res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+        if (!isLocalWorkspaceRequest(req, local)) return reply(403, { error: 'Only the person hosting can change edit access.' });
+        const body = JSON.parse(await readBody(req, 1024));
+        if (!hosting || typeof body.enabled !== 'boolean') return reply(400, { error: 'Enable network hosting first.' });
+        editAccess.set(body.enabled);
+        if (!body.enabled) {
+          for (const peer of peers.values()) if (peer.guest && peer.editing?.length) {
+            peer.editing = [];
+            broadcast('presence', peer);
+          }
+        }
+        broadcast('board');
+        return reply(200, { ok: true, ...networkInfo() });
+      }
       if (p === '/__fs/network') {
         const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
-        if (!local) return json(403, { ok: false, error: 'Only the person hosting can do that.' });
+        if (!isLocalWorkspaceRequest(req, local)) return json(403, { ok: false, error: 'Only the person hosting can do that.' });
         if (req.method === 'POST') {
           try { await startNetwork(); } catch (e) { return json(500, { ok: false, error: e.message }); }
         }
@@ -615,27 +651,41 @@ async function dev(args) {
         else if (manifest.canvas?.render === 'app') result = { status: 400, errs: ['This Canvas is owned by the app.'] };
         else {
           let body;
-          try { body = JSON.parse(await readBody(req)); }
+          try { body = JSON.parse(await readBody(req, local ? 50e6 : 512 * 1024)); }
           catch { body = null; }
-          if (body && (body.base === null || typeof body.base === 'string')) {
-            const { base, ...board } = body;
-            result = saveBoard(dir, screenIds(await readManifest(dir)), board, base);
+          const ids = screenIds(await readManifest(dir));
+          if (!local && (!isEditor(req) || !req.headers.origin)) result = { status: 403, errs: ['Board edit access is required.'] };
+          else if (body && (body.base === null || typeof body.base === 'string')) {
+            const { base, changes, by, ...board } = body;
+            if (changes !== undefined) result = saveBoardChanges(dir, ids, changes, { guest: !local });
+            else if (local || (base === null && Array.isArray(board.pages) && board.pages.length === 1 &&
+              Object.keys(board).every((field) => ['pages', 'version'].includes(field)) && board.pages[0]?.id === 'main' &&
+              board.pages[0].kind === 'board' && Object.keys(board.pages[0]).every((field) => ['id', 'name', 'kind', 'items'].includes(field)) &&
+              Array.isArray(board.pages[0].items) && board.pages[0].items.every(knownBoardItem))) {
+              result = saveBoard(dir, ids, board, base);
+            } else result = { status: 403, errs: ['Guests can edit board items only.'] };
+            if (result.status === 200) {
+              const author = peers.get(by)?.name || (local ? me || gitName(dir) || 'Host' : 'Guest');
+              for (const change of changes || []) {
+                editedBy.delete(change.id);
+                editedBy.set(change.id, author);
+                if (editedBy.size > 8192) editedBy.delete(editedBy.keys().next().value);
+              }
+            }
           } else result = { status: 400, errs: ['Expected a board file and its base hash.'] };
         }
-        const { status, board, base, errs } = result;
+        const { status, board, base, errs, conflicts } = result;
+        const authors = conflicts && Object.fromEntries(conflicts.map((id) => [id, editedBy.get(id) || 'another editor']));
         res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
-        return res.end(JSON.stringify({ board, base, errs, local }));
+        return res.end(JSON.stringify({ board, base, errs, local, editable: local || isEditor(req), authors }));
       }
       if (p === '/__fs/bridge.js') return sendFile(res, BRIDGE);
       if (p === '/__fs/comments') {
         if (req.method === 'POST') {
           const { ops } = JSON.parse((await readBody(req)) || '{}');
-          // Guests delete only what they wrote (by name: there are no accounts).
-          if (!local) for (const op of ops || []) if (op && op.op === 'delete') {
-            const cur = await readComments(dir);
-            const c0 = cur.comments.find((x) => x.id === (op.parent || op.id));
-            const t = op.parent ? c0?.replies.find((r) => r.id === op.id) : c0;
-            if (t && t.author !== op.by) { res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'You can delete only your own comments.' })); }
+          if (!local && (!Array.isArray(ops) || ops.some((op) => !['add', 'reply'].includes(op?.op)))) {
+            res.writeHead(403, { 'Content-Type': MIME['.json'] });
+            return res.end(JSON.stringify({ ok: false, error: 'Guests can add comments and replies.' }));
           }
           // One write at a time, each on the file as it is now (an agent may have edited it).
           const run = commentsQueue.then(async () => {
@@ -1167,7 +1217,7 @@ async function dev(args) {
   /** The app's dev server for guests, on a port of its own (only for an app.url on this machine's localhost). */
   async function startAppProxy() {
     if (appProxy || !hosting || staticDir || !appUrl || !isLoopbackUrl(appUrl)) return;
-    appProxy = createAppProxy({ target: new URL(appUrl).origin, gate: (req, res) => gate(req, res), allowUpgrade: gateUpgrade });
+    appProxy = createAppProxy({ target: new URL(appUrl).origin, gate: (req, res) => gate(req, res, undefined, false), allowUpgrade: gateUpgrade });
     const want = Number(args['proxy-port'] || port + 1000);
     try { proxyPort = await listen(appProxy, want, '0.0.0.0'); }
     catch (e) { appProxy = null; console.log(c.yellow(`  The app proxy could not listen (${e.code || e.message}); guests reach the app only if its dev server is on the network.`)); }
@@ -1191,7 +1241,7 @@ async function dev(args) {
     if (proxyPort) console.log(c.dim(`  The app reaches guests through Flowstage at :${proxyPort} (same access code).`));
   }
   function networkInfo() {
-    return { hosting, key: hosting ? key : null, port, lan: lanAddresses(), proxyPort, appProxy: !!proxyPort, appTunnel,
+    return { hosting, key: hosting ? key : null, editCode: hosting ? editAccess.code() : null, port, lan: lanAddresses(), proxyPort, appProxy: !!proxyPort, appTunnel,
       needsProxy: !!(appUrl && !staticDir && isLoopbackUrl(appUrl)), mirror };
   }
   process.on('exit', () => { try { if (JSON.parse(fs.readFileSync(serverFile, 'utf8')).pid === process.pid) fs.unlinkSync(serverFile); } catch {} });
@@ -1285,7 +1335,8 @@ async function dev(args) {
     for (const ip of lan.length ? lan : ['<this machine>']) console.log(`    ${c.cyan(`http://${ip}:${port}${q}`)}`);
     console.log(c.dim(`  Anywhere else: a tunnel to http://localhost:${port} (cloudflared tunnel --url http://localhost:${port}), then add ${q} to its link.`));
     if (!key) console.log(c.yellow('  No access code (--no-key): anyone who can reach this machine can open it.'));
-    else console.log(c.dim(`  Access code ${key} (a new one each start; --key <code> to keep one). Guests can look and comment, not change the project.`));
+    else console.log(c.dim(`  View code ${key} (use --key <code> to keep one).`));
+    console.log(c.dim(`  Board edit code ${editAccess.code()} (add ?edit=${editAccess.code()}#/canvas to the host address).`));
     if (proxyPort) {
       console.log(c.dim(`  The app (${appUrl}) reaches guests through Flowstage at :${proxyPort}, behind the same code; its dev server can stay on localhost.`));
       console.log(c.dim(`  Through a tunnel, tunnel both ports (one tunnel reaches one port) and pass --app-tunnel <the app tunnel's URL>.`));

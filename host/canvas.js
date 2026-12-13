@@ -50,6 +50,18 @@ export function mountCanvas(root, ctx, route) {
   const pageOf = (value) => openPage(value, pageId);
   const zoomKey = () => pageId === 'main' ? 'canvas' : 'canvas:' + pageId;
 
+  function paintEditors() {
+    const editors = new Map();
+    for (const peer of ctx.mp?.list() || []) {
+      for (const id of peer.editing || []) editors.set(id, peer.name);
+    }
+    for (const [item, el] of entries) {
+      const name = editors.get(item.id);
+      if (name) el.dataset.editingBy = name;
+      else delete el.dataset.editingBy;
+    }
+  }
+
   function rememberPage() {
     ctx.prefs.canvasPage = pageId;
     ctx.savePrefs();
@@ -424,6 +436,7 @@ export function mountCanvas(root, ctx, route) {
     count.textContent = designCount.textContent = `${activeCards.length} ${activeCards.length === 1 ? 'screen' : 'screens'}`;
     designCount.textContent += ' · click a layer to design it';
     pages.paint();
+    paintEditors();
   }
 
   /** An item's live box (it follows a drag or a resize preview), for connector ends. */
@@ -1108,6 +1121,7 @@ export function mountCanvas(root, ctx, route) {
     onShots: reloadAll,
     onComments() { componentsView?.onComments(); paintSignoff(); pages.paint(); tokensView?.onComments(); },
     onDocs: () => docsView?.onDocs(),
+    onPresence: paintEditors,
     onBoard(source) {
       if (source === 'disk') editor.diskChanged();
       const board = model();

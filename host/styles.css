@@ -2141,3 +2141,5 @@ html.present .cv-hotspot-play, html.fs-image-export :is(.cv-hotspot-play, .cv-ho
 html.present .cv-viewport { background: var(--present-background, var(--present-bg-dark)); }
 html.present :is(.cv-section-overlay, .cv-hotspot-draw, .cv-tools, .cv-board-toolbar) { display: none; }
 html.present :is(.cv-board-object.sel, .cv-card.sel .cv-frame) { outline: none; }
+
+[data-board-id][data-editing-by]::after { content: attr(data-editing-by); position: absolute; z-index: 5; inset: auto auto 100% 0; padding: 3px 7px; border-radius: var(--radius); background: var(--accent); color: var(--bg); font: 600 12px system-ui; pointer-events: none; white-space: nowrap; }

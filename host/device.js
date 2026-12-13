@@ -75,6 +75,15 @@ export function createDeviceSheet(ctx) {
     } catch (e) { error = e.message; }
     busy = false; paint();
   }
+  async function setBoardAccess(enabled) {
+    try {
+      const result = await fetch('__fs/network/edit-access', { method: 'POST', body: JSON.stringify({ enabled }) });
+      const data = await result.json();
+      if (!result.ok) throw new Error(data.error);
+      net = data;
+      paint();
+    } catch (error) { ctx.toast(error.message, 'error'); }
+  }
   async function setMirror(part) {
     mirror = { ...mirror, ...part };
     paint();
@@ -119,6 +128,14 @@ export function createDeviceSheet(ctx) {
         : h('p', { class: 'muted dv-small' }, `On ${addrs[0]} · code ${net.key || 'none'}`),
       net.needsProxy && !net.appProxy ? h('p', { class: 'dv-warn' }, 'The app’s dev server could not be proxied: start it on the network (e.g. vite --host) for the phone to load it.') : null,
     );
+    const editLink = net.editCode ? new URL('/?edit=' + encodeURIComponent(net.editCode) + '#/canvas', url).href : null;
+    add(h('div', { class: 'dv-phones' },
+      h('label', null, h('input', { type: 'checkbox', checked: !!editLink, 'data-fs': 'allow-board-editing',
+        onchange: (e) => setBoardAccess(e.target.checked) }), ' Let guests edit the board'),
+      editLink ? h('div', { class: 'dv-link' }, h('code', { title: editLink }, editLink),
+        h('button', { class: 'btn', 'data-fs': 'copy-board-edit-link', onclick: async () => {
+          if (await copyText(editLink)) ctx.toast('Board edit link copied.');
+        } }, 'Copy edit link')) : null));
     const phones = (ctx.mp?.list() || []).filter(isPhone);
     add(h('div', { class: 'dv-phones' },
       h('b', null, 'Connected'),

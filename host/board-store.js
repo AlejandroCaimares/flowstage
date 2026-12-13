@@ -1,21 +1,23 @@
+import { boardChanges, itemVersion, replayBoardChanges } from './board-merge-core.js';
 import { BOARD_FILE, boardHistory, checkBoard } from './board-core.js';
 
 // The session lasts across view changes. An edit or drag holds the loaded base until
 // it's sent, so the server can reject a stale write even if the watch event arrives first.
 export function createBoardStore(ctx) {
   const history = boardHistory();
-  let current = null, base = null, local = false, valid = false;
+  let current = null, persisted = null, initial = null, base = null, local = false, canWrite = false, valid = false;
   let dirty = false, saving = false, held = false, writingVariants = false, refreshWanted = false, timer, readToken = 0;
   const changed = (source) => ctx.view?.onBoard?.(source);
   const enabled = () => ctx.manifest.canvas?.render !== 'app';
-  const editable = () => enabled() && local && valid && !ctx.guest && !ctx.static && !writingVariants;
+  const editable = () => enabled() && canWrite && valid && !ctx.static && !writingVariants;
   const diskToast = 'The board changed on disk; reloaded.';
 
   function accept(data, { preserve = false } = {}) {
     base = data.base;
     valid = !data.errs.length;
     local = data.local;
-    if (valid || !preserve) current = data.board;
+    canWrite = data.editable ?? local;
+    if (valid || !preserve) persisted = current = data.board;
     if (!valid) ctx.toast(data.errs[0], 'error', 6000);
   }
 
@@ -34,7 +36,7 @@ export function createBoardStore(ctx) {
         : value;
       if (token !== readToken) return;
       if (held || dirty || saving || writingVariants) { refreshWanted = true; return; }
-      if (!initial && data.base === base && valid === !data.errs.length) return;
+      if (!initial && data.base === base && valid === !data.errs.length && (data.editable ?? data.local) === canWrite) return;
       accept(data, { preserve: !initial });
       history.clear();
       changed('disk');
@@ -50,20 +52,41 @@ export function createBoardStore(ctx) {
     saving = true;
     dirty = false;
     const snapshot = current;
+    const previous = persisted || initial;
+    const changes = persisted ? boardChanges(persisted, snapshot) : null;
     try {
-      const body = JSON.stringify({ ...snapshot, base });
+      const request = changes ? { base, changes } : { ...snapshot, base };
+      const body = JSON.stringify({ ...request, by: ctx.mp?.id });
       const res = await fetch('__fs/board', { method: 'POST', body, keepalive: new Blob([body]).size < 60_000 });
       const data = await res.json();
-      if (res.status === 409) {
-        clearTimeout(timer);
-        timer = null;
+      if (res.status === 409 || res.ok) {
+        const localNext = current;
+        const conflicted = res.status === 409;
+        if (!conflicted && itemVersion(data.board) === itemVersion(snapshot)) {
+          base = data.base;
+          persisted = data.board;
+        } else {
+          clearTimeout(timer);
+          timer = null;
+          history.clear();
+          const from = conflicted ? previous : snapshot;
+          accept(data);
+          const replay = from && data.board ? replayBoardChanges(from, localNext, data.board) : null;
+          if (replay && itemVersion(replay.board) !== itemVersion(data.board)) {
+            schedule(replay.board);
+          } else {
+            dirty = false;
+            changed('disk');
+          }
+          const names = [...new Set(replay?.conflicts.map((id) => data.authors?.[id] || 'another editor') || [])];
+          if (names.length) ctx.toast('Changed by ' + names.join(', '));
+          else if (conflicted && !replay) ctx.toast(diskToast);
+        }
+      } else if (res.status === 403 || res.status === 400) {
         dirty = false;
-        history.clear();
-        accept(data);
-        changed('disk');
-        ctx.toast(diskToast);
-      } else if (res.ok) {
-        base = data.base;
+        ctx.toast(data.errs?.[0] || 'Could not save the board.', 'error');
+        refreshWanted = true;
+        base = undefined; // reload even if only the access level changed
       } else throw new Error(data.errs?.[0] || 'Could not save the board.');
     } catch (err) {
       dirty = true;
@@ -84,7 +107,7 @@ export function createBoardStore(ctx) {
   }
 
   async function variants(previous, request, onError = (message) => ctx.toast(message, 'error')) {
-    if (!editable() || held || saving) {
+    if (!local || !editable() || held || saving) {
       onError('Wait for the board to finish saving, then try again.');
       return;
     }
@@ -104,7 +127,7 @@ export function createBoardStore(ctx) {
       if (!res.ok) throw new Error(data.error || 'Could not save the iteration.');
       if (variations || request.action === 'cleanup') history.clear();
       else history.record(previous);
-      current = data.board;
+      current = persisted = data.board;
       base = data.base;
       return data.page;
     } catch (err) {
@@ -119,10 +142,15 @@ export function createBoardStore(ctx) {
   return {
     refresh, editable, flush, variants,
     value: () => current,
-    hold() { held = true; },
-    release() { held = false; if (refreshWanted) void refresh(); },
+    hold(ids = []) { held = true; ctx.mp?.editing?.([...ids]); },
+    release() { held = false; ctx.mp?.editing?.([]); if (refreshWanted) void refresh(); },
     commit(previous, next) {
       if (previous === next || !editable()) return;
+      if (!local && !boardChanges(persisted || previous, next)) {
+        ctx.toast('Guests can edit board items only.', 'error');
+        return;
+      }
+      if (!persisted && !initial) initial = previous;
       history.record(previous);
       schedule(next);
     },

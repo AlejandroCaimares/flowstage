@@ -289,6 +289,7 @@ export function createMultiplayer(ctx) {
     listening: () => [...peers.values()].filter((p) => p.kind === 'agent' && p.listening).map((p) => p.name),
     /** Changes when the header's list of people should repaint. */
     key: () => JSON.stringify([following, ...[...peers.values()].map((p) => [p.id, p.name, p.color, String(p.view || '').split('/')[0], !!p.listening])]),
+    editing(ids) { if (!ctx.static) { join(); send({ editing: ids }); } },
     rename() { if (joined) send({ name: name() }); },
     /** The room connection came back: say who and where I am again. */
     resend() { if (joined) send({ ...snapshot(), cursor: mine.cursor ?? null }); },

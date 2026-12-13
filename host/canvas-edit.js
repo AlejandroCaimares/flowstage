@@ -266,7 +266,7 @@ export function canvasEditor(ctx, viewport, layout) {
       store.release();
       placeReadyImages();
     } };
-    store.hold();
+    store.hold([item.id]);
     paintOverlay();
     input.addEventListener('blur', () => edit?.finish(true), { once: true });
     input.addEventListener('keydown', (e) => {
@@ -411,7 +411,7 @@ export function canvasEditor(ctx, viewport, layout) {
       origin: drawing ? layout.point(e.clientX, e.clientY) : null,
       before: layout.model(),
     };
-    store.hold();
+    store.hold(selection);
   });
 
   viewport.addEventListener('pointermove', (e) => {
