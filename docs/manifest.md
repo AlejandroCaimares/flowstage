@@ -536,3 +536,9 @@ On a Canvas screen, choose **Screen actions → Responsive set…** and select t
 Select a Canvas image and choose **Add hotspot**. Drag an area and link it to a screen, board page or web URL. **Play** and Present activate the links. Use the browser’s Back command to retrace internal links. **Manage hotspots** removes individual links. Changes are undoable.
 
 An image’s `hotspots` array uses fractional item coordinates. Each hotspot has an `id`, `label`, `x`, `y`, `w`, `h` and `target`. Targets are `{ "type": "screen", "id": "menu" }`, `{ "type": "page", "id": "main" }` (optionally `"item"` to focus an item on that page), or `{ "type": "url", "url": "https://example.com" }`.
+
+### Starter kits
+
+**Pages → + → Starter kit…** inserts the Wireframe kit, Common flows, or Device sets on the current board page. The insertion is centred in the viewport and takes one undo step. Common flows includes playable onboarding, sign-in, and checkout placeholders.
+
+`flowstage init [dir] --kit wireframe|flows|devices` scaffolds a project and inserts the kit. On an existing project it adds the kit to the first board page.

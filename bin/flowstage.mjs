@@ -37,6 +37,7 @@ import { launchChrome, firstPage, connect } from './cdp.mjs';
 import { videoCmd } from './video-cmd.mjs';
 import { exportImageCmd, renderBoardImage, boardImageName } from './export-image.mjs';
 import { exportImageOptions } from '../host/export-image-core.js';
+import { installKitAssets, installStarterKit, loadStarterKit } from './starter-kit.mjs';
 import { setupBrowser } from './setup-browser.mjs';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
 import { publishCmd, unpublishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
@@ -581,6 +582,17 @@ async function dev(args) {
         return res.end(JSON.stringify(result));
       }
       if (p.startsWith('/' + BOARD_ASSETS + '/')) return await serveBoardAsset(res, dir, p.slice(1));
+      if (p === '/__fs/starter-kit' && req.method === 'POST') {
+        const reply = (status, body) => { res.writeHead(status, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+        if (!isLocalWorkspaceRequest(req, local)) return reply(403, { error: 'Only the person hosting can insert a starter kit.' });
+        if (manifest.canvas?.render === 'app') return reply(400, { error: 'This Canvas is owned by the app.' });
+        try {
+          const { name } = JSON.parse(await readBody(req, 4096));
+          const items = await loadStarterKit(name);
+          await installKitAssets(dir, items);
+          return reply(200, { items });
+        } catch (error) { return reply(400, { error: error.message }); }
+      }
       if (p === '/__fs/export-image' && req.method === 'POST') {
         const reply = (status, error) => { res.writeHead(status, { 'Content-Type': MIME['.json'] }); res.end(JSON.stringify({ error })); };
         if (!isLocalWorkspaceRequest(req, local)) return reply(403, 'Only the person hosting can export images.');
@@ -1351,6 +1363,16 @@ async function initDesignSystem(dir, args) {
 
 async function init(args) {
   const dir = path.resolve(args._[1] || '.');
+  const items = args.kit ? await loadStarterKit(args.kit) : null;
+  if (items && args['design-system']) throw new Error('Starter kits are for board pages. Choose a project stack.');
+  if (!items || !fs.existsSync(path.join(dir, MANIFEST))) await scaffold(args, dir);
+  if (items) {
+    await installStarterKit(dir, await readManifest(dir), items);
+    console.log(c.green('✓') + ' Added starter kit to the board.');
+  }
+}
+
+async function scaffold(args, dir) {
   if (args['design-system']) return initDesignSystem(dir, args);
   const stack = args.stack || 'html';
   const tpl = path.join(ROOT, 'templates', stack);
@@ -2471,7 +2493,7 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
   flowstage screens find [dir] [--json] [--write]
   flowstage trust <project>
   flowstage install <project> [--yes] [--ignore-scripts]
-  flowstage init [dir] [--stack html|react|<other>] [--name "My app"] [--design-system]
+  flowstage init [dir] [--stack html|react|<other>] [--name "My app"] [--design-system] [--kit wireframe|flows|devices]
       Scaffold a project (html and react have templates; other stacks get a manifest only).
       --design-system: a design-system repo with Tokens, Components and Docs pages, and no screens or flows.
   flowstage check [dir]

@@ -55,7 +55,11 @@ function readUpload(req) {
 
 export async function saveAsset(dir, req) {
   const bytes = await readUpload(req);
-  if (!bytes) return { status: 415, error: sizeMessage };
+  return saveAssetBytes(dir, bytes);
+}
+
+export async function saveAssetBytes(dir, bytes) {
+  if (!bytes || bytes.length > MAX_ASSET_BYTES) return { status: 415, error: sizeMessage };
   const src = assetPath(bytes);
   if (!src) return { status: 415, error: 'Use a PNG, JPEG, GIF, WebP or SVG image.' };
   const folder = path.join(dir, BOARD_ASSETS);

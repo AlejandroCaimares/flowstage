@@ -1,0 +1,101 @@
+[
+  {
+    "id": "wireframe",
+    "type": "section",
+    "title": "Wireframe kit",
+    "x": 0,
+    "y": 0,
+    "w": 980,
+    "h": 600,
+    "color": "gray"
+  },
+  {
+    "id": "header",
+    "type": "shape",
+    "shape": "rect",
+    "fill": "gray",
+    "stroke": "gray",
+    "x": 32,
+    "y": 32,
+    "w": 620,
+    "h": 64,
+    "text": "Header",
+    "parent": "wireframe"
+  },
+  {
+    "id": "image",
+    "type": "shape",
+    "shape": "rect",
+    "fill": "gray",
+    "stroke": "gray",
+    "x": 32,
+    "y": 120,
+    "w": 250,
+    "h": 210,
+    "text": "Image",
+    "parent": "wireframe"
+  },
+  {
+    "id": "content",
+    "type": "shape",
+    "shape": "rect",
+    "fill": "gray",
+    "stroke": "gray",
+    "x": 306,
+    "y": 120,
+    "w": 346,
+    "h": 120,
+    "text": "Content",
+    "parent": "wireframe"
+  },
+  {
+    "id": "field",
+    "type": "shape",
+    "shape": "rect",
+    "fill": "gray",
+    "stroke": "gray",
+    "x": 306,
+    "y": 257,
+    "w": 346,
+    "h": 42,
+    "text": "Text field",
+    "parent": "wireframe"
+  },
+  {
+    "id": "primary",
+    "type": "shape",
+    "shape": "rect",
+    "fill": "gray",
+    "stroke": "gray",
+    "x": 306,
+    "y": 320,
+    "w": 155,
+    "h": 54,
+    "text": "Primary action",
+    "parent": "wireframe"
+  },
+  {
+    "id": "navigation",
+    "type": "shape",
+    "shape": "rect",
+    "fill": "gray",
+    "stroke": "gray",
+    "x": 32,
+    "y": 400,
+    "w": 620,
+    "h": 64,
+    "text": "Navigation",
+    "parent": "wireframe"
+  },
+  {
+    "id": "note",
+    "type": "sticky",
+    "color": "yellow",
+    "text": "What does the person need to do here?",
+    "x": 700,
+    "y": 32,
+    "w": 240,
+    "h": 240,
+    "parent": "wireframe"
+  }
+]

@@ -553,6 +553,13 @@ export function mountCanvas(root, ctx, route) {
     model, active: () => pageId, open: openCanvasPage, selected: editor.selectedIds,
     branch: (slug) => branchInfo[slug] || null,
     refreshBranches: () => refreshBranches(),
+    centre: () => {
+      const rect = viewport.getBoundingClientRect();
+      const css = getComputedStyle(document.documentElement);
+      const left = parseFloat(css.getPropertyValue('--dock-l')) || 0;
+      const right = parseFloat(css.getPropertyValue('--dock-w')) || 0;
+      return { x: (rect.width / 2 + (left - right) / 2 - tx) / z, y: (rect.height / 2 - ty) / z };
+    },
     unplaced: unplacedOn,
     items: (page, data = model()) => [...page.items, ...unplacedOn(data, page)],
     link(id, focusSingle) {

@@ -1,0 +1,64 @@
+[
+  {
+    "id": "devices",
+    "type": "section",
+    "title": "Device sets",
+    "x": 0,
+    "y": 0,
+    "w": 4155,
+    "h": 1258,
+    "color": "gray"
+  },
+  {
+    "id": "phone",
+    "type": "shape",
+    "shape": "rect",
+    "fill": "gray",
+    "stroke": "gray",
+    "x": 32,
+    "y": 32,
+    "w": 393,
+    "h": 852,
+    "text": "Phone \u00b7 393 \u00d7 852",
+    "parent": "devices"
+  },
+  {
+    "id": "tablet",
+    "type": "shape",
+    "shape": "rect",
+    "fill": "gray",
+    "stroke": "gray",
+    "x": 473,
+    "y": 32,
+    "w": 834,
+    "h": 1194,
+    "text": "Tablet \u00b7 834 \u00d7 1194",
+    "parent": "devices"
+  },
+  {
+    "id": "laptop",
+    "type": "shape",
+    "shape": "rect",
+    "fill": "gray",
+    "stroke": "gray",
+    "x": 1355,
+    "y": 32,
+    "w": 1280,
+    "h": 800,
+    "text": "Laptop \u00b7 1280 \u00d7 800",
+    "parent": "devices"
+  },
+  {
+    "id": "desktop",
+    "type": "shape",
+    "shape": "rect",
+    "fill": "gray",
+    "stroke": "gray",
+    "x": 2683,
+    "y": 32,
+    "w": 1440,
+    "h": 900,
+    "text": "Desktop \u00b7 1440 \u00d7 900",
+    "parent": "devices"
+  }
+]

@@ -1,0 +1,188 @@
+[
+  {
+    "id": "onboarding",
+    "type": "section",
+    "title": "Onboarding",
+    "x": 0,
+    "y": 0,
+    "w": 632,
+    "h": 410,
+    "color": "gray"
+  },
+  {
+    "id": "onboarding-0",
+    "type": "image",
+    "parent": "onboarding",
+    "src": "flowstage-assets/51f7fc74b27d9f17.svg",
+    "alt": "Welcome",
+    "x": 32,
+    "y": 32,
+    "w": 264,
+    "h": 346,
+    "hotspots": [
+      {
+        "id": "next",
+        "label": "Continue",
+        "x": 0.083333,
+        "y": 0.815029,
+        "w": 0.833333,
+        "h": 0.121387,
+        "target": {
+          "type": "page",
+          "id": "$page",
+          "item": "onboarding-1"
+        }
+      }
+    ]
+  },
+  {
+    "id": "onboarding-1",
+    "type": "image",
+    "parent": "onboarding",
+    "src": "flowstage-assets/695eb1e4396916ba.svg",
+    "alt": "Get started",
+    "x": 336,
+    "y": 32,
+    "w": 264,
+    "h": 346,
+    "hotspots": [
+      {
+        "id": "next",
+        "label": "Back",
+        "x": 0.083333,
+        "y": 0.815029,
+        "w": 0.833333,
+        "h": 0.121387,
+        "target": {
+          "type": "page",
+          "id": "$page",
+          "item": "onboarding-0"
+        }
+      }
+    ]
+  },
+  {
+    "id": "sign-in",
+    "type": "section",
+    "title": "Sign-in",
+    "x": 0,
+    "y": 500,
+    "w": 632,
+    "h": 410,
+    "color": "gray"
+  },
+  {
+    "id": "sign-in-0",
+    "type": "image",
+    "parent": "sign-in",
+    "src": "flowstage-assets/8efd9196e5cd3ab6.svg",
+    "alt": "Sign in",
+    "x": 32,
+    "y": 532,
+    "w": 264,
+    "h": 346,
+    "hotspots": [
+      {
+        "id": "next",
+        "label": "Sign in",
+        "x": 0.083333,
+        "y": 0.815029,
+        "w": 0.833333,
+        "h": 0.121387,
+        "target": {
+          "type": "page",
+          "id": "$page",
+          "item": "sign-in-1"
+        }
+      }
+    ]
+  },
+  {
+    "id": "sign-in-1",
+    "type": "image",
+    "parent": "sign-in",
+    "src": "flowstage-assets/ccaa9bc78aadbaa8.svg",
+    "alt": "You\u2019re signed in",
+    "x": 336,
+    "y": 532,
+    "w": 264,
+    "h": 346,
+    "hotspots": [
+      {
+        "id": "next",
+        "label": "Back",
+        "x": 0.083333,
+        "y": 0.815029,
+        "w": 0.833333,
+        "h": 0.121387,
+        "target": {
+          "type": "page",
+          "id": "$page",
+          "item": "sign-in-0"
+        }
+      }
+    ]
+  },
+  {
+    "id": "checkout",
+    "type": "section",
+    "title": "Checkout",
+    "x": 0,
+    "y": 1000,
+    "w": 632,
+    "h": 410,
+    "color": "gray"
+  },
+  {
+    "id": "checkout-0",
+    "type": "image",
+    "parent": "checkout",
+    "src": "flowstage-assets/47c2f0abbc829fd4.svg",
+    "alt": "Review order",
+    "x": 32,
+    "y": 1032,
+    "w": 264,
+    "h": 346,
+    "hotspots": [
+      {
+        "id": "next",
+        "label": "Place order",
+        "x": 0.083333,
+        "y": 0.815029,
+        "w": 0.833333,
+        "h": 0.121387,
+        "target": {
+          "type": "page",
+          "id": "$page",
+          "item": "checkout-1"
+        }
+      }
+    ]
+  },
+  {
+    "id": "checkout-1",
+    "type": "image",
+    "parent": "checkout",
+    "src": "flowstage-assets/360cd79633159a17.svg",
+    "alt": "Order confirmed",
+    "x": 336,
+    "y": 1032,
+    "w": 264,
+    "h": 346,
+    "hotspots": [
+      {
+        "id": "next",
+        "label": "Back",
+        "x": 0.083333,
+        "y": 0.815029,
+        "w": 0.833333,
+        "h": 0.121387,
+        "target": {
+          "type": "page",
+          "id": "$page",
+          "item": "checkout-0"
+        }
+      }
+    ]
+  }
+]

@@ -1,3 +1,4 @@
+import { insertStarterKit, STARTER_KITS } from './starter-kit-core.js';
 import { downloadBoardImage, imageExportActions } from './export-image.js';
 import { openFindScreens } from './find-screens.js';
 import { h } from './util.js';
@@ -338,6 +339,22 @@ export function createPages(ctx, opts) {
     return row;
   }
 
+  function chooseKit() {
+    const pageId = opts.active();
+    const selection = h('select', { 'aria-label': 'Starter kit', 'data-fs': 'board-starter-kit' },
+      ...STARTER_KITS.map(({ id, name }) => h('option', { value: id }, name)));
+    dialog = branchDialog('Starter kit', [selection], 'Insert kit', async () => {
+      try {
+        const response = await fetch('__fs/starter-kit', { method: 'POST', body: JSON.stringify({ name: selection.value }) });
+        const { items, error } = await response.json();
+        if (!response.ok) return error || 'Could not load the starter kit.';
+        if (!editable() || opts.active() !== pageId) return 'Open the destination board page and try again.';
+        const before = opts.model();
+        commit(before, insertStarterKit(before, pageId, items, opts.centre()));
+      } catch (error) { return error.message; }
+    });
+  }
+
   function paint() {
     const board = opts.model();
     if (!board || editing) return;
@@ -358,7 +375,10 @@ export function createPages(ctx, opts) {
         { value: 'components', label: 'Components page', action: true },
         { value: 'docs', label: 'Docs page', action: true },
         { value: 'code', label: 'Code page', action: true },
+        ...(!ctx.guest && (board.pages.find((p) => p.id === active)?.kind ?? 'board') === 'board'
+          ? [{ value: 'kit', label: 'Starter kit…', action: true }] : []),
       ], onPick: (kind) => {
+        if (kind === 'kit') { chooseKit(); return; }
         const before = opts.model();
         const next = addPage(before, kind);
         commit(before, next.board);
