@@ -178,7 +178,7 @@ test('GitLab Pages: link from the remote, CI job for the branch, an encrypted pu
   assert.equal(locked.status, 0, locked.stdout + locked.stderr);
   const lf = spawnSync('git', ['-C', remote, 'ls-tree', '-r', '--name-only', 'flowstage-pages'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
   assert.ok(lf.includes('.gitlab-ci.yml') && lf.includes('public/index.html') && lf.includes('public/sw.js') && lf.includes('public/__lock/manifest'));
-  assert.ok(lf.every((f) => /^(\.gitlab-ci\.yml|public\/(index\.html|sw\.js|__lock\/[0-9a-f]+|__lock\/(manifest|params\.json)))$/.test(f)), 'only the unlock page, worker and scrambled files: ' + lf.filter((f) => !/__lock/.test(f)).join(','));
+  assert.ok(lf.every((f) => /^(\.gitlab-ci\.yml|public\/(index\.html|sw\.js|preview\.png|__lock\/[0-9a-f]+|__lock\/(manifest|params\.json)))$/.test(f)), 'only the unlock page, worker, neutral preview card and scrambled files: ' + lf.filter((f) => !/__lock/.test(f)).join(','));
   const rec = JSON.parse(fs.readFileSync(path.join(proj, '.flowstage', 'published.json'), 'utf8')).sites.gitlab;
   assert.equal(rec.code.length, 12);
   assert.equal(rec.locked, true);

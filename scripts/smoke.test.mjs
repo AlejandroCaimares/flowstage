@@ -328,7 +328,15 @@ test('publish --dry-run builds a deployable folder for every host; the link chec
   const store = { get: async (k) => mem.get(k) ?? null, put: async (k, v) => void mem.set(k, v), del: async (k) => void mem.delete(k), list: async (p) => [...mem.keys()].filter((k) => k.startsWith(p)) };
   const handle = createHandler(cfg);
   const call = (u, init) => handle(new Request('https://s.test' + u, init), { store, next: () => new Response('FILE') });
-  assert.equal((await call('/')).status, 401);
+  // Phase E3: the lock page answers 200 at / so link crawlers read the neutral preview tags; it carries no app content,
+  // and everything else stays 401 until the code is typed.
+  const lock = await call('/');
+  assert.equal(lock.status, 200);
+  const lockHtml = await lock.text();
+  assert.match(lockHtml, /Type the access code/);
+  assert.notEqual(lockHtml, 'FILE');
+  assert.equal((await call('/app/')).status, 401);
+  assert.equal((await call('/__fs/comments')).status, 401);
   const open = await call('/?code=abc123');
   const cookie = open.headers.get('set-cookie').split(';')[0];
   assert.equal(await (await call('/', { headers: { cookie } })).text(), 'FILE');
@@ -387,7 +395,7 @@ test('--host: guests need the access code, cannot write the project, and see eac
     assert.match(ok.headers.get('set-cookie'), /fs_key=k3y-test/);
     const g = { ...guest, Cookie: 'fs_key=k3y-test' };
     assert.equal((await fetch(base2 + '/app/', { headers: g })).status, 200);
-    assert.deepEqual(await (await fetch(base2 + '/__fs/session', { headers: g })).json(), { local: false, hosting: true, name: null });
+    assert.deepEqual(await (await fetch(base2 + '/__fs/session', { headers: g })).json(), { local: false, hosting: true, name: null, boardEditor: false }); // a view-code guest is not a board editor (E7)
     assert.equal((await fetch(base2 + '/__fs/flows', { method: 'POST', headers: g, body: '{}' })).status, 403);
     assert.equal((await fetch(base2 + '/__fs/export', { method: 'POST', headers: g, body: '{}' })).status, 403);
     // Presence fans out over the event stream.
