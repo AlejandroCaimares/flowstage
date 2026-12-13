@@ -169,7 +169,7 @@ ctx.remount = () => mountView(route());
 // ---------- present ----------
 // Present: real fullscreen when the browser allows it, and in any case a layout with none of Flowstage's chrome,
 // the device(s) scaled to fill the window. Views follow through onPresent(on) (fit, or rebuild for frame on/off).
-const PRESENTABLE = ['prototype', 'flow'];
+const PRESENTABLE = ['canvas', 'prototype', 'flow'];
 const PRESENT_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="9" rx="1.8"/><path d="M6.6 5.2v3.6L9.8 7z" fill="currentColor"/><path d="M5.5 14h5" stroke-linecap="round"/></svg>';
 ctx.present = false;
 let hud = null, hint = null, wakeT = 0, bgControl = null;

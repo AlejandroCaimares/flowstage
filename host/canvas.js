@@ -308,7 +308,7 @@ export function mountCanvas(root, ctx, route) {
     }
     previewBox(el, item);
     const fields = item.type === 'section' ? ['color', 'title', 'note']
-      : item.type === 'image' ? ['src', 'alt'] : item.type === 'shape' ? ['shape', 'fill', 'stroke', 'text'] : ['color', 'size', 'text', 'author'];
+      : item.type === 'image' ? ['src', 'alt', 'hotspots'] : item.type === 'shape' ? ['shape', 'fill', 'stroke', 'text'] : ['color', 'size', 'text', 'author'];
     const prior = painted.get(el);
     if (prior && fields.every((key) => prior[key] === item[key])) return el;
     painted.set(el, item);

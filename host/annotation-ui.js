@@ -1,3 +1,4 @@
+import { paintHotspots } from './hotspot-ui.js';
 import { esc, h, md } from './util.js';
 import { imageSize, isAssetPath } from './annotation-core.js';
 
@@ -9,6 +10,7 @@ export const isTextAnnotation = (item) => item?.type === 'sticky' || item?.type 
 export function paintAnnotation(el, item) {
   if (item.type === 'image') {
     el.replaceChildren(h('img', { src: isAssetPath(item.src) ? item.src : null, alt: item.alt, draggable: 'false' }));
+    paintHotspots(el, item);
     return;
   }
   el.dataset.tone = item.color || (item.type === 'sticky' ? 'yellow' : '');

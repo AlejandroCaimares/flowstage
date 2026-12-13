@@ -6,7 +6,7 @@ export const SECTION_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fil
 
 const SHAPE_KINDS = { rect: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond' };
 
-export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () => {}, onComponents = () => {}, onExport = null) {
+export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () => {}, onComponents = () => {}, onExport = null, onHotspot = () => {}) {
   const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((edge) =>
     h('span', { class: 'cv-section-handle', 'data-edge': edge }));
   const size = h('span', { class: 'cv-section-size', hidden: true });
@@ -27,8 +27,12 @@ export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () =>
     type: 'button', class: 'btn ghost', 'data-fs': 'board-export-' + format,
     onclick: () => onExport(current, format),
   }, 'Export as ' + format.toUpperCase())) : [];
+  const addHotspot = h('button', { type: 'button', class: 'btn ghost', 'data-fs': 'add-image-hotspot',
+    onclick: () => onHotspot(current, true) }, 'Add hotspot');
+  const manageHotspots = h('button', { type: 'button', class: 'btn ghost', 'data-fs': 'manage-image-hotspots',
+    onclick: () => onHotspot(current, false) }, 'Manage hotspots');
   let current = null;
-  const toolbar = h('div', { class: 'cv-section-tools', role: 'toolbar', 'aria-label': 'Section tools' }, kinds, sizes, swatches, noFill, fit, components, ...exports);
+  const toolbar = h('div', { class: 'cv-section-tools', role: 'toolbar', 'aria-label': 'Section tools' }, kinds, sizes, swatches, noFill, fit, components, ...exports, addHotspot, manageHotspots);
   toolbar.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
   const overlay = h('div', { class: 'cv-section-overlay', hidden: true }, handles, size, toolbar);
   const preview = h('div', { class: 'cv-section-draft', hidden: true });
@@ -42,6 +46,10 @@ export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () =>
       if (!box) return;
       current = item;
       position(overlay, box);
+      const isImage = item.type === 'image';
+      addHotspot.hidden = !isImage;
+      manageHotspots.hidden = !isImage || !item.hotspots?.length;
+      for (const button of swatches) button.hidden = isImage;
       const isText = item.type === 'text', isShape = item.type === 'shape';
       overlay.dataset.type = item.type;
       for (const handle of handles) handle.hidden = isText && !['e', 'w'].includes(handle.dataset.edge);
@@ -58,7 +66,7 @@ export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () =>
       components.hidden = item.type !== 'section';
       for (const button of exports) button.hidden = item.type !== 'section';
       fit.disabled = !hasContents;
-      toolbar.setAttribute('aria-label', { section: 'Section tools', sticky: 'Sticky tools', text: 'Text tools', shape: 'Shape tools' }[item.type]);
+      toolbar.setAttribute('aria-label', { section: 'Section tools', sticky: 'Sticky tools', text: 'Text tools', image: 'Image tools', shape: 'Shape tools' }[item.type]);
       toolbar.hidden = !!resizing;
       size.hidden = !resizing;
       if (resizing) size.textContent = isText ? `${resizing.w} px` : `${resizing.w} × ${resizing.h}`;

@@ -2125,3 +2125,19 @@ html.fs-image-export :is(.cv-pins, .cv-section-overlay, .cv-section-draft, .cv-g
 .cv-responsive-form h2 { margin: 0; }
 .cv-responsive-form fieldset { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
 .cv-responsive-form label { display: flex; align-items: center; gap: 8px; }
+
+.cv-hotspot-layer, .cv-hotspot-draw { position: absolute; inset: 0; pointer-events: none; }
+.cv-hotspot-draw { cursor: crosshair; pointer-events: auto; touch-action: none; z-index: 3; outline: 2px solid var(--accent); }
+.cv-hotspot-outline, .cv-hotspot-link { position: absolute; border-radius: 3px; }
+.cv-hotspot-outline { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); opacity: 0; }
+.cv-hotspot-draw .cv-hotspot-outline, .cv-board-object:hover .cv-hotspot-outline, .cv-board-object:focus-within .cv-hotspot-outline { opacity: 1; }
+.cv-hotspot-link { display: none; pointer-events: auto; }
+.cv-hotspot-link:is(:focus-visible, :hover) { outline: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); }
+:is(html.present, .cv-hotspot-playing) .cv-hotspot-link { display: block; }
+:is(html.present, .cv-hotspot-playing) .cv-hotspot-outline { opacity: 0; }
+.cv-hotspot-play { position: absolute; right: 8px; bottom: 8px; }
+html.present .cv-hotspot-play, html.fs-image-export :is(.cv-hotspot-play, .cv-hotspot-layer) { display: none; }
+.cv-hotspot-row { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+html.present .cv-viewport { background: var(--present-background, var(--present-bg-dark)); }
+html.present :is(.cv-section-overlay, .cv-hotspot-draw, .cv-tools, .cv-board-toolbar) { display: none; }
+html.present :is(.cv-board-object.sel, .cv-card.sel .cv-frame) { outline: none; }

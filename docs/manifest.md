@@ -530,3 +530,9 @@ Use `--preview-url https://example.com/path/` with `export` or `publish` to give
 ### Responsive sets
 
 On a Canvas screen, choose **Screen actions → Responsive set…** and select the built-in devices or enter widths from 240 to 3840 px. Each copy refers to the same manifest screen. Its board item stores `"device": "ipad-11"` or `"device": { "width": 600 }`. Undo applies to the set as one edit. Deleting its section also deletes its unlocked responsive copies.
+
+### Image hotspots
+
+Select a Canvas image and choose **Add hotspot**. Drag an area and link it to a screen, board page or web URL. **Play** and Present activate the links. Use the browser’s Back command to retrace internal links. **Manage hotspots** removes individual links. Changes are undoable.
+
+An image’s `hotspots` array uses fractional item coordinates. Each hotspot has an `id`, `label`, `x`, `y`, `w`, `h` and `target`. Targets are `{ "type": "screen", "id": "menu" }`, `{ "type": "page", "id": "main" }` (optionally `"item"` to focus an item on that page), or `{ "type": "url", "url": "https://example.com" }`.

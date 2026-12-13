@@ -1,5 +1,6 @@
 import { h } from './util.js';
-import { addAnnotations, addSection, moveSelection, removeItems, setSection, updateBoardItems } from './board-core.js';
+import { drawHotspot, hotspotDialog } from './hotspot-ui.js';
+import { addAnnotations, addSection, moveSelection, openPage, removeItems, setSection, updateBoardItems } from './board-core.js';
 import { MIN_SECTION_SIZE, moveTargets, resizeSection, sectionBounds, sectionTitle } from './section-core.js';
 import { resizeAnnotation } from './annotation-core.js';
 import { CONNECTOR_DEFAULTS, resizeShape } from './connector-core.js';
@@ -32,9 +33,31 @@ export function canvasEditor(ctx, viewport, layout) {
   let connector = null, connectorMids = new Map(), labelEdit = null; // the selected connector's id
   const conTools = connectorToolbar(viewport, (changes) => updateConnector(changes), () => editLabel());
   const editsText = (item) => isTextAnnotation(item) || item?.type === 'shape';
+  let cancelHotspot, hotspotSheet;
+  function imageHotspots(item, draw) {
+    if (!active()) return;
+    if (draw && (item.hotspots?.length || 0) >= 64) { ctx.toast('This image already has 64 hotspots.', 'error'); return; }
+    const targetPage = layout.pageId();
+    const show = (rect) => {
+      const board = layout.model();
+      const live = openPage(board, targetPage)?.items.find((i) => i.id === item.id);
+      if (!live || live.locked) return;
+      hotspotSheet = hotspotDialog({ item: live, rect, screens: ctx.manifest.screens || [], pages: board.pages, save(hotspots) {
+        const before = layout.model();
+        const current = openPage(before, targetPage)?.items.find((i) => i.id === item.id);
+        if (!current || current.locked || current.hotspots !== live.hotspots) { ctx.toast('The image changed. Try again.'); return; }
+        store.commit(before, updateBoardItems(before, [{ ...current, hotspots }], targetPage));
+      } });
+    };
+    cancelHotspot?.();
+    if (draw) {
+      const el = entries().find(([i]) => i.id === item.id)?.[1];
+      if (el) cancelHotspot = drawHotspot(el, show);
+    } else show(null);
+  }
   const overlays = sectionOverlay(viewport, (color) => updateAppearance({ color }), fitSection,
     (size) => updateAppearance({ size }), (shape) => updateAppearance({ shape }),
-    (item, anchor) => layout.components?.(item, anchor), layout.exportImage);
+    (item, anchor) => layout.components?.(item, anchor), layout.exportImage, imageHotspots);
 
   const canEdit = () => store.editable() && !ctx.present && !ctx.design?.isOpen() && !ctx.comments.isPinning();
   const active = () => canEdit() && !ctx.hand;
@@ -51,7 +74,7 @@ export function canvasEditor(ctx, viewport, layout) {
   }
   function singleResizable() {
     const entry = single();
-    return entry && (entry[0].type === 'section' || entry[0].type === 'shape' || isTextAnnotation(entry[0])) ? entry : null;
+    return entry && (entry[0].type === 'section' || entry[0].type === 'shape' || entry[0].type === 'image' || isTextAnnotation(entry[0])) ? entry : null;
   }
   function paintOverlay() {
     const entry = active() && !drawing && !placement && !rename && !edit && singleResizable();
@@ -608,6 +631,8 @@ export function canvasEditor(ctx, viewport, layout) {
     },
     unmount() {
       mounted = false;
+      cancelHotspot?.();
+      hotspotSheet?.close();
       finish(false);
       rename?.(false);
       edit?.finish(true);

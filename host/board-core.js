@@ -1,4 +1,5 @@
 // The board file and layout operations shared by the editor and CLI.
+import { validHotspots } from './hotspot-core.js';
 import { responsiveDevice, validDeviceOverride } from './responsive-core.js';
 import { moveTargets, SECTION_COLORS, sectionAt, sectionOrder } from './section-core.js';
 import { isAssetPath, TEXT_SIZES } from './annotation-core.js';
@@ -10,7 +11,7 @@ const itemFields = {
   section: ['w', 'h', 'title', 'note', 'color'],
   sticky: ['w', 'h', 'text', 'color', 'author'],
   text: ['w', 'text', 'size', 'color'],
-  image: ['w', 'h', 'src', 'alt'],
+  image: ['w', 'h', 'src', 'alt', 'hotspots'],
   shape: ['w', 'h', 'shape', 'fill', 'stroke', 'text'],
   connector: ['from', 'to', 'label', 'line', 'style', 'head'],
 };
@@ -112,6 +113,9 @@ export function checkBoard(board, screenIds) {
         if (item.text === undefined) add(where + '.text', 'expected text');
         if (!TEXT_SIZES.includes(item.size)) add(where + '.size', `expected one of ${TEXT_SIZES.join(', ')}`);
         if ('h' in item) add(where + '.h', 'text height comes from its contents');
+      }
+      if (item.hotspots !== undefined && (item.type !== 'image' || !validHotspots(item.hotspots))) {
+        add(where + '.hotspots', 'expected image hotspots with unique ids, relative rectangles and a screen, page or HTTP(S) target');
       }
       if (item.type === 'image') {
         if (!isAssetPath(item.src)) add(where + '.src', 'expected a hashed path in flowstage-assets/');
