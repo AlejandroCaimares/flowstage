@@ -94,3 +94,15 @@ test('a token-free file link without selected nodes creates a discovery task', a
   assert.match(comments[0].text, /get_metadata.*--frames.*--stack react/);
   assert.deepEqual((await read('flowstage.json')).screens, []);
 });
+
+test('stack: a new project gets React + Vite recommended but open; an existing app decides', async () => {
+  const { recommendFigmaStack } = await import('../host/figma-import-core.js');
+  assert.deepEqual(Object.keys(recommendFigmaStack()).sort(), ['locked', 'reason', 'stack']);
+  assert.equal(recommendFigmaStack().stack, 'react');
+  assert.equal(recommendFigmaStack().locked, false);
+  assert.match(recommendFigmaStack().reason, /recommended/);
+  assert.deepEqual([recommendFigmaStack({ existing: { app: { serve: 'app' } } }).stack, recommendFigmaStack({ existing: {}, detected: 'next' }).stack,
+    recommendFigmaStack({ existing: {}, detected: 'vite', framework: 'Vue' }).stack, recommendFigmaStack({ existing: {}, detected: 'vite', framework: 'React' }).stack],
+  ['html', 'next', 'vue', 'react']);
+  assert.equal(recommendFigmaStack({ existing: {}, detected: 'next' }).locked, true);
+});

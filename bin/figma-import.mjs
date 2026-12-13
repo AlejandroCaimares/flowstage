@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { applyOps, newId, readStore } from '../host/comments-core.js';
 import { BOARD_FILE, checkBoard, makeId, serializeBoard } from '../host/board-core.js';
-import { FIGMA_IMPORT_STACKS, figmaImportInput, figmaImportPlan, importFigmaFrames } from '../host/figma-import-core.js';
+import { FIGMA_IMPORT_STACKS, FIGMA_STACK_LABELS, figmaImportInput, figmaImportPlan, importFigmaFrames, recommendFigmaStack } from '../host/figma-import-core.js';
 import { detect } from './detect-core.mjs';
 import { fileReader } from './import.mjs';
 import { createFigma } from './figma.mjs';
@@ -54,6 +54,15 @@ async function writeImport(dir, output) {
   } finally { await Promise.all(staged.map((entry) => fs.unlink(entry.temp).catch(absent))); }
 }
 
+/** The recommendation for a folder, before importing (the CLI prompt and Home show it). */
+export async function figmaStackFor(into = '.') {
+  const dir = path.resolve(into);
+  const raw = await fs.readFile(path.join(dir, manifestFile), 'utf8').catch(() => null);
+  if (!raw) return recommendFigmaStack();
+  const detection = detect(fileReader(dir));
+  return recommendFigmaStack({ existing: JSON.parse(raw), detected: detection?.stack, framework: detection?.framework || '' });
+}
+
 export async function importFigmaProject({ url, frames, into = '.', stack, name, checkManifest }, { makeClient = createFigma } = {}) {
   const input = figmaImportInput(url, frames, stack);
   if (typeof into !== 'string') throw new Error('Give --into a project directory.');
@@ -71,7 +80,11 @@ export async function importFigmaProject({ url, frames, into = '.', stack, name,
       ['expo', 'compose', 'flutter'].includes(detected))) {
     throw new Error('Figma import needs a web app with a Flowstage-managed Canvas.');
   }
-  input.stack = stack || (existing?.app?.serve ? 'html' : detected === 'next' ? 'next' : /Vue/i.test(framework) ? 'vue' : input.stack);
+  const recommended = recommendFigmaStack({ existing, detected, framework });
+  if (stack && recommended.locked && stack !== recommended.stack) {
+    throw new Error(`${recommended.reason} Leave out --stack, or import into a new folder to use ${FIGMA_STACK_LABELS[stack] || stack}.`);
+  }
+  input.stack = stack || recommended.stack;
   const configuredCache = existing?.figma?.cache?.folder || '.flowstage/figma';
   await pathFor(configuredCache);
   await pathFor(path.join(configuredCache, 'images'));

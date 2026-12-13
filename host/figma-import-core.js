@@ -2,11 +2,28 @@ import { makeId } from './board-core.js';
 import { figmaFileKey, figmaNodeId, figmaUrl, figmaToDTCG, figmaVariablesFiles } from './figma-core.js';
 
 export const FIGMA_IMPORT_STACKS = ['react', 'html', 'vue', 'next'];
+export const FIGMA_STACK_LABELS = { react: 'React · Vite', html: 'HTML (no build)', vue: 'Vue · Vite', next: 'Next.js' };
+
+/**
+ * Which stack the agent should write imported frames in (owner, 2026-12-13: the user chooses; we recommend).
+ * In an existing app the app decides (`locked`); a new project gets a recommendation the user can change.
+ */
+export function recommendFigmaStack({ existing = null, detected = null, framework = '' } = {}) {
+  if (existing) {
+    if (existing.app?.serve) return { stack: 'html', locked: true, reason: 'This project is plain HTML served by Flowstage, so the frames are written as HTML.' };
+    if (detected === 'next') return { stack: 'next', locked: true, reason: 'This app uses Next.js, so the frames are written as Next.js pages.' };
+    if (/vue|nuxt/i.test(String(framework)) || /vue|nuxt/i.test(String(detected))) return { stack: 'vue', locked: true, reason: 'This app uses Vue, so the frames are written as Vue components.' };
+    return { stack: 'react', locked: true, reason: 'This app uses React, so the frames are written as React components.' };
+  }
+  return { stack: 'react', locked: false,
+    reason: 'React with Vite is recommended: Figma components and variants map cleanly to React components and props, reloads are instant, and agents write it reliably. Choose HTML for a quick throwaway, Next.js if it will grow into a Next app, or Vue if your team works in Vue.' };
+}
+
 const nodeId = (value) => /^\d+:\d+$/.test(value || '') ? value : null;
 const short = (value, fallback) => String(value || fallback).trim().slice(0, 160) || fallback;
 const frameTypes = new Set(['FRAME', 'COMPONENT', 'INSTANCE', 'COMPONENT_SET']);
 
-export function figmaImportInput(url, frames, stack = 'react') {
+export function figmaImportInput(url, frames, stack = recommendFigmaStack().stack) {
   let address;
   try { address = new URL(url); } catch {}
   if (address?.protocol !== 'https:' || !['www.figma.com', 'figma.com'].includes(address.hostname) || address.username || address.password) {

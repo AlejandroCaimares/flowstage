@@ -523,7 +523,7 @@ Use **Export as PNG** or **Export as PDF** in a board page’s Actions menu or a
 
 ### Shared link previews
 
-A shared export has one link preview. Its 1200 × 630 `preview.png` shows the project name and its cover screen, or the first screen when there is no cover. Access-code publishes show a neutral card with the logo and project name. Hash links such as `#/flow/<id>` and `#/canvas?focus=…` share the copy’s preview because the browser keeps the hash out of HTTP requests.
+A shared export has one link preview. Its 1200 × 630 `preview.png` is a branded card: the logo, the project name, the `description`, and the brand colour (`present.background` when it is a hex, else the default of a `brand` colour tweak; Flowstage's dark card otherwise). It never shows a screenshot. Access-code publishes show the same card without the description. Hash links such as `#/flow/<id>` and `#/canvas?focus=…` share the copy’s preview because the browser keeps the hash out of HTTP requests.
 
 Use `--preview-url https://example.com/path/` with `export` or `publish` to give crawlers an absolute image URL. Publish uses its saved or predictable hosting URL when available. Chrome is required to create the PNG. If Chrome is unavailable, the copy still opens and includes text metadata.
 
@@ -551,6 +551,6 @@ When two people change different items, Flowstage keeps both edits. For changes 
 
 ### Import Figma frames
 
-From Projects, choose **New from Figma…**, or run `flowstage figma import <file-url> [--frames ids] [--into dir] [--stack react|html|vue|next]`. For an existing web project, Flowstage adds a board page with the imported screens. A new project defaults to React with Vite. Its screens show **Waiting for the agent** until their source tasks are done.
+From Projects, choose **New from Figma…**, or run `flowstage figma import <file-url> [--frames ids] [--into dir] [--stack react|html|vue|next]`. For an existing web project, Flowstage adds a board page with the imported screens. You choose the stack for a new project: Flowstage recommends React with Vite and says why (Home preselects it; the CLI asks, or uses it with `--yes` or when not interactive). In an existing app the app decides, and a different `--stack` is refused. Its screens show **Waiting for the agent** until their source tasks are done.
 
 Flowstage maps prototype links to flows and, when variable reads are available, writes a DTCG token file. Each imported screen has `figmaNodeId`, `figmaFile` and `figmaImportTask`. **Compare with Figma** pairs the app screen with its reference render. The token stays with the existing server-side Figma credential store. Without a token, selected frame IDs produce Figma MCP tasks. A file link without frame IDs queues a discovery task first.

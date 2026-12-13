@@ -1914,29 +1914,6 @@ async function exportProject(dir, opts = {}) {
   const shots = pictures ? await takePictures(out, em, opts) : null;
   const preview = await writeLinkPreview(out, em, {
     protectedCopy: opts.protectedCopy, url: opts.previewUrl,
-    loadCover: async (screen) => {
-      const chrome = findChrome();
-      if (!chrome) return null;
-      const theme = em.defaults?.theme || em.themes?.[0] || 'light';
-      const prebuilt = path.join(out, '__fs', 'shots', shotName(screen.id, theme) + '.png');
-      const bytes = await fsp.readFile(prebuilt).catch(() => null);
-      if (bytes) return bytes;
-      const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'flowstage-preview-cover-'));
-      let server, shooter;
-      try {
-        server = staticServer(out);
-        const port = await listen(server, 0);
-        shooter = createShooter({ chrome, hostUrl: () => `http://localhost:${port}`, cacheDir: tmp, concurrency: 1 });
-        return await fsp.readFile(await shooter.get(screen, theme, screen.tweaks || {}));
-      } catch (error) {
-        console.warn(`Could not capture the cover for the link preview. ${error.message}`);
-        return null;
-      } finally {
-        await shooter?.stop();
-        server?.close();
-        await fsp.rm(tmp, { recursive: true, force: true });
-      }
-    },
   });
 
   let zipped = null;

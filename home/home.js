@@ -317,7 +317,8 @@ async function paintDialog() {
         <label class="field"><span>Frame IDs (optional)</span><input id="figma-frames" placeholder="12:34, 12:35"></label>
         <label class="field"><span>Project name</span><input id="figma-name" value="Figma project"></label>
         <label class="field"><span>Inside</span><select id="figma-parent">${S.folders.map((f) => `<option value="${esc(f.path)}" ${f.path === parent ? 'selected' : ''}>${esc(f.display)}</option>`).join('')}</select></label>
-        <label class="field"><span>Stack</span><select id="figma-stack"><option value="react">React · Vite</option><option value="html">HTML</option><option value="vue">Vue</option><option value="next">Next.js</option></select></label>
+        <label class="field"><span>Stack</span><select id="figma-stack"><option value="react" selected>React · Vite (recommended)</option><option value="html">HTML (no build)</option><option value="vue">Vue · Vite</option><option value="next">Next.js</option></select></label>
+        <p class="muted small">React with Vite is recommended: Figma components and variants map cleanly to React components, reloads are instant, and agents write it reliably. Choose HTML for a quick throwaway, Next.js if it will grow into a Next app, or Vue if your team works in Vue.</p>
         <p id="figma-progress" role="status"></p><p id="figma-error" class="err"></p>
         <div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="importfigma" data-fs="import-figma">Import frames</button></div>`);
       return;

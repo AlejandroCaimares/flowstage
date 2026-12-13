@@ -394,8 +394,27 @@ const projectDir = (args, i = 1) => path.resolve(args.dir || (args._[i] && fs.ex
 export async function figmaCmd(args, { c, readManifest, checkManifest, sendOps, stdin = readStdin } = {}) {
   const sub = args._[1];
   if (sub === 'import') {
-    const { importFigmaProject } = await import('./figma-import.mjs');
-    const result = await importFigmaProject({ url: args._[2], frames: args.frames, into: args.into, stack: args.stack, checkManifest });
+    const { importFigmaProject, figmaStackFor } = await import('./figma-import.mjs');
+    const { FIGMA_IMPORT_STACKS, FIGMA_STACK_LABELS } = await import('../host/figma-import-core.js');
+    let stack = args.stack;
+    if (!stack) {
+      // The user chooses; Flowstage recommends (an existing app decides for itself).
+      const rec = await figmaStackFor(args.into || '.');
+      if (rec.locked || !process.stdin.isTTY || args.yes) {
+        stack = rec.stack;
+        console.log(c.dim(`${FIGMA_STACK_LABELS[stack]}: ${rec.reason}${rec.locked ? '' : ' (pass --stack to choose another)'}`));
+      } else {
+        const { createInterface } = await import('node:readline/promises');
+        console.log(rec.reason + '\n');
+        FIGMA_IMPORT_STACKS.forEach((s, i) => console.log(`  ${i + 1}. ${FIGMA_STACK_LABELS[s]}${s === rec.stack ? c.green('  (recommended)') : ''}`));
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        const answer = (await rl.question(`Stack [${FIGMA_IMPORT_STACKS.indexOf(rec.stack) + 1}]: `)).trim();
+        rl.close();
+        stack = answer ? FIGMA_IMPORT_STACKS[Number(answer) - 1] || FIGMA_IMPORT_STACKS.find((s) => s === answer.toLowerCase()) : rec.stack;
+        if (!stack) throw new Error(`Choose 1–${FIGMA_IMPORT_STACKS.length}, or one of ${FIGMA_IMPORT_STACKS.join(', ')}.`);
+      }
+    }
+    const result = await importFigmaProject({ url: args._[2], frames: args.frames, into: args.into, stack, checkManifest });
     console.log(`${c.green('✓')} ${result.screens} frames · ${result.tasks} agent tasks · ${result.dir}`);
     for (const warning of result.warnings) console.log(c.yellow(warning));
     return;

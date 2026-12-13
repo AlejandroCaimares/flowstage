@@ -18,11 +18,14 @@ async function copy(t) {
   return dir;
 }
 
-test('shared-copy preview uses the cover, writes the correct dimensions, and escapes metadata', async (t) => {
+test('shared-copy preview is the branded card (name, description, brand colour), correct size, escaped metadata', async (t) => {
   const dir = await copy(t);
-  assert.ok(await writeLinkPreview(dir, manifest, { url: 'https://share.example/copy?code=private',
-    loadCover: (screen) => { assert.equal(screen.id, 'second'); return Buffer.from('cover'); },
-    render({ name, cover }) { assert.equal(name, manifest.name); assert.match(cover, /^data:image\/png/); return card; },
+  const branded = { ...manifest, present: { background: '#232fd1' } };
+  assert.ok(await writeLinkPreview(dir, branded, { url: 'https://share.example/copy?code=private',
+    render({ name, description, brand, cover }) {
+      assert.equal(name, manifest.name); assert.equal(description, manifest.description); assert.equal(brand, '#232fd1'); assert.equal(cover, undefined);
+      return card;
+    },
   }));
   const html = await fs.readFile(path.join(dir, 'index.html'), 'utf8');
   assert.match(html, /property="og:title" content="Example &lt;&amp;&gt;"/);
@@ -34,11 +37,10 @@ test('shared-copy preview uses the cover, writes the correct dimensions, and esc
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1200, 630]);
 });
 
-test('protected export, static unlock page, and live access gate expose only the neutral preview', async (t) => {
+test('protected export, static unlock page, and live access gate expose only the branded card, without the description', async (t) => {
   const dir = await copy(t);
   const preview = await writeLinkPreview(dir, manifest, { protectedCopy: true,
-    loadCover: () => assert.fail('protected copy loaded its cover'),
-    render({ name, cover }) { assert.equal(name, manifest.name); assert.equal(cover, null); return card; },
+    render({ name, description, cover }) { assert.equal(name, manifest.name); assert.equal(description, null); assert.equal(cover, undefined); return card; },
   });
   assert.equal(preview, true);
   assert.doesNotMatch(await fs.readFile(path.join(dir, 'index.html'), 'utf8'), /Private screen/);
@@ -60,4 +62,16 @@ test('protected export, static unlock page, and live access gate expose only the
   assert.deepEqual(Buffer.from(await png.arrayBuffer()), card);
   const blocked = await handler(new Request(base + '/app/index.html'), { next: () => assert.fail('allowed app access') });
   assert.equal(blocked.status, 401);
+});
+
+test('the card uses the brand colour with readable text, and never a screenshot', async () => {
+  const { brandCardColors, projectBrand } = await import('../bin/link-preview.mjs');
+  assert.deepEqual(brandCardColors('#232fd1'), { bg: '#232fd1', fg: '#ffffff', tile: 'rgba(255,255,255,.14)' });
+  assert.equal(brandCardColors('#f5d90a').fg, '#17171c');
+  assert.equal(brandCardColors(null).bg, '#17171c');
+  assert.equal(projectBrand({ present: { background: '#112233' } }), '#112233');
+  assert.equal(projectBrand({ present: { background: 'dark' }, tweaks: [{ key: 'brand', type: 'color', default: '#445566' }] }), '#445566');
+  assert.equal(projectBrand({}), null);
+  const { renderPreview } = await import('../bin/link-preview.mjs');
+  assert.doesNotMatch(renderPreview.toString(), /cover/);
 });
