@@ -34,7 +34,7 @@ export async function renderBoardImage(base, input, { chrome = findChrome() } = 
       await send(page, 'Page.navigate', { url: 'about:blank' });
       const nav = await send(page, 'Page.navigate', { url: `${base}/#/canvas?${query}` });
       if (nav.errorText) throw new Error(nav.errorText);
-      for (let attempt = 0; attempt < 150; attempt++) {
+      for (let attempt = 0; attempt < 400; attempt++) { // up to 40 s: a browser's first start builds its caches
         const ready = await evaluate(page, 'location.hash.includes("export-image") && !!window.__fsImageExport').catch(() => false);
         if (ready) return;
         await sleep(100);

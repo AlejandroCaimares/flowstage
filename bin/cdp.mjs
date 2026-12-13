@@ -11,7 +11,7 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * Start a headless Chromium with a throwaway profile. Resolves once its DevTools endpoint answers.
  * Returns { proc, port, profile, close() }; close() kills it and removes the profile (retrying while Chrome lets go of it).
  */
-export async function launchChrome(chrome, { size, prefix = 'flowstage-chrome-', basePort = 9300, args = [] } = {}) {
+export async function launchChrome(chrome, { size, prefix = 'flowstage-chrome-', basePort = 9300, args = [], startTimeout = 12000 } = {}) {
   const port = basePort + Math.floor(Math.random() * 500);
   const profile = await fsp.mkdtemp(path.join(os.tmpdir(), prefix));
   const proc = spawn(chrome, [
@@ -29,7 +29,7 @@ export async function launchChrome(chrome, { size, prefix = 'flowstage-chrome-',
     // Chrome's helpers can still be writing to the profile for a moment after the main process exits.
     await fsp.rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }).catch(() => {});
   };
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < Math.ceil(startTimeout / 150); i++) {
     if (proc.exitCode !== null) break;
     try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) return { proc, port, profile, close }; } catch {}
     await sleep(150);

@@ -35,7 +35,7 @@ async function confirmDownload(message) {
 }
 
 export async function setupBrowser(args, { fetcher = fetch, root = path.join(homeDir(), 'browser'),
-  platform = browserPlatform(process.platform, process.arch), confirm = confirmDownload, log = console.log } = {}) {
+  platform = browserPlatform(process.platform, process.arch), confirm = confirmDownload, log = console.log, warm = null } = {}) {
   if (args.remove) {
     await fs.rm(root, { force: true, recursive: true });
     log(`Removed the Flowstage browser from ${root}.`);
@@ -91,4 +91,24 @@ export async function setupBrowser(args, { fetcher = fetch, root = path.join(hom
   } finally {
     await fs.rm(stage, { recursive: true, force: true });
   }
+  // The first launch of a fresh shell is slow (it builds its caches); do it now, once, and prove it starts.
+  if (warm) {
+    log('Starting it once to check it works…');
+    const chrome = await warm(path.join(dest, executable));
+    log('It works.');
+    return chrome;
+  }
+}
+
+/** Launch a freshly installed shell once and load a page, so its slow first start happens here, not mid-export. */
+export async function warmBrowser(executable) {
+  const { launchChrome, firstPage, connect, sleep } = await import('./cdp.mjs');
+  const chrome = await launchChrome(executable, { size: { w: 800, h: 600 }, startTimeout: 60000 });
+  try {
+    const page = await connect((await firstPage(chrome.port)).webSocketDebuggerUrl);
+    await page.send('Page.enable');
+    await page.send('Page.navigate', { url: 'data:text/html,<p style="font:16px system-ui">Flowstage</p>' });
+    for (let i = 0; i < 100 && (await page.evaluate('document.readyState')) !== 'complete'; i++) await sleep(100);
+    page.close();
+  } finally { await chrome.close(); }
 }
