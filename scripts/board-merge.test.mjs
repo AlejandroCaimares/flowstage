@@ -104,6 +104,7 @@ test('hosted board accepts edit-code guests and refuses view-code and manifest w
   assert.equal(stale.status, 409);
   assert.deepEqual((await stale.json()).board, edit(edit(start, 'a', { x: 10 }), 'b', { y: 20 }));
   assert.equal((await post(editorA, '/__fs/tweak-defaults', {})).status, 403);
+  assert.equal((await post(editorA, '/__fs/manifest', {})).status, 403);
   assert.equal((await post(editorA, '/__fs/comments', { ops: [{ op: 'edit', id: 'another', text: 'changed' }] })).status, 403);
   assert.equal((await post({ origin: url }, '/__fs/network/edit-access', { enabled: false })).status, 200);
   assert.equal((await post(editorA, '/__fs/board', { base, changes: a })).status, 403);

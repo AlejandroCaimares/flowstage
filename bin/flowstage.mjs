@@ -596,6 +596,10 @@ async function dev(args) {
           icons: [{ src: '/flowstage.svg', sizes: 'any', type: 'image/svg+xml' }] }));
       }
       if (p === '/__fs/manifest') {
+        if (!['GET', 'HEAD'].includes(req.method)) {
+          res.writeHead(local ? 405 : 403, { Allow: 'GET, HEAD' });
+          return res.end();
+        }
         const m = await readManifest(dir).catch((e) => ({ __error: e.message }));
         if (!m.__error) {
           m.__check = checkManifest(m);
