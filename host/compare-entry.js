@@ -1,3 +1,4 @@
+import { figmaUrl } from './figma-core.js';
 import { h } from './util.js';
 import { menu } from './menu.js';
 import { compareFamily, compareHash, compareScreens } from './compare-core.js';
@@ -8,6 +9,10 @@ export function compareItems(ctx, screen, page) {
   const others = family.filter((candidate) => candidate.id !== screen.id);
   const go = (ids) => () => ctx.go(compareHash(ids, page()));
   const items = others.map((candidate) => ({ group: 'Compare with', label: candidate.title || candidate.id, value: 'cmp:' + candidate.id, run: go([screen.id, candidate.id]) }));
+  if (screen.figmaNodeId && !ctx.static) items.unshift(
+    { label: 'Compare with Figma', value: 'cmp:figma', action: true, run: go([screen.id, 'figma:' + screen.id]) },
+    { label: 'Open in Figma', value: 'open:figma', action: true,
+      run: () => { const link = figmaUrl(screen.figmaNodeId, { file: screen.figmaFile || ctx.manifest.figma?.file }); if (link) window.open(link, '_blank', 'noopener,noreferrer'); } });
   if (family.length >= 3 && family.length <= 4) items.push({ label: 'Compare all versions', action: true, value: 'cmp:all', run: go(family.map((candidate) => candidate.id)) });
   return items;
 }

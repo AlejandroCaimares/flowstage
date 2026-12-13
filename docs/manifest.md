@@ -548,3 +548,9 @@ An image’s `hotspots` array uses fractional item coordinates. Each hotspot has
 `flowstage dev --host` prints a view code and a board edit code. Share the edit link with someone who should move or edit Canvas items. In **Open on device**, **Let guests edit the board** controls this access. Turning it off revokes the current edit link. A new host session starts with a new edit code.
 
 When two people change different items, Flowstage keeps both edits. For changes to the same item, Flowstage reloads the item and reapplies compatible fields. It shows **Changed by …** for fields that the other person already changed.
+
+### Import Figma frames
+
+From Projects, choose **New from Figma…**, or run `flowstage figma import <file-url> [--frames ids] [--into dir] [--stack react|html|vue|next]`. For an existing web project, Flowstage adds a board page with the imported screens. A new project defaults to React with Vite. Its screens show **Waiting for the agent** until their source tasks are done.
+
+Flowstage maps prototype links to flows and, when variable reads are available, writes a DTCG token file. Each imported screen has `figmaNodeId`, `figmaFile` and `figmaImportTask`. **Compare with Figma** pairs the app screen with its reference render. The token stays with the existing server-side Figma credential store. Without a token, selected frame IDs produce Figma MCP tasks. A file link without frame IDs queues a discovery task first.

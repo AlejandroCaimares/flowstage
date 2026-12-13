@@ -14,6 +14,8 @@ import {
   addLocation, removeLocation, defaultLocations, scan, suggestLocations, statusOf, serverOf, coverOf, portBusy, nextPort, ensureLocationFor, discover,
   SKIP_DIRS,
 } from './projects.mjs';
+import { importFigmaProject } from './figma-import.mjs';
+import { figmaImportInput } from '../host/figma-import-core.js';
 import { importFolder, importGit } from './import.mjs';
 import { installArgs, projectCommands, runCommand } from './git-import-core.mjs';
 import { MIME, readBody, lanAddresses } from './net.mjs';
@@ -326,6 +328,24 @@ async function api(req, res, url, homePort, checkManifest) {
   if (req.method === 'GET' && parts[0] === 'discover') { const found = await discover(list, { skip: [ROOT] }); return json(res, 200, { found: found.map((f) => ({ ...f, display: tilde(f.path) })) }); }
   if (req.method !== 'POST') return json(res, 404, { error: 'Not found.' });
   switch (parts[0]) {
+    case 'import-figma': {
+      const parent = untilde(body.parent || ''), name = String(body.name || '').trim();
+      if (!insideLocations(list, parent)) return json(res, 400, { error: 'New projects go inside one of your locations.' });
+      if (badName(name)) return json(res, 400, { error: 'Use a name without / or :.' });
+      const dir = path.join(parent, name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'figma-project');
+      let created = false;
+      try {
+        figmaImportInput(body.url, body.frames, body.stack);
+        await fsp.mkdir(dir);
+        created = true;
+        const result = await importFigmaProject({ url: body.url, frames: body.frames, stack: body.stack, into: dir, name, checkManifest });
+        const project = await addProject(dir);
+        return json(res, 200, { id: project.id, ...result });
+      } catch (error) {
+        if (created) await fsp.rmdir(dir).catch(() => {});
+        return json(res, error.code === 'EEXIST' ? 409 : 400, { error: error.message });
+      }
+    }
     case 'import-git': {
       try {
         const result = await importGit(body.url, { branch: body.branch || undefined, validate: checkManifest });

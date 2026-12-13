@@ -69,7 +69,8 @@ code, .mono { font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; }
 .fempty b { color: var(--text); }
 .field { display: flex; flex-direction: column; gap: 5px; } .field span { font-size: 12px; color: var(--sub); font-weight: 600; }
 .field input, .field select { height: 34px; border-radius: 8px; border: 1px solid var(--line2); background: var(--bg); padding: 0 10px; font: inherit; color: inherit; }
-.field input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+.field textarea { resize: vertical; min-height: 72px; border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; background: var(--bg); color: inherit; font: inherit; }
+.field textarea:focus, .field input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
 .mlist { max-height: 300px; overflow-y: auto; }
 .mrow { cursor: pointer; gap: 9px !important; } .mrow.sel { background: var(--accent-bg); } .mrow .n { margin-left: auto; font-size: 11px; } .mrow svg { color: var(--sub); flex: none; }
 .btn[disabled] { opacity: .45; pointer-events: none; }

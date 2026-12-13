@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { homeDir } from './projects.mjs';
 import {
   FIGMA_API, FIGMA_DEFAULT_TOKEN_FILE, checkFigmaConfig, codeConnectLinks, decorateStories, figmaDriftTaskText,
@@ -96,16 +97,18 @@ async function readJson(file) {
   catch (e) { if (e.code === 'ENOENT') return null; throw e; }
 }
 
-async function writeJson(file, value) {
+async function writeCacheFile(file, bytes) {
   await fsp.mkdir(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  const temp = `${file}.${randomUUID()}.tmp`;
   try {
-    await fsp.writeFile(temp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    await fsp.writeFile(temp, bytes, { mode: 0o600, flag: 'wx' });
     await fsp.rename(temp, file);
   } finally {
     await fsp.rm(temp, { force: true });
   }
 }
+
+const writeJson = (file, value) => writeCacheFile(file, JSON.stringify(value, null, 2) + '\n');
 
 function retryAfter(res, attempt) {
   const raw = res.headers?.get?.('retry-after');
@@ -150,9 +153,10 @@ export function createFigma({ dir, getManifest = () => ({}), token = null, crede
     for (let attempt = 0; ; attempt++) {
       let res;
       try {
-        res = await fetchImpl(base + pathname, { method, headers: { 'X-Figma-Token': tok, Accept: 'application/json', ...headers } });
+        res = await fetchImpl(base + pathname, { method, redirect: 'error', signal: AbortSignal.timeout(30000),
+          headers: { 'X-Figma-Token': tok, Accept: 'application/json', ...headers } });
       } catch (e) {
-        return { error: `Could not reach Figma: ${e.message}` };
+        return { error: 'Could not reach the Figma API.' };
       }
       if (res.status === 429 && attempt < retries) {
         const wait = retryAfter(res, attempt);
@@ -240,16 +244,16 @@ export function createFigma({ dir, getManifest = () => ({}), token = null, crede
   }
 
   /** GET /v1/images/:key?ids=… for stories' Figma pictures; cached as files under .flowstage/figma/images. */
-  async function images(ids, { refresh = false, allowNetwork = true } = {}) {
-    const key = fileKey();
+  async function images(ids, { refresh = false, allowNetwork = true, file } = {}) {
+    const key = file ? figmaFileKey(file) : fileKey();
     const wanted = [...new Set((ids || []).filter((id) => typeof id === 'string' && /^\d+:\d+$/.test(id)))].slice(0, 50);
     const out = {};
     if (!key) return { images: out, error: 'figma.file is not set in flowstage.json.' };
     const meta = (await readJson(imagesMeta())) || {};
     const missing = [];
     for (const id of wanted) {
-      const name = meta[id]?.file;
-      if (!refresh && name && fs.existsSync(path.join(imageDir, name))) out[id] = `/__fs/figma/image/${encodeURIComponent(name)}`;
+      const name = imageName(key, id);
+      if (!refresh && imageFile(name)) out[id] = `/__fs/figma/image/${encodeURIComponent(name)}`;
       else missing.push(id);
     }
     if (!missing.length) return { images: out, stale: false };
@@ -269,22 +273,26 @@ export function createFigma({ dir, getManifest = () => ({}), token = null, crede
     const base = String(apiBase);
     const local = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(base);
     for (const [id, url] of Object.entries(body.images)) {
-      const https = /^https:\/\//i.test(String(url));
+      let remote;
+      try { remote = new URL(url); } catch { continue; }
+      const https = remote.protocol === 'https:' && !remote.username && !remote.password &&
+        (remote.hostname === 'figma.com' || remote.hostname.endsWith('.figma.com') ||
+         /^figma-alpha-api\.s3[.-][a-z0-9-]+\.amazonaws\.com$/.test(remote.hostname));
       const loopback = local && /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\//i.test(String(url));
       if (!missing.includes(id) || !(https || loopback)) continue;
       try {
         // The signed S3 URL is not api.figma.com, so it gets no token header.
-        const img = await fetchImpl(url);
+        const img = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(30000) });
         if (!img.ok) throw new Error(`picture download ${img.status}`);
         const type = img.headers?.get?.('content-type') || '';
         if (type && !/^image\//i.test(type)) throw new Error('not an image');
         const buf = Buffer.from(await img.arrayBuffer());
         if (!buf.length) throw new Error('empty picture');
         const name = imageName(key, id);
-        await fsp.writeFile(path.join(imageDir, name), buf, { mode: 0o600 });
-        meta[id] = { file: name, fetchedAt: new Date().toISOString(), nodeId: id };
+        await writeCacheFile(path.join(imageDir, name), buf);
+        meta[`${key}:${id}`] = { file: name, fetchedAt: new Date().toISOString(), nodeId: id };
         out[id] = `/__fs/figma/image/${encodeURIComponent(name)}`;
-      } catch (e) { failures.push(`${id}: ${e.message}`); }
+      } catch { failures.push(id); }
     }
     await writeJson(imagesMeta(), meta);
     log(`Cached ${Object.keys(out).length} Figma picture${Object.keys(out).length === 1 ? '' : 's'}`);
@@ -296,7 +304,7 @@ export function createFigma({ dir, getManifest = () => ({}), token = null, crede
     const leaf = path.basename(String(name || ''));
     if (!/^[\w.-]+\.(?:png|svg|jpe?g|webp)$/i.test(leaf)) return null;
     const full = path.join(imageDir, leaf);
-    return full.startsWith(imageDir + path.sep) && fs.existsSync(full) ? full : null;
+    return full.startsWith(imageDir + path.sep) && fs.lstatSync(full, { throwIfNoEntry: false })?.isFile() ? full : null;
   }
 
   function walkCode(rel = '', depth = 7, out = []) {
@@ -355,7 +363,17 @@ export function createFigma({ dir, getManifest = () => ({}), token = null, crede
     };
   }
 
-  return { variables, tokens, images, imageFile, linkMap, stories, info, cacheDir, close() {} };
+  async function importFile() {
+    const key = fileKey();
+    if (!key) throw new Error('A valid Figma file key is required.');
+    if (!tokenValue()) return null;
+    const response = await request('/v1/files/' + encodeURIComponent(key));
+    if (response.error || !response.ok) throw new Error(response.error || `Figma returned HTTP ${response.status} for this file.`);
+    const data = await response.json().catch(() => null);
+    if (!data?.document) throw new Error('Figma did not return a design document.');
+    return data;
+  }
+  return { variables, tokens, images, imageFile, linkMap, stories, info, cacheDir, importFile, close() {} };
 }
 
 // ---------- CLI ----------
@@ -373,8 +391,15 @@ const projectDir = (args, i = 1) => path.resolve(args.dir || (args._[i] && fs.ex
  * flowstage figma login|logout|status|pull|sync. The token is read from stdin, saved 0600 and never printed.
  * opts: { c, readManifest, sendOps, stdin, home } (tests pass their own folder and stdin).
  */
-export async function figmaCmd(args, { c, readManifest, sendOps, stdin = readStdin } = {}) {
+export async function figmaCmd(args, { c, readManifest, checkManifest, sendOps, stdin = readStdin } = {}) {
   const sub = args._[1];
+  if (sub === 'import') {
+    const { importFigmaProject } = await import('./figma-import.mjs');
+    const result = await importFigmaProject({ url: args._[2], frames: args.frames, into: args.into, stack: args.stack, checkManifest });
+    console.log(`${c.green('✓')} ${result.screens} frames · ${result.tasks} agent tasks · ${result.dir}`);
+    for (const warning of result.warnings) console.log(c.yellow(warning));
+    return;
+  }
   if (sub === 'login') {
     const env = process.env.FIGMA_TOKEN?.trim();
     const token = (await stdin()).trim();
@@ -441,7 +466,7 @@ export async function figmaCmd(args, { c, readManifest, sendOps, stdin = readStd
     console.log(`${c.green('✓')} Sent a task to the agent: get_variable_defs → ${output} (DTCG).`);
     return;
   }
-  throw new Error(`flowstage figma login|logout|status|pull|sync\n` +
+  throw new Error(`flowstage figma login|logout|status|pull|sync|import\n` +
     `  login    read a personal access token from stdin; save it in ~/.flowstage/credentials.json (0600)\n` +
     `  status   where the token comes from, the file, and the cache\n` +
     `  pull     read the Variables API now (or the file set in figma.tokens.file)\n` +

@@ -106,3 +106,19 @@ html[data-app-theme="dark"] .vr-dialog { color-scheme: dark; }
 .a11y-swatch { flex: none; font-size: 12px; font-weight: 600; padding: 2px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 20%, transparent); }
 .a11y-send { display: inline-flex; align-items: center; gap: 6px; }
 .a11y-send[hidden] { display: none; }
+
+.figma-import-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background-color: var(--bg);
+  background-image: linear-gradient(110deg, transparent 32%, var(--bg2) 50%, transparent 68%);
+  background-size: 250% 100%;
+  color: var(--sub);
+  animation: vr-shimmer 5s ease-in-out infinite;
+  z-index: 4;
+}
+@media (prefers-reduced-motion: reduce) {
+  .figma-import-placeholder { animation: none; }
+}

@@ -1,3 +1,4 @@
+import { paintFigmaWaiting } from './figma-import-ui.js';
 import { responsiveDevice, responsiveKey } from './responsive-core.js';
 import { openResponsiveSet } from './responsive-ui.js';
 import { captureCanvas, downloadBoardImage } from './export-image.js';
@@ -859,7 +860,10 @@ export function mountCanvas(root, ctx, route) {
     if (Array.isArray(task?.context.variants)) {
       for (const { id } of task.context.variants) tasks.set(id, task);
     }
-    for (const entry of activeCards) paintVariationCard(ctx, entry, tasks.get(entry.screen.id), model);
+    for (const entry of activeCards) {
+      paintVariationCard(ctx, entry, tasks.get(entry.screen.id), model);
+      paintFigmaWaiting(ctx, entry.screen, entry.frame);
+    }
   }
 
   function paintSignoff() {

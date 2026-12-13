@@ -303,9 +303,23 @@ async function paintDialog() {
         <button class="choice" data-go="#/init"><span class="icon-badge acc">${I.plus}</span><span><b>New project</b><span class="muted">Start one from a template (HTML or React) in a folder you pick.</span></span></button>
         <button class="choice" data-act="addfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Open a folder…</b><span class="muted">A folder with a <code>flowstage.json</code>. It gets the next free port and keeps it.</span></span></button>
         <button class="choice" data-act="importfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Import a folder…</b><span class="muted">Set up Flowstage for an existing app.</span></span></button>
+        <button class="choice" data-go="#/import-figma" data-fs="new-from-figma"><span class="icon-badge acc">${I.plus}</span><span><b>New from Figma…</b><span class="muted">Choose frames to build with the agent.</span></span></button>
         <button class="choice" data-go="#/import-git"><span class="icon-badge acc">${I.globe}</span><span><b>Import from Git…</b><span class="muted">Clone a repository and add it to Flowstage.</span></span></button>
         <button class="choice" data-go="#/addloc"><span class="icon-badge acc">${I.search}</span><span><b>Find projects in a folder</b><span class="muted">Every <code>flowstage.json</code> under it shows up, under its real folders.</span></span></button>
         <div class="acts"><button class="btn ghost" data-close>Cancel</button></div>`);
+      return;
+    }
+    case 'import-figma': {
+      if ($('#figma-url', el)) return;
+      const parent = folderOf() || S.locations[0] || '';
+      el.innerHTML = dlg(`<h3>New from Figma</h3>
+        <label class="field"><span>Figma link</span><textarea id="figma-url" rows="3" placeholder="Paste a Figma design or frame link" autofocus></textarea></label>
+        <label class="field"><span>Frame IDs (optional)</span><input id="figma-frames" placeholder="12:34, 12:35"></label>
+        <label class="field"><span>Project name</span><input id="figma-name" value="Figma project"></label>
+        <label class="field"><span>Inside</span><select id="figma-parent">${S.folders.map((f) => `<option value="${esc(f.path)}" ${f.path === parent ? 'selected' : ''}>${esc(f.display)}</option>`).join('')}</select></label>
+        <label class="field"><span>Stack</span><select id="figma-stack"><option value="react">React · Vite</option><option value="html">HTML</option><option value="vue">Vue</option><option value="next">Next.js</option></select></label>
+        <p id="figma-progress" role="status"></p><p id="figma-error" class="err"></p>
+        <div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="importfigma" data-fs="import-figma">Import frames</button></div>`);
       return;
     }
     case 'import-git': {
@@ -698,6 +712,19 @@ async function act(a, el) {
       el.disabled = true;
       try { const o = await api('init', { parent: $('#i-parent').value, name: $('#i-name').value, stack }); await refresh(); return go(`#/open/${o.id}`); }
       catch (e) { el.disabled = false; return errIn('#i-err', e); }
+    }
+    case 'importfigma': {
+      el.disabled = true;
+      $('#figma-progress').textContent = 'Reading the design…';
+      try {
+        const result = await api('import-figma', { url: $('#figma-url').value.trim(), frames: $('#figma-frames').value.trim(),
+          name: $('#figma-name').value, parent: $('#figma-parent').value, stack: $('#figma-stack').value });
+        toast(result.tasks === 1 ? 'One task is waiting for the agent.' : `${result.tasks} tasks are waiting for the agent.`);
+        await refresh();
+        return go(`#/open/${result.id}`);
+      } catch (error) { errIn('#figma-error', error); }
+      finally { el.disabled = false; const status = $('#figma-progress'); if (status) status.textContent = ''; }
+      return;
     }
     case 'importgit': {
       const url = $('#git-url').value, branch = $('#git-branch').value;

@@ -1,0 +1,36 @@
+{
+  "name": "Coffee Checkout",
+  "document": {
+    "id": "0:0",
+    "type": "DOCUMENT",
+    "children": [{
+      "id": "0:1",
+      "type": "CANVAS",
+      "name": "Ordering",
+      "children": [{
+        "id": "12:34",
+        "type": "FRAME",
+        "name": "Menu",
+        "absoluteBoundingBox": { "x": 0, "y": 0, "width": 393, "height": 852 },
+        "children": [{
+          "id": "12:50",
+          "type": "INSTANCE",
+          "name": "Order coffee",
+          "interactions": [{
+            "trigger": { "type": "ON_CLICK" },
+            "actions": [{ "type": "NODE", "destinationId": "12:35", "navigation": "NAVIGATE" }]
+          }]
+        }]
+      }, {
+        "id": "12:35",
+        "type": "FRAME",
+        "name": "Checkout",
+        "absoluteBoundingBox": { "x": 440, "y": 0, "width": 393, "height": 852 },
+        "componentPropertyDefinitions": {
+          "Density": { "type": "VARIANT", "variantOptions": ["Comfortable", "Compact"], "defaultValue": "Comfortable" }
+        },
+        "children": []
+      }]
+    }]
+  }
+}

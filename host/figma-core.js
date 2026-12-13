@@ -256,6 +256,8 @@ export function figmaToDTCG(json, { collections = null, modes = {} } = {}) {
 
 function setLeaf(root, leaf, mode, onlyMode = false) {
   const parts = leaf.path.split('.');
+  if (parts.some((part) => ['__proto__', 'constructor', 'prototype', '$extensions'].includes(part)) ||
+      (mode && ['__proto__', 'constructor', 'prototype'].includes(mode))) return;
   let node = root;
   for (const p of parts.slice(0, -1)) node = node[p] ??= {};
   const existing = node[parts.at(-1)];

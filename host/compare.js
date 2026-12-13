@@ -1,3 +1,4 @@
+import { paintFigmaWaiting, pendingFigmaScreen } from './figma-import-ui.js';
 import { h } from './util.js';
 import { createFrame, scaled } from './frame.js';
 import { compareIds, compareScreens, iterationForScreen } from './compare-core.js';
@@ -7,9 +8,11 @@ import { confirmMarkFinal } from './pages.js';
 const MODES = ['Side by side', 'Onion', 'Swipe', 'Highlight'];
 const title = (screen) => screen.title || screen.id;
 
+const figmaImage = (screen) => '__fs/figma/images?' + new URLSearchParams({ ids: screen.figmaNodeId,
+  ...(screen.figmaFile ? { file: screen.figmaFile } : {}) });
 async function picture(screen, settings, signal) {
   if (screen.figmaPicture) {
-    const response = await fetch(`__fs/figma/images?ids=${encodeURIComponent(screen.figmaNodeId)}`, { signal, cache: 'no-store' });
+    const response = await fetch(figmaImage(screen), { signal, cache: 'no-store' });
     if (!response.ok) throw new Error((await response.text()).split('\n', 1)[0].slice(0, 160));
     const data = await response.json();
     const url = data?.images?.[screen.figmaNodeId];
@@ -29,11 +32,11 @@ async function picture(screen, settings, signal) {
 function withFigmaScreens(stories) {
   return stories.flatMap((story) => story.figmaNodeId
     ? [story, { id: 'figma:' + story.id, title: `${story.title} (Figma)`, device: story.device, controls: [], figmaOf: story.id,
-      figmaNodeId: story.figmaNodeId, figmaPicture: true }] : [story]);
+      figmaNodeId: story.figmaNodeId, figmaFile: story.figmaFile, figmaPicture: true }] : [story]);
 }
 
 export function mountCompare(root, ctx, route) {
-  const screens = compareScreens([...(ctx.manifest.screens || []), ...withFigmaScreens(ctx.components.data?.stories || [])], compareIds(route.params));
+  const screens = compareScreens([...withFigmaScreens(ctx.manifest.screens || []), ...withFigmaScreens(ctx.components.data?.stories || [])], compareIds(route.params));
   const page = route.params.get('page');
   const back = h('a', { class: 'btn ghost', href: '#/canvas' + (page ? '?page=' + encodeURIComponent(page) : '') }, 'Back to Canvas');
   const header = h('header', { class: 'compare-header' }, back, h('h1', null, 'Compare'));
@@ -44,7 +47,7 @@ export function mountCompare(root, ctx, route) {
   }
 
   const device = ctx.device(screens[0].device);
-  const available = screens.length === 2 && !ctx.static;
+  const available = screens.length === 2 && !ctx.static && !screens.some((screen) => pendingFigmaScreen(ctx, screen));
   const controls = h('div', { class: 'seg compare-modes', role: 'group', 'aria-label': 'Comparison mode' });
   const setting = h('span', { class: 'compare-setting' });
   header.append(setting, controls);
@@ -60,13 +63,14 @@ export function mountCompare(root, ctx, route) {
       const label = h('div', { class: 'compare-card-label' });
       const stage = h('div', { class: 'compare-card-stage' }, box);
       side.append(h('article', { class: 'compare-card' }, label, stage));
-      fetch(`__fs/figma/images?ids=${encodeURIComponent(screen.figmaNodeId)}`, { cache: 'no-store' })
+      fetch(figmaImage(screen), { cache: 'no-store' })
         .then((r) => r.json()).then((data) => { const url = data?.images?.[screen.figmaNodeId]; if (url) img.src = url; })
         .catch(() => {});
       return { screen, label, stage, frame: null, box, figma: true };
     }
     const frame = createFrame({ device, theme: ctx.prefs.theme, chrome: !screen.controls, readyTimeout: ctx.manifest.app.readyTimeout });
     const box = scaled(frame, 0.3);
+    paintFigmaWaiting(ctx, screen, frame);
     const label = h('div', { class: 'compare-card-label' });
     const stage = h('div', { class: 'compare-card-stage' }, box);
     side.append(h('article', { class: 'compare-card' }, label, stage));

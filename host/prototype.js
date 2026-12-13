@@ -1,3 +1,4 @@
+import { paintFigmaWaiting } from './figma-import-ui.js';
 // Prototype: the live app in its device(s). States list on the left, Record to turn clicks into a flow.
 import { h, md, fitScale } from './util.js';
 import { menu } from './menu.js';
@@ -255,6 +256,7 @@ export function mountPrototype(root, ctx, route) {
     frames.forEach((f) => {
       const s = f.surface;
       const c = re ? re.controls(s.id) : {};
+      paintFigmaWaiting(ctx, screenOf(f), f);
       f.labelEl.innerHTML = '';
       f.labelEl.append(...[
         c.grip,

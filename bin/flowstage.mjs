@@ -118,6 +118,9 @@ export function checkManifest(m) {
     errs.push(...checkVariants(m.screens || []));
     const screens = new Map((m.screens || []).map((s) => [s.id, s]));
     (m.screens || []).forEach((s, i) => {
+      if (s.figmaNodeId !== undefined && (typeof s.figmaNodeId !== 'string' || !/^\d+:\d+$/.test(s.figmaNodeId))) errs.push(`screens[${i}].figmaNodeId must be a Figma node ID such as "12:34"`);
+      if (s.figmaFile !== undefined && (typeof s.figmaFile !== 'string' || !/^[A-Za-z0-9]{6,}$/.test(s.figmaFile))) errs.push(`screens[${i}].figmaFile must be a Figma file key`);
+      if (s.figmaImportTask !== undefined && (typeof s.figmaImportTask !== 'string' || !/^[a-z0-9-]{1,100}$/i.test(s.figmaImportTask) || !s.figmaNodeId)) errs.push(`screens[${i}].figmaImportTask must name a task for a Figma-linked screen`);
       if (!s.id) errs.push(`screens[${i}] has no id`);
       if (s.path == null) errs.push(`screen "${s.id}" has no path (the URL that shows this state)`);
       (s.links || []).forEach((l) => {
@@ -853,7 +856,11 @@ async function dev(args) {
       }
       if (req.method === 'GET' && p === '/__fs/figma/images') {
         const ids = String(u.searchParams.get('ids') || '').split(',').map((x) => x.trim()).filter(Boolean);
-        const r = await figma.images(ids, { refresh: local && u.searchParams.has('refresh'), allowNetwork: local });
+        const file = u.searchParams.get('file');
+        const linked = file && ids.filter((id) => (manifest.screens || []).some((screen) => screen.figmaFile === file && screen.figmaNodeId === id));
+        const canFetch = isLocalWorkspaceRequest(req, local);
+        const r = await figma.images(linked || ids, { file: linked?.length ? file : undefined,
+          refresh: canFetch && u.searchParams.has('refresh'), allowNetwork: canFetch });
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(r));
       }
@@ -2585,6 +2592,8 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       Accessibility checks per screen in headless Chrome (WCAG 2.2): text contrast (4.5:1, large text 3:1), tap
       targets under 24×24 (and under 44×44 on touch devices, as a warning), controls and links without a name, images
       without alt, fields with only a placeholder. Exits 1 on any failure. --fix-task sends one agent task per screen.
+  flowstage figma import <file-url> [--frames ids] [--into dir] [--stack react|html|vue|next]
+      Add Figma frames to a board and queue tasks to build the screens.
   flowstage figma login|logout|status|pull|sync [dir]
       Connect a Figma file (configure "figma" in flowstage.json). login reads a personal access token from stdin and
       saves it in ~/.flowstage/credentials.json (mode 0600); FIGMA_TOKEN wins. The token stays on this computer's
@@ -2649,6 +2658,6 @@ async function componentsCmdRun(a) {
   const { launchChrome, connect, firstPage } = await import('./cdp.mjs');
   return componentsCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage });
 }
-const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, 'setup-browser': setupBrowser, 'export-image': (a) => exportImageCmd(a, { readManifest }), dev, init, check, import: importCmd, trust: trustCmd, install: installCmd, screens: screensCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, a11y: a11yCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
+const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, 'setup-browser': setupBrowser, 'export-image': (a) => exportImageCmd(a, { readManifest }), dev, init, check, import: importCmd, trust: trustCmd, install: installCmd, screens: screensCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, a11y: a11yCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, checkManifest, sendOps }), 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(e.exitCode || 1); });
