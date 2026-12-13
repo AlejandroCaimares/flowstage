@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { exportImageOptions } from '../host/export-image-core.js';
+import { exportImageOptions, exportTiles, fitExportScale } from '../host/export-image-core.js';
+import { decodePng, encodePng } from './png.mjs';
 import { findChrome } from './browsers.mjs';
 import { launchChrome, connect, firstPage, sleep } from './cdp.mjs';
 import { startServer } from './video-cmd.mjs';
@@ -47,13 +48,25 @@ export async function renderBoardImage(base, input, { chrome = findChrome() } = 
     for (const [index, section] of groups.entries()) {
       if (index) await openCapture();
       const { width, height, title } = await evaluate(page, `window.__fsImageExport.prepare(${JSON.stringify(section)})`);
-      if (width * options.scale > 16384 || height * options.scale > 16384 || width * height * options.scale ** 2 > 64e6) {
-        throw new Error('The board is too large at this scale. Use a smaller scale or export a section.');
+      // A whole page is often too big for 2×: shrink to the largest scale Chrome can capture, and say so.
+      const scale = fitExportScale(width, height, options.scale);
+      if (scale == null) throw new Error('The board is too large to export as one image. Export a section instead.');
+      if (scale !== options.scale) console.warn(`${title || 'This page'} is large, so it is exported at ${scale}× instead of ${options.scale}×.`);
+      // Tile by tile: each tile is small enough for Chrome to paint completely; stitch them into one picture.
+      const W = Math.round(width * scale), H = Math.round(height * scale);
+      const pixels = Buffer.alloc(W * H * 4);
+      for (const t of exportTiles(width, height)) {
+        await send(page, 'Emulation.setDeviceMetricsOverride', { width: t.w, height: t.h, deviceScaleFactor: scale, mobile: false });
+        await evaluate(page, `window.__fsImageExport.shift(${t.x}, ${t.y})`);
+        const shot = await send(page, 'Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: t.w, height: t.h, scale: 1 } });
+        const tile = decodePng(Buffer.from(shot.data, 'base64'));
+        const ox = Math.round(t.x * scale), oy = Math.round(t.y * scale);
+        const cw = Math.min(tile.width, W - ox), ch = Math.min(tile.height, H - oy);
+        for (let row = 0; row < ch; row++) {
+          pixels.set(tile.pixels.subarray(row * tile.width * 4, (row * tile.width + cw) * 4), ((oy + row) * W + ox) * 4);
+        }
       }
-      await send(page, 'Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: options.scale, mobile: false });
-      const { data } = await send(page, 'Page.captureScreenshot', {
-        format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 },
-      });
+      const data = encodePng({ width: W, height: H, pixels }).toString('base64');
       if (options.format === 'png') return { bytes: Buffer.from(data, 'base64'), title };
       pictures.push({ data, width, height, title });
     }

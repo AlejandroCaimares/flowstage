@@ -62,3 +62,21 @@ test('barista exports a section PNG and a page PDF in light and dark', { timeout
     assert.equal(paper.match(/\/Type\s*\/Page\b/g)?.length, manifest.canvas.sections.length);
   }
 });
+
+test('a large page is exported at the largest scale Chrome can capture, not refused', async () => {
+  const { fitExportScale } = await import('../host/export-image-core.js');
+  assert.equal(fitExportScale(1000, 800, 2), 2);
+  assert.equal(fitExportScale(9000, 1000, 2), 1.66); // 25 MP budget
+  assert.equal(fitExportScale(9000, 4000, 2), 0.83); // 25 MP budget
+  assert.equal(fitExportScale(12000, 500, 2), 1.36); // 16384 px a side
+  assert.equal(fitExportScale(8000, 8000, 2), 0.62); // 25 MP
+  assert.equal(fitExportScale(100000, 100000, 2), null);
+});
+
+test('tiles cover the board exactly, edge tiles trimmed', async () => {
+  const { exportTiles } = await import('../host/export-image-core.js');
+  const tiles = exportTiles(5000, 3000, 2048);
+  assert.equal(tiles.length, 6);
+  assert.deepEqual(tiles.at(-1), { x: 4096, y: 2048, w: 904, h: 952 });
+  assert.equal(tiles.reduce((n, t) => n + t.w * t.h, 0), 5000 * 3000);
+});

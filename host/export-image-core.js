@@ -40,3 +40,23 @@ export function captureBounds(rects, padding = 24) {
   return { x, y, width: Math.ceil(Math.max(...rects.map((r) => r.x + r.width))) + padding - x,
     height: Math.ceil(Math.max(...rects.map((r) => r.y + r.height))) + padding - y };
 }
+
+// The board is captured in tiles (one big captureBeyondViewport shot lost whole screens above ~30 MP), then
+// stitched with bin/png.mjs, whose encoder takes at most 25 MP. That is the budget for one picture.
+export const EXPORT_PIXEL_BUDGET = 25e6;
+export const EXPORT_TILE = 2048;
+
+/** Tiles (CSS px) covering a width × height board, row by row. */
+export function exportTiles(width, height, tile = EXPORT_TILE) {
+  const out = [];
+  for (let y = 0; y < height; y += tile) for (let x = 0; x < width; x += tile) out.push({ x, y, w: Math.min(tile, width - x), h: Math.min(tile, height - y) });
+  return out;
+}
+
+/** The largest scale ≤ `scale` that fits the export limits (16384 px a side, 25 MP), or null below 0.25×. */
+export function fitExportScale(width, height, scale) {
+  const fit = Math.min(scale, 16384 / width, 16384 / height, Math.sqrt(EXPORT_PIXEL_BUDGET / (width * height)));
+  if (fit >= scale) return scale;
+  const rounded = Math.floor(fit * 100) / 100;
+  return rounded >= 0.25 ? rounded : null;
+}

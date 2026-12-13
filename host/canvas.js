@@ -1069,13 +1069,15 @@ export function mountCanvas(root, ctx, route) {
   paintComponentsPage(p);
   paintDocsPage(p);
   paintCodePage();
+  let exportRun = null;
   if (captureMode && !isFullPage()) {
     window.__fsImageExport = {
       groups(options) {
         if (options.page && pageId !== options.page) throw new Error('Unknown board page.');
         return capture().groups(options);
       },
-      prepare(section) { return capture().prepare(section); },
+      prepare(section) { exportRun = capture(); return exportRun.prepare(section); },
+      shift(dx, dy) { return exportRun.shift(dx, dy); },
     };
   }
   function capture() {

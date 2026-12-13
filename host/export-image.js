@@ -43,7 +43,15 @@ export function captureCanvas({ page, viewport, board, all, entries, mount, draw
       viewport.style.height = bounds.height + 'px';
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       draw(new Set(chosen.map(([item]) => item.id)));
+      this.bounds = bounds;
       return { width: bounds.width, height: bounds.height, title: items.get(section)?.title || page.name };
+    },
+    /** Tiled capture: bring the part of the board at (dx, dy) to the viewport's top-left, then wait for paint. */
+    async shift(dx, dy) {
+      const b = this.bounds;
+      board.style.transform = `translate(${-(b.x + dx)}px, ${-(b.y + dy)}px)`;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 120))));
+      return true;
     },
   };
 }
