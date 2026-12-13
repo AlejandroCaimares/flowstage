@@ -2,6 +2,7 @@
 // Every file is encrypted with a key made from the code (PBKDF2 → AES-GCM); the host holds scrambled files and a small unlock page.
 // In the visitor's browser the unlock page derives the key from the code they type, and a service worker (lock-sw.js)
 // decrypts each file as the prototype asks for it. Without the code there is nothing to read.
+import { addPreviewMeta, previewImageUrl } from './preview-meta.js';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -48,9 +49,10 @@ async function* walk(dir, base = dir) {
  * salt: keep the same one between publishes so people who unlocked it stay unlocked (same code, same key).
  * Returns { files, bytes }.
  */
-export async function lockSite(siteDir, code, { salt = newSalt(), project = 'Prototype' } = {}) {
+export async function lockSite(siteDir, code, { salt = newSalt(), project = 'Prototype', preview = false, previewUrl } = {}) {
   if (!code) throw new Error('lockSite needs a code');
   const key = deriveKey(code, salt);
+  const publicImage = preview ? await fsp.readFile(path.join(siteDir, 'preview.png')) : null;
   const names = [];
   for await (const f of walk(siteDir)) names.push(f);
   const files = {};
@@ -72,7 +74,9 @@ export async function lockSite(siteDir, code, { salt = newSalt(), project = 'Pro
   await fsp.writeFile(path.join(out, 'manifest'), seal(key, Buffer.from(JSON.stringify({ files }))));
   await fsp.writeFile(path.join(out, 'params.json'), JSON.stringify({ v: 1, salt, iter: ITERATIONS, project }));
   const page = (await fsp.readFile(path.join(HERE, 'unlock.html'), 'utf8')).replace(/__PROJECT__/g, String(project).replace(/[<>&"]/g, ''));
-  await fsp.writeFile(path.join(siteDir, 'index.html'), page);
+  const meta = { name: project, image: publicImage ? previewImageUrl(previewUrl) : null };
+  await fsp.writeFile(path.join(siteDir, 'index.html'), addPreviewMeta(page, meta));
+  if (publicImage) await fsp.writeFile(path.join(siteDir, 'preview.png'), publicImage);
   await fsp.writeFile(path.join(siteDir, 'sw.js'), await fsp.readFile(path.join(HERE, 'lock-sw.js'), 'utf8'));
   return { files: names.length, bytes };
 }

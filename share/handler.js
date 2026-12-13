@@ -10,6 +10,7 @@
 //   next   = () → the static file the request asked for
 //   room   = (request) → Response: the live room (/__fs/room, a WebSocket), where the host has one (Cloudflare)
 //   changed = () → tell the room the comments changed, so everyone reloads them now
+import { previewMeta, previewImageUrl } from './preview-meta.js';
 import { applyOps, readStore } from './comments-core.js';
 
 const enc = new TextEncoder();
@@ -50,13 +51,14 @@ export function createHandler(cfg) {
   function lockPage(url, wrong) {
     const name = String(cfg.project || 'Flowstage').replace(/[&<>"]/g, '');
     return new Response(`<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${name} · Flowstage</title>
+${previewMeta({ name: cfg.project, image: cfg.preview ? previewImageUrl(url.origin) : null })}
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#ececf0;font:15px/1.4 ui-sans-serif,-apple-system,Inter,sans-serif;color:#17171c}
 form{background:#fff;border-radius:16px;padding:28px;width:300px;box-shadow:0 0 0 1px rgba(0,0,0,.06),0 18px 48px -12px rgba(0,0,0,.25);display:flex;flex-direction:column;gap:12px}
 h1{font-size:18px;margin:0}p{margin:0;color:#6b6b76;font-size:13px}input{font:inherit;padding:10px 12px;border:1px solid #d4d4dc;border-radius:9px;letter-spacing:.08em}
 input:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px #e6efff}button{font:600 14px/1 inherit;padding:11px;border:0;border-radius:9px;background:#2563eb;color:#fff;cursor:pointer}.err{color:#b42318}</style></head>
 <body><form method="get" action="${url.pathname.replace(/"/g, '')}"><h1>${name}</h1><p>Type the access code you were given to open this prototype.</p>
 <input name="code" placeholder="Access code" autofocus autocomplete="off" required>${wrong ? '<p class="err">That code is not right.</p>' : ''}<button>Open</button></form></body></html>`,
-    { status: 401, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+    { status: cfg.preview && !wrong && ['/', '/index.html'].includes(url.pathname) ? 200 : 401, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
   }
 
   return async function handle(req, { store, next, room = null, changed = null }) {
@@ -66,6 +68,7 @@ input:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px #e6efff}butto
     const isOwner = !!owner && cfg.ownerHash && (await sha256(owner)) === cfg.ownerHash;
 
     // ---------- the access code ----------
+    if (cfg.codeHash && cfg.preview && p === '/preview.png' && ['GET', 'HEAD'].includes(req.method)) return next();
     if (cfg.codeHash && !isOwner) {
       const typed = url.searchParams.get('code');
       if (typed != null) {

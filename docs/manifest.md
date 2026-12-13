@@ -520,3 +520,9 @@ On the Tokens page, **Code ↔ Figma** lists every difference; pick *Use code* o
 ### Export Canvas images
 
 Use **Export as PNG** or **Export as PDF** in a board page’s Actions menu or a section’s toolbar. From the terminal, use `flowstage export-image [dir] [--page id] [--section id] [--format png|pdf] [--scale 2] [--theme name] [--out file]`. PNG captures the visible board or section at its board coordinates. A page PDF has a sheet for each visible section and a sheet for any items outside those sections. Screens render in Chrome at their Canvas device size.
+
+### Shared link previews
+
+A shared export has one link preview. Its 1200 × 630 `preview.png` shows the project name and its cover screen, or the first screen when there is no cover. Access-code publishes show a neutral card with the logo and project name. Hash links such as `#/flow/<id>` and `#/canvas?focus=…` share the copy’s preview because the browser keeps the hash out of HTTP requests.
+
+Use `--preview-url https://example.com/path/` with `export` or `publish` to give crawlers an absolute image URL. Publish uses its saved or predictable hosting URL when available. Chrome is required to create the PNG. If Chrome is unavailable, the copy still opens and includes text metadata.

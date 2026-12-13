@@ -90,6 +90,7 @@ async function copyDir(from, to) {
 async function writeLib(libDir, cfg) {
   await fsp.mkdir(libDir, { recursive: true });
   await fsp.copyFile(path.join(SHARE, 'handler.js'), path.join(libDir, 'handler.js'));
+  await fsp.copyFile(path.join(SHARE, 'preview-meta.js'), path.join(libDir, 'preview-meta.js'));
   await fsp.copyFile(path.join(ROOT, 'host', 'comments-core.js'), path.join(libDir, 'comments-core.js'));
   await fsp.writeFile(path.join(libDir, 'config.js'), `// Written by flowstage publish. Hashes only: the code and the owner token stay on your machine.\nexport default ${JSON.stringify(cfg, null, 2)};\n`);
 }
@@ -123,15 +124,27 @@ export async function publishCmd(args, deps) {
   await fsp.rm(path.join(work, 'site'), { recursive: true, force: true });
   await fsp.mkdir(work, { recursive: true });
   console.log(c.dim(`Exporting a copy for ${to}…`));
-  await exportProject(dir, { out: path.join(work, 'site'), app: args.app ? path.resolve(args.app) : null, pictures: args.pictures ? true : args['no-pictures'] ? false : undefined, comments: true, force: true, managed: true, live, room: to === 'cloudflare' });
+  let remote = typeof args.repo === 'string' ? args.repo : prev.repo;
+  if (!remote && ['github', 'gitlab'].includes(to)) {
+    try { remote = execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim(); } catch {}
+  }
+  const github = remote?.match(/github\.com[:/]([^/]+)\/([^/.]+)/i);
+  const anticipated = {
+    github: github && `https://${github[1].toLowerCase()}.github.io/${github[2]}/`,
+    gitlab: remote && gitlabPagesUrl(remote),
+    netlify: `https://${site}.netlify.app/`,
+    vercel: `https://${site}.vercel.app/`,
+  };
+  const previewUrl = args['preview-url'] || prev.url || anticipated[to];
+  const { preview } = await exportProject(dir, { out: path.join(work, 'site'), app: args.app ? path.resolve(args.app) : null, pictures: args.pictures ? true : args['no-pictures'] ? false : undefined, comments: true, force: true, managed: true, live, protectedCopy: !!code, previewUrl, room: to === 'cloudflare' });
 
   // The files are scrambled before they leave this computer; the same salt each time keeps people who unlocked it unlocked.
   const lockSalt = prev.lockSalt || newSalt();
   if (locked) {
-    const r = await lockSite(path.join(work, 'site'), code, { salt: lockSalt, project: m.name || site });
+    const r = await lockSite(path.join(work, 'site'), code, { salt: lockSalt, project: m.name || site, preview, previewUrl });
     console.log(c.dim(`  Locked ${r.files} files with the access code.`));
   }
-  const cfg = { project: m.name || site, site, codeHash: code ? sha(code) : null, ownerHash: sha(owner) };
+  const cfg = { project: m.name || site, site, codeHash: code ? sha(code) : null, ownerHash: sha(owner), preview };
   let url = prev.url || null;
   const save = async (extra) => { rec.sites[to] = { ...prev, ...rec.sites[to], name: site, code, owner, url, live, locked, lockSalt, at: new Date().toISOString(), ...extra }; await writePublished(dir, rec); };
 
@@ -211,8 +224,6 @@ export async function publishCmd(args, deps) {
   } else if (to === 'github') {
     const siteDir = path.join(work, 'site');
     await fsp.writeFile(path.join(siteDir, '.nojekyll'), ''); // Jekyll would hide __fs/
-    let remote = typeof args.repo === 'string' ? args.repo : prev.repo;
-    if (!remote) { try { remote = execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim(); } catch {} }
     if (!remote) throw new Error('flowstage publish --to github --open --repo <git remote url>  (a GitHub repo; the copy goes to its gh-pages branch)');
     if (args['dry-run']) { await save({}); return dry(work, c); }
     const g = (...a) => execFileSync('git', ['-C', siteDir, ...a], { stdio: ['ignore', 'pipe', 'inherit'] });
@@ -233,8 +244,6 @@ export async function publishCmd(args, deps) {
     await fsp.mkdir(repoDir, { recursive: true });
     await fsp.cp(path.join(work, 'site'), path.join(repoDir, 'public'), { recursive: true });
     await fsp.writeFile(path.join(repoDir, '.gitlab-ci.yml'), gitlabCi(BRANCH));
-    let remote = typeof args.repo === 'string' ? args.repo : prev.repo;
-    if (!remote) { try { remote = execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim(); } catch {} }
     if (!remote) throw new Error(`flowstage publish --to gitlab --open --repo <git remote url>  (a GitLab project; the copy goes to its ${BRANCH} branch)`);
     if (args['dry-run']) { await save({ repo: remote }); return dry(repoDir, c); }
     const g = (...a) => execFileSync('git', ['-C', repoDir, ...a], { stdio: ['ignore', 'pipe', 'inherit'] });

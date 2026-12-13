@@ -146,6 +146,7 @@ test('flowstage status prints and --json reports each screen and flow; comments 
 test('a published link (share/handler.js) takes a sign-off from a visitor and hands it to the owner\'s sync', async () => {
   // handler.js imports ./comments-core.js (publish copies it beside it): load it from a temp folder the same way.
   const lib = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-handler-'));
+  fs.copyFileSync(path.join(ROOT, 'share', 'preview-meta.js'), path.join(lib, 'preview-meta.js'));
   fs.copyFileSync(path.join(ROOT, 'share', 'handler.js'), path.join(lib, 'handler.js'));
   fs.copyFileSync(path.join(ROOT, 'host', 'comments-core.js'), path.join(lib, 'comments-core.js'));
   fs.writeFileSync(path.join(lib, 'package.json'), '{"type":"module"}');

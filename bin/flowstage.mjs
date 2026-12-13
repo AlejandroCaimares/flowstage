@@ -17,6 +17,7 @@ import { gitRemote, installArgs, projectCommands, runCommand, splitCommand } fro
 import { createInterface } from 'node:readline/promises';
 import { codeFiles, matchSource, readCode } from './code.mjs';
 import { directoryRules, excludedSourceName, isIgnored, relativeSourcePath, safeProjectFile } from './source-files-core.mjs';
+import { writeLinkPreview } from './link-preview.mjs';
 import { createShooter } from './shots.mjs';
 import { diffCmd } from './diff.mjs';
 import { EXTERNAL_STORYBOOK } from './external-storybooks.mjs';
@@ -1827,6 +1828,32 @@ async function exportProject(dir, opts = {}) {
   console.log(`${c.green('✓')} host ${hostFiles} files · app ${appFiles} files${entry ? ` (entry ${entry})` : ''} · ${nComments} comment${nComments === 1 ? '' : 's'}`);
 
   const shots = pictures ? await takePictures(out, em, opts) : null;
+  const preview = await writeLinkPreview(out, em, {
+    protectedCopy: opts.protectedCopy, url: opts.previewUrl,
+    loadCover: async (screen) => {
+      const chrome = findChrome();
+      if (!chrome) return null;
+      const theme = em.defaults?.theme || em.themes?.[0] || 'light';
+      const prebuilt = path.join(out, '__fs', 'shots', shotName(screen.id, theme) + '.png');
+      const bytes = await fsp.readFile(prebuilt).catch(() => null);
+      if (bytes) return bytes;
+      const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'flowstage-preview-cover-'));
+      let server, shooter;
+      try {
+        server = staticServer(out);
+        const port = await listen(server, 0);
+        shooter = createShooter({ chrome, hostUrl: () => `http://localhost:${port}`, cacheDir: tmp, concurrency: 1 });
+        return await fsp.readFile(await shooter.get(screen, theme, screen.tweaks || {}));
+      } catch (error) {
+        console.warn(`Could not capture the cover for the link preview. ${error.message}`);
+        return null;
+      } finally {
+        await shooter?.stop();
+        server?.close();
+        await fsp.rm(tmp, { recursive: true, force: true });
+      }
+    },
+  });
 
   let zipped = null;
   if (opts.zip) {
@@ -1836,12 +1863,12 @@ async function exportProject(dir, opts = {}) {
     catch (e) { throw new Error(`zip failed (${e.message.split('\n')[0]}). The folder is ready; zip it by hand.`); }
   }
 
-  return { out, zip: zipped, size: await dirSize(out), zipSize: zipped ? (await fsp.stat(zipped)).size : 0, hostFiles, appFiles, comments: nComments, pictures: shots, name: m.name || null };
+  return { out, zip: zipped, size: await dirSize(out), zipSize: zipped ? (await fsp.stat(zipped)).size : 0, hostFiles, appFiles, comments: nComments, pictures: shots, preview, name: m.name || null };
 }
 
 async function exportCmd(args) {
   const dir = path.resolve(args._[1] || '.');
-  const r = await exportProject(dir, { out: args.out, app: args.app ? path.resolve(args.app) : null, pictures: args.pictures ? true : args['no-pictures'] ? false : undefined, zip: args.zip, comments: !args['no-comments'], force: !!args.force });
+  const r = await exportProject(dir, { out: args.out, app: args.app ? path.resolve(args.app) : null, pictures: args.pictures ? true : args['no-pictures'] ? false : undefined, zip: args.zip, previewUrl: args['preview-url'], comments: !args['no-comments'], force: !!args.force });
   const { out, zip: zipped } = r;
   console.log(`\n  ${c.bold('Shared copy')}  ${out}  ${c.dim(mb(r.size))}${zipped ? `\n  ${c.bold('Zip')}          ${zipped}  ${c.dim(mb(r.zipSize))}` : ''}`);
   const shown = path.relative(process.cwd(), out);
