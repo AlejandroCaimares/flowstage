@@ -592,7 +592,7 @@ export function canvasEditor(ctx, viewport, layout) {
         const [x, y] = arrowDelta[e.key], step = e.shiftKey ? 10 : 1;
         moved(selection, x * step, y * step, layout.model());
       } else if (['Delete', 'Backspace'].includes(e.key) && selection.size) {
-        if (entries().some(([item]) => selection.has(item.id) && item.type === 'screen')) {
+        if (entries().some(([item]) => selection.has(item.id) && item.type === 'screen' && !item.device)) {
           ctx.toast('Screens come from flowstage.json. Hide it instead (layers panel).');
         }
         const before = layout.model();

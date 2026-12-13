@@ -2120,3 +2120,8 @@ html[data-app-theme="dark"] .tk-sync { color-scheme: dark; }
 
 html.fs-image-export .cv-viewport { position: fixed; inset: 0 auto auto 0; z-index: 100000; }
 html.fs-image-export :is(.cv-pins, .cv-section-overlay, .cv-section-draft, .cv-guides, .cv-marquee, .cv-title button, .cv-title .so-slot, .cv-unplaced) { visibility: hidden !important; }
+
+.cv-responsive-form { display: grid; gap: 16px; }
+.cv-responsive-form h2 { margin: 0; }
+.cv-responsive-form fieldset { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
+.cv-responsive-form label { display: flex; align-items: center; gap: 8px; }

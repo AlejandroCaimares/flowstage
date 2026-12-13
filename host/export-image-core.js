@@ -12,8 +12,7 @@ export function exportImageOptions({ page, section, format = 'png', scale = 2, t
 export function exportGroups(items, { section, format }) {
   const byId = new Map(items.map((item) => [item.id, item]));
   const visible = items.filter((item) => {
-    for (let i = item; i; i = byId.get(i.parent)) if (i.hidden) return false;
-    return true;
+    return belongsToExport(item, byId, null);
   });
   if (section && !visible.some((item) => item.id === section && item.type === 'section')) throw new Error('This section is missing or hidden.');
   if (section) return [section];
@@ -25,7 +24,9 @@ export function exportGroups(items, { section, format }) {
 
 export function belongsToExport(item, byId, section) {
   let inside = section === null || (section === '' && !item.parent && item.type !== 'section');
-  for (let i = item; i; i = byId.get(i.parent)) {
+  const visited = new Set();
+  for (let i = item; i && !visited.has(i.id); i = byId.get(i.parent)) {
+    visited.add(i.id);
     if (i.hidden) return false;
     if (i.id === section) inside = true;
   }

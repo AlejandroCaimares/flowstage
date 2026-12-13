@@ -12,11 +12,9 @@ export function chooseLiveFrames({ cards, viewport, zoom, live = new Map(), forc
 
   const active = new Set(cards.map(({ id }) => id));
   const keep = new Set(forced.filter((id) => active.has(id)).slice(0, LIVE_FRAME_LIMIT));
-  if (zoom >= LIVE_FRAME_ZOOM) {
-    for (const { id, eligible = true } of near) {
-      if (keep.size === LIVE_FRAME_LIMIT) break;
-      if (eligible) keep.add(id);
-    }
+  for (const { id, eligible = true, allowSmall = false } of near) {
+    if (keep.size === LIVE_FRAME_LIMIT) break;
+    if (eligible && (allowSmall || zoom >= LIVE_FRAME_ZOOM)) keep.add(id);
   }
 
   const visible = new Set(near.filter(({ box: b }) =>

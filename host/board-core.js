@@ -1,11 +1,12 @@
 // The board file and layout operations shared by the editor and CLI.
+import { responsiveDevice, validDeviceOverride } from './responsive-core.js';
 import { moveTargets, SECTION_COLORS, sectionAt, sectionOrder } from './section-core.js';
 import { isAssetPath, TEXT_SIZES } from './annotation-core.js';
 import { attachedTo, HEADS, LINES, LINE_STYLES, SHAPE_FILLS, SHAPES, shiftFreeEnds, validEnd } from './connector-core.js';
 export const BOARD_FILE = 'flowstage.board.json';
 
 const itemFields = {
-  screen: ['screen'],
+  screen: ['screen', 'device'],
   section: ['w', 'h', 'title', 'note', 'color'],
   sticky: ['w', 'h', 'text', 'color', 'author'],
   text: ['w', 'text', 'size', 'color'],
@@ -116,7 +117,9 @@ export function checkBoard(board, screenIds) {
         if (!isAssetPath(item.src)) add(where + '.src', 'expected a hashed path in flowstage-assets/');
         if (typeof item.alt !== 'string') add(where + '.alt', 'expected text');
       }
+      if (item.type !== 'screen' && item.device !== undefined) add(where + '.device', 'device overrides belong to screens');
       if (item.type === 'screen') {
+        if (item.device !== undefined && !validDeviceOverride(item.device)) add(where + '.device', 'expected a preset device id or { "width": 240–3840 }');
         if ('w' in item || 'h' in item) add(where, 'screen sizes come from the device');
         if (!id(item.screen)) add(where + '.screen', 'expected a screen id');
         else if (!screens.has(item.screen)) warns.push(`${BOARD_FILE} item "${item.id}" refers to missing screen "${item.screen}"`);
@@ -193,7 +196,7 @@ export function unplacedScreens(board, sizes, gap = 120) {
   const taken = new Set(board.pages.flatMap((page) => page.items.map((item) => item.id)));
   const placed = new Set(board.pages.flatMap((page) => page.items.filter((item) => item.type === 'screen').map((item) => item.screen)));
   const boxed = items.filter((item) => item.type !== 'connector');
-  let x = boxed.length ? Math.max(...boxed.map((item) => item.x + (item.type === 'screen' ? sizes.get(item.screen) || 0 : item.w))) + gap : 40;
+  let x = boxed.length ? Math.max(...boxed.map((item) => item.x + (item.type === 'screen' ? (item.device ? responsiveDevice(item.device).w : sizes.get(item.screen) || 0) : item.w))) + gap : 40;
   const y = boxed.length ? Math.min(...boxed.map((item) => item.y)) : 40;
   return [...sizes].filter(([screen]) => !placed.has(screen)).map(([screen, w]) => {
     const item = { id: makeId(taken, 's', screen), type: 'screen', screen, x: Math.round(x), y };
@@ -274,7 +277,10 @@ export function moveItems(board, items, dx, dy, pageId) {
 /** Remove items. Section members stay and lose their parent; connectors attached to a removed item go with it. */
 export function removeItems(board, ids, pageId) {
   const page = openPage(board, pageId);
-  const removed = new Set(page.items.filter((item) => ids.has(item.id) && item.type !== 'screen' && !item.locked).map((item) => item.id));
+  const removed = new Set(page.items.filter((item) => ids.has(item.id) && (item.type !== 'screen' || item.device) && !item.locked).map((item) => item.id));
+  for (const item of page.items) {
+    if (item.type === 'screen' && item.device && !item.locked && removed.has(item.parent)) removed.add(item.id);
+  }
   if (!removed.size) return board;
   const items = page.items.filter((item) => !removed.has(item.id) && !attachedTo(item, removed)).map((item) => {
     if (!removed.has(item.parent)) return item;

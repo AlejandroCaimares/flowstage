@@ -20,9 +20,9 @@ export function canvasFrames(ctx, viewport, board) {
     const activeCards = board.cards();
     const boxes = activeCards.map((c) => {
       const r = c.el.getBoundingClientRect();
-      return { id: c, box: { x: r.left, y: r.top, w: r.width, h: r.height },
+      return { id: c, allowSmall: !!c.override, box: { x: r.left, y: r.top, w: r.width, h: r.height },
         // A branch page (B5) has no pictures of its own: its cards go live (iteration pages are small).
-        eligible: board.eligible?.(c) ?? (!!ctx.appOverride || (!imageOnly && (!ctx.static || c.pictureMissing === true))) };
+        eligible: board.eligible?.(c) ?? (!!ctx.appOverride || !!c.override || (!imageOnly && (!ctx.static || c.pictureMissing === true))) };
     });
     const { keep, evict, visible, near } = chooseLiveFrames({
       cards: boxes, viewport: { x: vr.left, y: vr.top, w: vr.width, h: vr.height },
@@ -38,7 +38,7 @@ export function canvasFrames(ctx, viewport, board) {
       if (visible.has(c)) live.set(c, now);
     }
     const nearby = new Set(near);
-    if (!ctx.appOverride && board.pictures !== false) photos.request([...near, ...activeCards.filter((c) => !nearby.has(c))]);
+    if (!ctx.appOverride && board.pictures !== false) photos.request([...near, ...activeCards.filter((c) => !nearby.has(c))].filter((c) => !c.override));
   }
 
   function reveal(c) {

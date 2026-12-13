@@ -526,3 +526,7 @@ Use **Export as PNG** or **Export as PDF** in a board page’s Actions menu or a
 A shared export has one link preview. Its 1200 × 630 `preview.png` shows the project name and its cover screen, or the first screen when there is no cover. Access-code publishes show a neutral card with the logo and project name. Hash links such as `#/flow/<id>` and `#/canvas?focus=…` share the copy’s preview because the browser keeps the hash out of HTTP requests.
 
 Use `--preview-url https://example.com/path/` with `export` or `publish` to give crawlers an absolute image URL. Publish uses its saved or predictable hosting URL when available. Chrome is required to create the PNG. If Chrome is unavailable, the copy still opens and includes text metadata.
+
+### Responsive sets
+
+On a Canvas screen, choose **Screen actions → Responsive set…** and select the built-in devices or enter widths from 240 to 3840 px. Each copy refers to the same manifest screen. Its board item stores `"device": "ipad-11"` or `"device": { "width": 600 }`. Undo applies to the set as one edit. Deleting its section also deletes its unlocked responsive copies.

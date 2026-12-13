@@ -1,3 +1,5 @@
+import { responsiveDevice, responsiveKey } from './responsive-core.js';
+import { openResponsiveSet } from './responsive-ui.js';
 import { captureCanvas, downloadBoardImage } from './export-image.js';
 import { createCodeView } from './code-view.js';
 import { createComponentsView } from './components-view.js';
@@ -144,9 +146,10 @@ export function mountCanvas(root, ctx, route) {
     input.focus();
   }
 
-  function createCard(sc) {
+  let responsiveDialog;
+  function createCard(sc, override) {
     const id = sc.id;
-    const d = ctx.device(sc.device);
+    const d = override ? responsiveDevice(override) : ctx.device(sc.device);
     const f = createFrame({ device: d, theme: ctx.prefs.theme, bezel: false, interactive: false, defer: true,
       readyTimeout: m.app.readyTimeout, onEvent: (fr, msg) => {
         if (msg.event === 'ready') { resolveArrows(); ctx.comments.paint(); }
@@ -157,7 +160,7 @@ export function mountCanvas(root, ctx, route) {
     const radius = d.kind === 'desktop' ? 'var(--radius)' : f.screen.style.borderRadius;
     const pic = h('div', { class: 'cv-card-picture', 'aria-hidden': 'true', style: `border-radius:${radius}` });
     const frameBox = h('div', { class: 'cv-frame cv-virtual', style: `width:${f.outerW}px;height:${f.outerH}px` }, f.el, pic);
-    const entry = { frame: f, screen: sc, pic, frameBox };
+    const entry = { frame: f, screen: sc, pic, frameBox, override: responsiveKey(override) };
     // Pins stay above the picture and live frame and resolve against either source.
     const pins = h('div', { class: 'cv-pins', style: `left:${f.screenOffset.x}px;top:${f.screenOffset.y}px;width:${d.w}px;height:${d.h}px` },
       ctx.comments.layer({ w: d.w, h: d.h, device: d.id, key: 'card:' + id, shows: () => id,
@@ -170,6 +173,7 @@ export function mountCanvas(root, ctx, route) {
     const card = h('div', { class: 'cv-card', 'data-id': id, style: `width:${f.outerW}px` },
       h('div', { class: 'cv-title' }, h('span', { class: 'n' }, sc.number ?? String(n)), h('b', null, sc.title || sc.id),
         sc.tag ? h('span', { class: 'chip ' + (sc.tagTone || '') }, sc.tag) : null,
+        override ? h('span', { class: 'chip', 'data-fs-width': d.w }, `${d.w} px`) : null,
         h('span', { class: 'so-slot' }), // its review status (paintSignoff)
         // This screen across tweak values, side by side.
         h('button', { class: 'cv-cover cv-grid', title: 'See this screen across tweak values (state grid)', onclick: (e) => { e.stopPropagation(); ctx.go(gridHash({ screen: id })); } }, 'Grid'),
@@ -180,7 +184,15 @@ export function mountCanvas(root, ctx, route) {
             const r = await fetch('__fs/cover', { method: 'POST', body: JSON.stringify({ screen: id }) }).then((x) => x.json()).catch(() => ({}));
             ctx.toast(r.ok ? `“${sc.title || id}” is the cover now` : r.error || 'Could not set the cover', r.ok ? 'info' : 'error');
           } }, 'Set as cover')) : null,
-        variationMenu(ctx, { screen: sc, frame: f, board: model, get page() { return pageId; } }, [...compareItems(ctx, sc, () => pageId), ...a11yItems(ctx, { screen: sc, frame: f,
+        variationMenu(ctx, { screen: sc, frame: f, board: model, get page() { return pageId; } }, [
+          ...(ctx.board.editable() ? [{ value: 'responsive-set', label: 'Responsive set…', action: true, run: () => {
+            responsiveDialog = openResponsiveSet(ctx, { screen: sc, model, pageId,
+              origin: () => {
+                const b = sizeBoard();
+                return { x: Math.ceil(b.left + b.w + 100), y: Math.ceil(b.top + 48) };
+              }, focus: focusSection });
+          } }] : []),
+          ...compareItems(ctx, sc, () => pageId), ...a11yItems(ctx, { screen: sc, frame: f,
           withFrame: (fn) => withLayerFrame(card.dataset.boardId, fn, null),
           pick: (node) => withLayerFrame(card.dataset.boardId, (frame, c) => { designCard = c; return ctx.design.pickInScreen(frame, node); }, false) })])),
       frameBox,
@@ -354,9 +366,11 @@ export function mountCanvas(root, ctx, route) {
       for (const item of items) {
         let el;
         if (item.type === 'screen') {
-          const nth = counts.get(item.screen) || 0;
-          const entry = pool.get(item.screen)[nth] || createCard(byId.get(item.screen));
-          counts.set(item.screen, nth + 1);
+          const override = responsiveKey(item.device);
+          const key = JSON.stringify([item.screen, override]);
+          const nth = counts.get(key) || 0;
+          const entry = pool.get(item.screen).filter((c) => c.override === override)[nth] || createCard(byId.get(item.screen), item.device);
+          counts.set(key, nth + 1);
           el = entry.el;
           if (!item.hidden) {
             activeCards.push(entry);
@@ -1064,6 +1078,7 @@ export function mountCanvas(root, ctx, route) {
 
   return {
     unmount() {
+      responsiveDialog?.close();
       if (captureMode) { delete window.__fsImageExport; document.documentElement.classList.remove('fs-image-export'); }
       clearTimeout(branchTimer);
       ctx.appOverride = null;
