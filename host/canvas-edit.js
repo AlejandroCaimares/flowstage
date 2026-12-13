@@ -34,7 +34,7 @@ export function canvasEditor(ctx, viewport, layout) {
   const editsText = (item) => isTextAnnotation(item) || item?.type === 'shape';
   const overlays = sectionOverlay(viewport, (color) => updateAppearance({ color }), fitSection,
     (size) => updateAppearance({ size }), (shape) => updateAppearance({ shape }),
-    (item, anchor) => layout.components?.(item, anchor));
+    (item, anchor) => layout.components?.(item, anchor), layout.exportImage);
 
   const canEdit = () => store.editable() && !ctx.present && !ctx.design?.isOpen() && !ctx.comments.isPinning();
   const active = () => canEdit() && !ctx.hand;

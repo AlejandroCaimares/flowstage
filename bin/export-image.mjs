@@ -1,0 +1,111 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { exportImageOptions } from '../host/export-image-core.js';
+import { findChrome } from './browsers.mjs';
+import { launchChrome, connect, firstPage, sleep } from './cdp.mjs';
+import { startServer } from './video-cmd.mjs';
+
+async function send(page, method, params) {
+  const reply = await page.send(method, params);
+  if (reply.error) throw new Error(reply.error.message);
+  return reply.result;
+}
+
+async function evaluate(page, expression) {
+  const { result, exceptionDetails } = await send(page, 'Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description?.split('\n')[0] || exceptionDetails.text);
+  return result.value;
+}
+
+export async function renderBoardImage(base, input, { chrome = findChrome() } = {}) {
+  const options = exportImageOptions(input);
+  if (!chrome) throw new Error('No Chrome found. Run flowstage setup-browser or set CHROME_PATH.');
+  const browser = await launchChrome(chrome, { prefix: 'flowstage-export-image-' });
+  let page;
+  try {
+    page = await connect((await firstPage(browser.port)).webSocketDebuggerUrl);
+    await send(page, 'Page.enable');
+    await send(page, 'Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: options.scale, mobile: false });
+    const query = new URLSearchParams({ 'export-image': '1' });
+    for (const key of ['page', 'section', 'theme']) if (options[key]) query.set(key, options[key]);
+    async function openCapture() {
+      await send(page, 'Page.navigate', { url: 'about:blank' });
+      const nav = await send(page, 'Page.navigate', { url: `${base}/#/canvas?${query}` });
+      if (nav.errorText) throw new Error(nav.errorText);
+      for (let attempt = 0; attempt < 150; attempt++) {
+        const ready = await evaluate(page, 'location.hash.includes("export-image") && !!window.__fsImageExport').catch(() => false);
+        if (ready) return;
+        await sleep(100);
+      }
+      throw new Error('The Canvas did not load. Choose a board page in a Flowstage-managed Canvas.');
+    }
+
+    await openCapture();
+    const groups = await evaluate(page, `window.__fsImageExport.groups(${JSON.stringify(options)})`);
+    const pictures = [];
+    for (const [index, section] of groups.entries()) {
+      if (index) await openCapture();
+      const { width, height, title } = await evaluate(page, `window.__fsImageExport.prepare(${JSON.stringify(section)})`);
+      if (width * options.scale > 16384 || height * options.scale > 16384 || width * height * options.scale ** 2 > 64e6) {
+        throw new Error('The board is too large at this scale. Use a smaller scale or export a section.');
+      }
+      await send(page, 'Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: options.scale, mobile: false });
+      const { data } = await send(page, 'Page.captureScreenshot', {
+        format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width, height, scale: 1 },
+      });
+      if (options.format === 'png') return { bytes: Buffer.from(data, 'base64'), title };
+      pictures.push({ data, width, height, title });
+    }
+    // Print the settled board captures so embedded app frames print exactly as they appear on Canvas.
+    await send(page, 'Page.navigate', { url: 'about:blank' });
+    await evaluate(page, `document.open(); document.write('<!doctype html><meta charset="utf-8"><style>body{margin:0}img{display:block}section{break-after:page}section:last-child{break-after:auto}</style>'); document.close(); true`);
+    for (const [index, picture] of pictures.entries()) {
+      const { data, width, height } = picture;
+      const fit = Math.min(1, 18000 / Math.max(width, height));
+      const w = Math.floor(width * fit), h = Math.floor(height * fit);
+      await evaluate(page, `(async () => {
+        const name = 'board${index}';
+        const section = document.createElement('section');
+        section.style.page = name;
+        const style = document.createElement('style');
+        style.textContent = '@page ' + name + ' { size: ${w}px ${h}px; margin: 0 }';
+        document.head.append(style);
+        const img = document.createElement('img');
+        img.width = ${w}; img.height = ${h};
+        img.src = 'data:image/png;base64,${data}';
+        section.append(img);
+        document.body.append(section);
+        await img.decode();
+      })()`);
+    }
+    const { data } = await send(page, 'Page.printToPDF', { preferCSSPageSize: true, printBackground: true });
+    return { bytes: Buffer.from(data, 'base64'), title: pictures.length === 1 ? pictures[0].title : options.page };
+  } finally {
+    page?.close();
+    await browser.close();
+  }
+}
+
+export const boardImageName = (title, format) => (title || 'board').replace(/[^a-z0-9_-]+/gi, '-').slice(0, 100) + '.' + format;
+
+export async function exportImageCmd(args, { readManifest }) {
+  const dir = path.resolve(args._[1] || '.');
+  const options = exportImageOptions(args);
+  const manifest = await readManifest(dir);
+  if (manifest.canvas?.render === 'app') throw new Error('This Canvas is owned by the app.');
+  if (options.theme && !(manifest.themes || ['light', 'dark']).includes(options.theme)) throw new Error('Unknown theme.');
+  const chrome = findChrome();
+  if (!chrome) throw new Error('No Chrome found. Run flowstage setup-browser or set CHROME_PATH.');
+  const server = await startServer(dir);
+  try {
+    const image = await renderBoardImage(server.url, options, { chrome });
+    const out = path.resolve(args.out || boardImageName(image.title, options.format));
+    const temp = out + '.' + crypto.randomUUID() + '.tmp';
+    try {
+      await fs.writeFile(temp, image.bytes, { flag: 'wx' });
+      await fs.rename(temp, out);
+    } finally { await fs.unlink(temp).catch(() => {}); }
+    console.log(out);
+  } finally { await server.stop(); }
+}

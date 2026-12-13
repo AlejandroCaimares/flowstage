@@ -6,7 +6,7 @@ export const SECTION_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fil
 
 const SHAPE_KINDS = { rect: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond' };
 
-export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () => {}, onComponents = () => {}) {
+export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () => {}, onComponents = () => {}, onExport = null) {
   const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map((edge) =>
     h('span', { class: 'cv-section-handle', 'data-edge': edge }));
   const size = h('span', { class: 'cv-section-size', hidden: true });
@@ -23,8 +23,12 @@ export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () =>
   const noFill = h('button', { type: 'button', class: 'btn ghost cv-shape-nofill', 'aria-label': 'No fill', title: 'No fill', onclick: () => onColor('none') }, 'No fill');
   const components = h('button', { type: 'button', class: 'btn ghost cv-section-components', 'data-fs': 'board-components',
     title: 'Components used by this section’s screens', onclick: () => onComponents(current, components) }, 'Components');
+  const exports = onExport ? ['png', 'pdf'].map((format) => h('button', {
+    type: 'button', class: 'btn ghost', 'data-fs': 'board-export-' + format,
+    onclick: () => onExport(current, format),
+  }, 'Export as ' + format.toUpperCase())) : [];
   let current = null;
-  const toolbar = h('div', { class: 'cv-section-tools', role: 'toolbar', 'aria-label': 'Section tools' }, kinds, sizes, swatches, noFill, fit, components);
+  const toolbar = h('div', { class: 'cv-section-tools', role: 'toolbar', 'aria-label': 'Section tools' }, kinds, sizes, swatches, noFill, fit, components, ...exports);
   toolbar.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
   const overlay = h('div', { class: 'cv-section-overlay', hidden: true }, handles, size, toolbar);
   const preview = h('div', { class: 'cv-section-draft', hidden: true });
@@ -52,6 +56,7 @@ export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () =>
       });
       fit.hidden = item.type !== 'section';
       components.hidden = item.type !== 'section';
+      for (const button of exports) button.hidden = item.type !== 'section';
       fit.disabled = !hasContents;
       toolbar.setAttribute('aria-label', { section: 'Section tools', sticky: 'Sticky tools', text: 'Text tools', shape: 'Shape tools' }[item.type]);
       toolbar.hidden = !!resizing;

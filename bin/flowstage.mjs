@@ -34,6 +34,8 @@ import { shotName } from '../host/canvas-pictures.js';
 import { LIVE_FRAME_LIMIT } from '../host/live-frames-core.js';
 import { launchChrome, firstPage, connect } from './cdp.mjs';
 import { videoCmd } from './video-cmd.mjs';
+import { exportImageCmd, renderBoardImage, boardImageName } from './export-image.mjs';
+import { exportImageOptions } from '../host/export-image-core.js';
 import { setupBrowser } from './setup-browser.mjs';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
 import { publishCmd, unpublishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
@@ -578,6 +580,22 @@ async function dev(args) {
         return res.end(JSON.stringify(result));
       }
       if (p.startsWith('/' + BOARD_ASSETS + '/')) return await serveBoardAsset(res, dir, p.slice(1));
+      if (p === '/__fs/export-image' && req.method === 'POST') {
+        const reply = (status, error) => { res.writeHead(status, { 'Content-Type': MIME['.json'] }); res.end(JSON.stringify({ error })); };
+        if (!isLocalWorkspaceRequest(req, local)) return reply(403, 'Only the person hosting can export images.');
+        if (manifest.canvas?.render === 'app') return reply(400, 'This Canvas is owned by the app.');
+        let options;
+        try {
+          options = exportImageOptions(JSON.parse(await readBody(req, 4096)));
+          if (options.theme && !(manifest.themes || ['light', 'dark']).includes(options.theme)) throw new Error('Unknown theme.');
+        } catch (error) { return reply(400, error.message); }
+        try {
+          const image = await renderBoardImage(`http://localhost:${port}`, options);
+          res.writeHead(200, { 'Content-Type': options.format === 'png' ? 'image/png' : 'application/pdf',
+            'Content-Disposition': `attachment; filename="${boardImageName(image.title || options.page, options.format)}"`, 'Cache-Control': 'no-store' });
+          return res.end(image.bytes);
+        } catch (error) { return reply(500, error.message); }
+      }
       if (p === '/__fs/board' && ['GET', 'POST'].includes(req.method)) {
         let result;
         if (req.method === 'GET') result = { status: 200, ...readBoard(dir, screenIds(manifest)) };
@@ -2442,6 +2460,8 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       On macOS, an interactive install offers to add Flowstage to the Dock. --dock opts in for scripted installs.
   flowstage where · flowstage --version
       The folder this Flowstage runs from (docs/manifest.md, examples/ are in it) · its version.
+  flowstage export-image [dir] [--page id] [--section id] [--format png|pdf] [--scale 2] [--theme name] [--out file]
+      Export a Canvas page or section as an image or PDF.
   flowstage setup-browser [--yes] [--channel stable] | --remove
       Install or remove the managed Chrome headless shell for screenshots and video.
   flowstage shot [#/canvas | #/flow/<id>?step=3 | url] [--out file.png] [--size 1600x1000] [--wait 5000] [--clicks x,y;x,y] [--hover selector] [--eval js]
@@ -2525,6 +2545,6 @@ async function componentsCmdRun(a) {
   const { launchChrome, connect, firstPage } = await import('./cdp.mjs');
   return componentsCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage });
 }
-const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, 'setup-browser': setupBrowser, dev, init, check, import: importCmd, trust: trustCmd, install: installCmd, screens: screensCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, a11y: a11yCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
+const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, 'setup-browser': setupBrowser, 'export-image': (a) => exportImageCmd(a, { readManifest }), dev, init, check, import: importCmd, trust: trustCmd, install: installCmd, screens: screensCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, a11y: a11yCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, sendOps }), 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(e.exitCode || 1); });

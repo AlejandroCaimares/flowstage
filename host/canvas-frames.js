@@ -4,6 +4,7 @@ import { debounce } from './util.js';
 
 export function canvasFrames(ctx, viewport, board) {
   const live = new Map();
+  let capturing = false;
   const imageOnly = ctx.manifest.canvas?.render === 'image';
   let frameUpdate = 0, disposed = false;
   function mountVisible() {
@@ -14,7 +15,7 @@ export function canvasFrames(ctx, viewport, board) {
   }
 
   function reconcileFrames() {
-    if (disposed || !viewport.clientWidth || !viewport.clientHeight) return;
+    if (capturing || disposed || !viewport.clientWidth || !viewport.clientHeight) return;
     const vr = viewport.getBoundingClientRect();
     const activeCards = board.cards();
     const boxes = activeCards.map((c) => {
@@ -57,7 +58,7 @@ export function canvasFrames(ctx, viewport, board) {
       ctx.env(f.device, { ...f.envExtra, tweaks: { ...ctx.prefs.tweaks, ...(sc.tweaks || {}) } }));
     const iframe = f.iframe;
     board.onLoad?.(c);
-    ready.then((bridged) => {
+    return ready.then((bridged) => {
       if (!live.has(c) || f.iframe !== iframe || (!bridged && !f.loaded)) return;
       board.onLoad?.(c);
       if (!bridged || !(board.waitForPaint ?? ctx.manifest.app.waitForPaint) || f.painted) reveal(c);
@@ -81,6 +82,23 @@ export function canvasFrames(ctx, viewport, board) {
   }, board.pictureArgs);
 
   return {
+    async capture(cards) {
+      capturing = true;
+      for (const c of live.keys()) unload(c);
+      await Promise.all(cards.map(async (c) => {
+        live.set(c, performance.now());
+        let timer;
+        try {
+          await Promise.race([loadLive(c), new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`Could not render ${c.screen.title || c.screen.id}.`)), 15000);
+          })]);
+        } finally { clearTimeout(timer); }
+        const settled = () => c.frame.loaded && (!ctx.manifest.app.waitForPaint || !c.frame.bridge || c.frame.painted);
+        const until = performance.now() + 5000;
+        while (!settled() && performance.now() < until) await new Promise((r) => setTimeout(r, 40));
+        if (!settled()) throw new Error(`Could not render ${c.screen.title || c.screen.id}.`);
+      }));
+    },
     schedule: mountVisible, invalidatePicture(c) { photos.invalidateCard(c); mountVisible(); }, refresh(c) { if (live.has(c)) loadLive(c); }, reconcile: reconcileFrames, reveal, unload, epoch: photos.epoch,
     reload(cards) {
       photos.invalidate();

@@ -2117,3 +2117,6 @@ html[data-app-theme="dark"] .tk-sync { color-scheme: dark; }
 .fs-syntax-string { color: var(--ok); }
 .fs-syntax-tag, .fs-syntax-keyword { color: var(--accent); }
 .fs-jump-source { margin: 0 12px 8px; }
+
+html.fs-image-export .cv-viewport { position: fixed; inset: 0 auto auto 0; z-index: 100000; }
+html.fs-image-export :is(.cv-pins, .cv-section-overlay, .cv-section-draft, .cv-guides, .cv-marquee, .cv-title button, .cv-title .so-slot, .cv-unplaced) { visibility: hidden !important; }

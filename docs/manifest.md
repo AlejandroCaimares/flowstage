@@ -516,3 +516,7 @@ Which MCP server the agent should use when the owner sends a sync between code a
 - `storybook`: `"storybook"` or `false`.
 
 On the Tokens page, **Code ↔ Figma** lists every difference; pick *Use code* or *Use Figma* per token and theme (or for all at once), then **Send to agent**. Figma-side changes name the chosen MCP's tools; code-side changes edit the token files.
+
+### Export Canvas images
+
+Use **Export as PNG** or **Export as PDF** in a board page’s Actions menu or a section’s toolbar. From the terminal, use `flowstage export-image [dir] [--page id] [--section id] [--format png|pdf] [--scale 2] [--theme name] [--out file]`. PNG captures the visible board or section at its board coordinates. A page PDF has a sheet for each visible section and a sheet for any items outside those sections. Screens render in Chrome at their Canvas device size.

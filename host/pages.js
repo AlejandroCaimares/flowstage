@@ -1,3 +1,4 @@
+import { downloadBoardImage, imageExportActions } from './export-image.js';
 import { openFindScreens } from './find-screens.js';
 import { h } from './util.js';
 import { confirmVariationCancellation } from './variations.js';
@@ -142,6 +143,9 @@ export function createPages(ctx, opts) {
   function pageActions(board, page, button, at) {
     const actions = [];
     const add = (label, run) => actions.push({ value: actions.length, action: true, label, run });
+    if (!ctx.static && !ctx.guest && (page.kind ?? 'board') === 'board') {
+      actions.push(...imageExportActions((format) => downloadBoardImage(ctx, { page: page.id, format })));
+    }
     add('Rename', () => rename(page, button));
     add('Duplicate', () => {
       const before = opts.model();

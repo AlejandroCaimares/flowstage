@@ -1,3 +1,4 @@
+import { captureCanvas, downloadBoardImage } from './export-image.js';
 import { createCodeView } from './code-view.js';
 import { createComponentsView } from './components-view.js';
 import { createDocsView } from './docs-view.js';
@@ -28,7 +29,8 @@ export function mountCanvas(root, ctx, route) {
   const m = ctx.manifest;
   const cfg = m.canvas || {};
   if (cfg.render === 'app' && cfg.path && !route.params.has('code')) return mountAppBoard(root, ctx, route);
-  setTimeout(() => void maybeOpenFindScreens(ctx), 600); // once, right after `flowstage import`
+  const captureMode = route.params.has('export-image');
+  if (!captureMode) setTimeout(() => void maybeOpenFindScreens(ctx), 600); // once, right after `flowstage import`
   const screens = m.screens || [];
   const byId = new Map(screens.map((s) => [s.id, s]));
   function pageFor(data, params) {
@@ -72,7 +74,7 @@ export function mountCanvas(root, ctx, route) {
   let designCard = null;
   const treeFrames = new Set();
   const frames = canvasFrames(ctx, viewport, {
-    cards: () => isComponents() ? [] : activeCards, zoom: () => z,
+    cards: () => isComponents() || captureMode ? [] : activeCards, zoom: () => z,
     forced() {
       const ids = editor.selectionRaw();
       const preferred = ctx.design?.isOpen() && (designCard
@@ -416,10 +418,10 @@ export function mountCanvas(root, ctx, route) {
     if (!entry || entry[0].hidden) return null;
     return rel(entry[1]);
   }
-  function redrawConnectors() {
+  function redrawConnectors(ids = null) {
     conLayer.setAttribute('width', board.offsetWidth || 1);
     conLayer.setAttribute('height', board.offsetHeight || 1);
-    const mids = drawConnectors(conLayer, connectors, liveBox, editor?.connectorSelected());
+    const mids = drawConnectors(conLayer, connectors, ids ? (id) => ids.has(id) ? liveBox(id) : null : liveBox, editor?.connectorSelected());
     editor?.paintConnectorTools(mids);
   }
 
@@ -483,6 +485,7 @@ export function mountCanvas(root, ctx, route) {
     previewBox, annotationDraft,
     connectors: () => connectors,
     liveBox,
+    exportImage: !ctx.static && !ctx.guest ? (item, format) => downloadBoardImage(ctx, { page: pageId, section: item.id, format }) : null,
     components: (item, anchor) => sectionComponents(item, anchor),
     redrawConnectors: () => redrawConnectors(),
     previewConnector: (from, to) => previewConnector(conLayer, from, to),
@@ -1003,6 +1006,7 @@ export function mountCanvas(root, ctx, route) {
   paintSignoff();
   if (!savedLayout) layoutAuto();
   requestAnimationFrame(() => {
+    if (captureMode) return;
     if (p.has('section')) focusSection(p.get('section'));
     else if (p.has('focus')) focus(p.get('focus'));
     else if (p.has('item')) focusItem(p.get('item'));
@@ -1022,11 +1026,37 @@ export function mountCanvas(root, ctx, route) {
   for (const list of pool.values()) for (const c of list) ro.observe(c.el);
 
   refreshBranches();
-  pollBranches();
+  if (!captureMode) pollBranches();
   paintTokensPage(p);
   paintComponentsPage(p);
   paintDocsPage(p);
   paintCodePage();
+  if (captureMode && !isFullPage()) {
+    window.__fsImageExport = {
+      groups(options) {
+        if (options.page && pageId !== options.page) throw new Error('Unknown board page.');
+        return capture().groups(options);
+      },
+      prepare(section) { return capture().prepare(section); },
+    };
+  }
+  function capture() {
+    const page = pageOf(model());
+    const layoutEntries = savedLayout ? entries : [
+      ...entries,
+      ...page.items.filter((item) => item.type === 'section').map((item, i) => [item, legacy.children[i]]),
+    ];
+    return captureCanvas({
+      page, viewport, board, entries: layoutEntries, all: [...new Map([...page.items, ...layoutEntries.map(([item]) => item)].map((item) => [item.id, item])).values()],
+      resetZoom() { z = 1; board.style.setProperty('--cv-z', '1'); board.style.transform = 'none'; },
+      mount: (ids) => frames.capture(activeCards.filter((entry) => ids.has(entry.el.dataset.boardId))),
+      draw(ids) {
+        for (const [id, c] of cards) if (!ids.has(c.el.dataset.boardId)) cards.delete(id);
+        drawArrows();
+        redrawConnectors(ids);
+      },
+    });
+  }
   const reloadAll = () => {
     resolved.clear();
     frames.reload([...pool.values()].flat());
@@ -1034,6 +1064,7 @@ export function mountCanvas(root, ctx, route) {
 
   return {
     unmount() {
+      if (captureMode) { delete window.__fsImageExport; document.documentElement.classList.remove('fs-image-export'); }
       clearTimeout(branchTimer);
       ctx.appOverride = null;
       tokensView?.close();
