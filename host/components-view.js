@@ -2,6 +2,7 @@ import { canvasFrames } from './canvas-frames.js';
 import { newId } from './comments-core.js';
 import { canSetStoryArg, COMPONENT_BRIDGE, formatStoryArgChange, groupStories, preparedStory, storyArgsTaskText } from './components-core.js';
 import { compareHash } from './compare-core.js';
+import { openLibraryConnect, openStorybookConnect, uploadFiles } from './connect-view.js';
 import { createFrame } from './frame.js';
 import { gridHash } from './grid-core.js';
 import { SOURCE_ICONS, emptyState } from './empty-state.js';
@@ -324,6 +325,8 @@ export function createComponentsView(ctx, { pageId }) {
     c.context.request === 'gallery' && c.anchor.page === pageId() && !c.resolved);
   const screensTask = () => ctx.comments?.all?.().findLast((c) => c.context?.kind === 'components' &&
     c.context.request === 'from-screens' && c.anchor.page === pageId() && !c.resolved);
+  const filesTask = () => ctx.comments?.all?.().findLast((c) => c.context?.kind === 'components' &&
+    c.context.request === 'from-files' && c.anchor.page === pageId() && !c.resolved);
   const projectScreens = () => (ctx.manifest.screens || []).filter((s) => !s.external);
   /** One task: pull reusable components out of the screens already built. */
   async function addFromScreensTask() {
@@ -350,16 +353,47 @@ export function createComponentsView(ctx, { pageId }) {
       return true;
     } });
   }
+  function connectLibrary() {
+    openLibraryConnect({ onConnected: async (r) => {
+      await load(true);
+      ctx.toast(`Connected to ${r?.system?.name || 'the design system'}${r?.copied?.length ? ` · ${r.copied.length} files copied` : ''}`);
+    } });
+  }
+  function connectStorybook() {
+    openStorybookConnect({ onConnected: async () => {
+      await load(true);
+      ctx.toast('Storybook connected');
+    } });
+  }
+  /** Uploaded component source or a Markdown brief: save it, then one task to wire it into the app and a gallery. */
+  async function addComponentFiles() {
+    const r = await uploadFiles({ accept: '.ts,.tsx,.js,.jsx,.md,text/markdown', endpoint: '__fs/components/upload' });
+    if (!r) return;
+    if (r.error) { ctx.toast(r.error, 'error'); return; }
+    const author = ctx.comments?.author?.() || null, at = new Date().toISOString();
+    if (ctx.comments) {
+      const c = { id: newId(), anchor: { view: 'components', page: pageId() }, author, created: at,
+        context: { kind: 'components', request: 'from-files', files: r.files }, task: { to: 'agent' },
+        text: `Add the uploaded component files (${r.files.join(', ')}) to the app and a components gallery. Put the code into the app’s own component structure, make each component open by name in a gallery route, set components.gallery and components.names in flowstage.json, load the Flowstage bridge, and run flowstage check.` };
+      const ok = await ctx.comments.apply([{ op: 'add', comment: c }, { op: 'send', id: c.id, to: 'agent', by: author, at }]);
+      if (!ok) ctx.toast('Files saved, but the component task could not be sent.', 'error');
+      else ctx.comments.sentToast?.(1, `Component task sent: ${r.files.length} file${r.files.length === 1 ? '' : 's'}`, ctx.mp?.listening?.() || []);
+    }
+    await load(true);
+  }
   function paintEmpty() {
     if (ctx.static && !data?.source) {
       main.replaceChildren(h('div', { class: 'tk-empty' }, h('h2', null, 'Open the project to view components'),
         h('p', null, 'The live Flowstage workspace can load Storybook or an app gallery.')));
       return;
     }
-    const task = galleryTask(), fromScreens = screensTask(), canAsk = canRequestGallery();
+    const task = galleryTask(), fromScreens = screensTask(), fileTask = filesTask(), canAsk = canRequestGallery();
     const screens = projectScreens(), sources = data?.sources || [], src = data?.source;
     const openTask = (c) => (e) => ctx.comments.openThread(c.id, e.currentTarget);
     const actions = [
+      fileTask
+        ? { icon: SOURCE_ICONS.files, pending: true, label: 'Adding component files', detail: fileTask.context?.files?.join(', ') || 'Waiting for the agent.', onclick: openTask(fileTask) }
+        : { icon: SOURCE_ICONS.files, label: 'Add component files', detail: 'Pick .tsx, .ts, .js, .jsx or a Markdown brief; the agent wires it in.', onclick: addComponentFiles },
       screens.length
         ? { icon: SOURCE_ICONS.screens, primary: !fromScreens, pending: !!fromScreens,
           label: fromScreens ? 'Waiting for the agent' : 'Make components from the screens',
@@ -370,11 +404,11 @@ export function createComponentsView(ctx, { pageId }) {
         ? (task ? { icon: SOURCE_ICONS.gallery, pending: true, label: task.task?.status === 'done' ? 'Gallery task complete' : 'Waiting for the agent', detail: 'The gallery task is in your Comments panel.', onclick: openTask(task) }
           : { icon: SOURCE_ICONS.gallery, label: 'Add a components gallery route', detail: 'A route where each component opens by name.', onclick: addGalleryTask })
         : null,
-      { icon: SOURCE_ICONS.storybook, label: 'Storybook', detail: src === 'storybook' ? 'No stories found in the Storybook index.' : 'Set components.storybook in flowstage.json to a build folder or URL.', disabled: src !== 'storybook' },
+      { icon: SOURCE_ICONS.storybook, label: src === 'storybook' ? 'Storybook' : 'Connect Storybook', detail: src === 'storybook' ? 'No stories found in the Storybook index.' : 'Paste a Storybook URL or a build folder.', onclick: connectStorybook },
       { icon: SOURCE_ICONS.library, label: sources.length ? 'External sources' : 'External Storybooks', detail: sources.length ? `${sources.length} connected. Add more with components.sources.` : 'Add components.sources in flowstage.json.', disabled: !sources.length },
       library?.connected
         ? { icon: SOURCE_ICONS.library, label: `From ${library.system?.name || 'your library'}`, detail: library.error || library.missing || (library.upToDate ? 'Up to date.' : 'Pull the Storybook build and docs.'), onclick: pullComponents, disabled: !!(library.error || library.missing || library.upToDate) }
-        : { icon: SOURCE_ICONS.library, label: 'Design system library', detail: 'Connect one in Flowstage Home to copy its Storybook in.', disabled: true },
+        : { icon: SOURCE_ICONS.library, label: 'Connect a design system', detail: 'Pick one on this computer, or add it by folder or URL.', onclick: connectLibrary },
     ];
     main.replaceChildren(emptyState({
       tag: 'Components',

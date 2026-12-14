@@ -1086,7 +1086,8 @@ export function createDesign(ctx) {
   // The same control as Canvas's zoom (zoom-controls.js, in a cv-tools bar), so it looks identical on every tab.
   const zc = zoomControls({ out: () => zoomBy(1 / 1.25), inn: () => zoomBy(1.25), fit: () => zoomReset(), fitKey: '0' });
   const zoomLabel = zc.label;
-  const zoomEl = h('div', { class: 'ds-zoom cv-tools', hidden: true }, ...zc.els);
+  const zoomEl = zc.el;
+  zoomEl.classList.add('ds-zoom');
   const stageEl = () => (ctx.route?.name === 'canvas' ? null : document.querySelector('#view .stage') || document.querySelector('.stage'));
   function zoomRow() {
     const st = stageEl();

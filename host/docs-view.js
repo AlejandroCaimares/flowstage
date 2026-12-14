@@ -4,6 +4,7 @@ import { renderMarkdown } from './docs-core.js';
 import { h } from './util.js';
 import { contextMenu } from './context-menu.js';
 import { newId } from './comments-core.js';
+import { openLibraryConnect, uploadFiles } from './connect-view.js';
 import { SOURCE_ICONS, emptyState } from './empty-state.js';
 import { loadLibrary, openPullDialog } from './library-view.js';
 import { pageLayout } from './page-layout.js';
@@ -121,16 +122,29 @@ export function createDocsView(ctx, { pageId }) {
       return true;
     } });
   }
+  function connectLibrary() {
+    openLibraryConnect({ onConnected: async (r) => {
+      await load();
+      ctx.toast(`Connected to ${r?.system?.name || 'the design system'}${r?.copied?.length ? ` · ${r.copied.length} files copied` : ''}`);
+    } });
+  }
+  async function addDocFiles() {
+    const r = await uploadFiles({ accept: '.md,text/markdown', endpoint: '__fs/docs/upload' });
+    if (!r) return;
+    if (r.error) { ctx.toast(r.error, 'error'); return; }
+    await load();
+    ctx.toast(`Added ${r.written} document${r.written === 1 ? '' : 's'}`);
+  }
   function paintDocsEmpty() {
     status.textContent = '';
     nav.hidden = true;
     const screens = projectScreens(), task = screensTask();
     const openTask = (e) => ctx.comments?.openThread?.(task.id, e.currentTarget);
     const actions = [
-      { icon: SOURCE_ICONS.files, label: 'Markdown files', detail: 'Add .md files under docs/. Each file becomes a card.' },
+      { icon: SOURCE_ICONS.files, label: 'Add Markdown files', detail: 'Pick .md files to copy into docs/.', onclick: addDocFiles },
       library?.connected
         ? { icon: SOURCE_ICONS.library, label: `From ${library.system?.name || 'your library'}`, detail: library.error || library.missing || (library.upToDate ? 'Up to date.' : 'Pull the docs that ship with the connected design system.'), onclick: pullDocs, disabled: !!(library.error || library.missing || library.upToDate) }
-        : { icon: SOURCE_ICONS.library, label: 'Design system library', detail: 'Connect one in Flowstage Home to copy its docs in.', disabled: true },
+        : { icon: SOURCE_ICONS.library, label: 'Connect a design system', detail: 'Pick one on this computer, or add it by folder or URL.', onclick: connectLibrary },
       screens.length
         ? { icon: SOURCE_ICONS.screens, primary: !task, pending: !!task, label: task ? 'Waiting for the agent' : 'Write them from the screens', detail: task ? 'The task is in your Comments panel.' : `Describe the tokens, components and patterns on ${screens.length} screen${screens.length === 1 ? '' : 's'}.`, onclick: task ? openTask : addFromScreensTask }
         : null,

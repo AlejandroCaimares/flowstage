@@ -1,0 +1,39 @@
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { emptyStore, readStore } from '../host/comments-core.js';
+
+export const MANIFEST = 'flowstage.json';
+export const COMMENTS = 'comments.json';
+export const screenIds = (manifest) => (manifest.screens || []).map((screen) => screen.id);
+
+export const c = {
+  dim: (s) => `\x1b[2m${s}\x1b[0m`, bold: (s) => `\x1b[1m${s}\x1b[0m`, green: (s) => `\x1b[32m${s}\x1b[0m`,
+  red: (s) => `\x1b[31m${s}\x1b[0m`, yellow: (s) => `\x1b[33m${s}\x1b[0m`, cyan: (s) => `\x1b[36m${s}\x1b[0m`,
+  magenta: (s) => `\x1b[35m${s}\x1b[0m`,
+};
+
+// ---------- manifest ----------
+export async function readManifest(dir) {
+  const file = path.join(dir, MANIFEST);
+  const text = await fsp.readFile(file, 'utf8');
+  try { return JSON.parse(text); }
+  catch (e) { throw new Error(`${file} is not valid JSON: ${e.message}`); }
+}
+
+// ---------- comments (comments.json next to flowstage.json) ----------
+export async function readComments(dir) {
+  const file = path.join(dir, COMMENTS);
+  let text;
+  try { text = await fsp.readFile(file, 'utf8'); } catch { return emptyStore(); }
+  try { return readStore(text); } catch (e) { throw new Error(`${file} is not valid JSON: ${e.message}`); }
+}
+export async function writeComments(dir, store) {
+  await fsp.writeFile(path.join(dir, COMMENTS), JSON.stringify(store, null, 2) + '\n');
+}
+
+/** The tweak values a fresh browser starts with (as the host computes them). */
+export function tweakDefaults(m) {
+  const first = (t) => { const o = t.options && t.options[0]; return o && typeof o === 'object' ? o.value : o; };
+  return Object.fromEntries((m.tweaks || []).filter((t) => t.key && t.type !== 'button').map((t) => [t.key,
+    t.default ?? (t.type === 'toggle' ? false : t.options && t.options.length ? first(t) : t.type === 'number' || t.type === 'range' ? t.min ?? 0 : '')]));
+}

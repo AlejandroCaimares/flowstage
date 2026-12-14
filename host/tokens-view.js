@@ -18,6 +18,7 @@ import { newId } from './comments-core.js';
 import { FIGMA_DEFAULT_TOKEN_FILE, figmaSyncTaskText, pendingFigmaSync } from './figma-core.js';
 import { driftRowId, exportTaskText, pickSummary, syncTaskText } from './sync-core.js';
 import { exportDesignMd, importDesignMd, loadDesignMd, openDesignMdImport } from './design-md-view.js';
+import { openFigmaConnect, openLibraryConnect, uploadFiles } from './connect-view.js';
 import { SOURCE_ICONS, emptyState } from './empty-state.js';
 import { libraryChip, loadLibrary, openPullDialog } from './library-view.js';
 import { directionPicker, openExportDialog, openSyncDialog } from './tokens-sync.js';
@@ -959,6 +960,22 @@ export function createTokensView(ctx, opts) {
   // ---------- the empty page: every place tokens can come from ----------
   const fromScreensTask = () => ctx.comments?.all?.().findLast((c) => c.context?.kind === 'tokens' && c.context?.fromScreens &&
     (!opts.pageId?.() || c.anchor?.page === opts.pageId?.()) && !c.resolved);
+  const convertTask = () => ctx.comments?.all?.().findLast((c) => c.context?.kind === 'tokens' && c.context?.convert &&
+    (!opts.pageId?.() || c.anchor?.page === opts.pageId?.()) && !c.resolved);
+  /** A .ts/.js token module was uploaded: ask the agent to turn it into a DTCG token file Flowstage can read. */
+  async function sendConvertTask(files) {
+    if (!ctx.comments) return;
+    const author = ctx.comments.author() || null, at = new Date().toISOString();
+    const paths = files.map((name) => 'tokens/' + name);
+    const c = {
+      id: newId(), anchor: { view: 'tokens', ...(opts.pageId?.() && { page: opts.pageId() }) }, author, created: at,
+      text: `Convert the uploaded token source ${paths.join(', ')} into design tokens. Read the file, then write a W3C DTCG token file under tokens/ (or update the existing one) with $value and $type leaves, aliases kept as {path.to.token}. Set tokens.files in flowstage.json when needed, then run flowstage tokens --live and flowstage check.`,
+      context: { kind: 'tokens', convert: true, files: paths }, task: { to: 'agent' },
+    };
+    const ok = await ctx.comments.apply([{ op: 'add', comment: c }, { op: 'send', id: c.id, to: 'agent', by: author, at }]);
+    if (!ok) { ctx.toast('Could not send the conversion task.', 'error'); return; }
+    ctx.comments.sentToast?.(1, 'Conversion task sent', ctx.mp?.listening?.() || []);
+  }
   /** One task: read the app and its screens, then write a token file. */
   async function makeTokensFromScreens() {
     if (!ctx.comments || fromScreensTask()) return;
@@ -975,20 +992,50 @@ export function createTokensView(ctx, opts) {
   }
   function tokenEmptyState() {
     const screens = opts.screens?.() || [];
-    const task = fromScreensTask(), dmd = state.designMd, lib = state.library;
+    const task = fromScreensTask(), conv = convertTask(), dmd = state.designMd, lib = state.library;
     const figma = !!state.figmaInfo?.configured;
-    const openTask = (e) => ctx.comments?.openThread?.(task.id, e.currentTarget);
+    const openThread = (id) => (e) => ctx.comments?.openThread?.(id, e.currentTarget);
+    const openTask = openThread(task?.id);
+    const connectFigma = () => openFigmaConnect({ onConnected: async (r) => {
+      if (ctx.manifest) ctx.manifest.figma = { ...(ctx.manifest.figma || {}), ...(r?.figma || { file: r?.file }) };
+      await refresh();
+      if (!state.tokens.length) { syncFromFigma(); ctx.toast('Figma connected · sync task sent'); }
+      else ctx.toast('Figma connected');
+    } });
+    const connectLibrary = () => openLibraryConnect({ onConnected: async (r) => {
+      await refresh();
+      ctx.toast(`Connected to ${r?.system?.name || 'the design system'}${r?.copied?.length ? ` · ${r.copied.length} files copied` : ''}`);
+    } });
+    const addTokenFiles = async () => {
+      const r = await uploadFiles({ accept: '.json,.css,.ts,.js,application/json,text/css', endpoint: '__fs/tokens/upload' });
+      if (!r) return;
+      if (r.error) { ctx.toast(r.error, 'error'); return; }
+      if (r.convert?.length) await sendConvertTask(r.convert);
+      await refresh();
+      ctx.toast(`Added ${r.written} token file${r.written === 1 ? '' : 's'}${r.convert?.length ? ' · conversion task sent' : ''}`);
+    };
+    const addDesignMd = async () => {
+      const r = await uploadFiles({ accept: '.md,text/markdown', endpoint: '__fs/design-md/upload' });
+      if (!r) return;
+      if (r.error) { ctx.toast(r.error, 'error'); return; }
+      state.designMd = await loadDesignMd();
+      paintHead();
+      if (state.designMd?.exists) designMdImport();
+      else ctx.toast(`Saved ${r.file}. No readable token sections found.`, 'error');
+    };
     const actions = [
-      { icon: SOURCE_ICONS.files, label: 'Token files', detail: 'W3C DTCG, Tokens Studio, Style Dictionary or CSS in tokens/.' },
+      conv
+        ? { icon: SOURCE_ICONS.files, pending: true, label: 'Converting token source', detail: conv.context?.files?.join(', ') || 'Waiting for the agent.', onclick: openThread(conv.id) }
+        : { icon: SOURCE_ICONS.files, label: 'Add token files', detail: 'Pick .json, .css, .ts or .js. Code token modules go to the agent to convert.', onclick: addTokenFiles },
       figma
         ? { icon: SOURCE_ICONS.figma, label: 'Figma variables', detail: state.figmaBusy ? 'Reading Figma…' : 'Read the file set in flowstage.json.', onclick: refreshFigma, disabled: state.figmaBusy }
-        : { icon: SOURCE_ICONS.figma, label: 'Figma variables', detail: 'Set figma.file in flowstage.json to import them.', disabled: true },
+        : { icon: SOURCE_ICONS.figma, label: 'Connect Figma', detail: 'Paste a Figma file link and bring its variables in.', onclick: connectFigma },
       dmd?.exists
         ? { icon: SOURCE_ICONS.markdown, label: 'DESIGN.md', detail: 'Review and import the tokens it defines.', onclick: designMdImport }
-        : { icon: SOURCE_ICONS.markdown, label: 'DESIGN.md', detail: 'No DESIGN.md in the project yet.', disabled: true },
+        : { icon: SOURCE_ICONS.markdown, label: 'Add DESIGN.md', detail: 'Pick a Markdown file; its colours, type, radii and spacing become tokens.', onclick: addDesignMd },
       lib?.connected
         ? { icon: SOURCE_ICONS.library, label: `From ${lib.system?.name || 'your library'}`, detail: lib.error || lib.missing || (lib.upToDate ? 'Up to date.' : 'Pull the tokens and docs from the connected design system.'), onclick: pullLibrary, disabled: !!(lib.error || lib.missing || lib.upToDate) }
-        : { icon: SOURCE_ICONS.library, label: 'Design system library', detail: 'Connect one in Flowstage Home to copy its tokens in.', disabled: true },
+        : { icon: SOURCE_ICONS.library, label: 'Connect a design system', detail: 'Pick one on this computer, or add it by folder or URL.', onclick: connectLibrary },
       screens.length
         ? { icon: SOURCE_ICONS.screens, primary: !task, pending: !!task, label: task ? 'Waiting for the agent' : 'Make them from the screens', detail: task ? 'The task is in your Comments panel.' : `Read the app’s CSS and ${screens.length} screen${screens.length === 1 ? '' : 's'} to write a token file.`, onclick: task ? openTask : makeTokensFromScreens }
         : null,

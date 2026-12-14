@@ -30,7 +30,7 @@ export function layerName(item, screenTitle) {
 
 /**
  * opts: model() → board; selected() → Set of ids; select(id); commit(before, next); editable(); screenTitle(id);
- * close(); icons (Design's icon set); screenTree(itemId, { open, closed }) → Promise<tree | { message }>;
+ * icons (Design's icon set); screenTree(itemId, { open, closed }) → Promise<tree | { message }>;
  * pickInScreen(itemId, nodeId).
  */
 export function createLayers(side, opts) {
@@ -191,8 +191,7 @@ export function createLayers(side, opts) {
   });
 
   const title = h('b', null, 'Layers');
-  const header = h('header', null, h('i', { class: 'ds-ico', html: I.layers }), title, h('div', { class: 'grow' }),
-    h('button', { class: 'ds-ib', title: 'Close (L)', html: I.close, onclick: () => opts.close() }));
+  const header = h('header', null, h('i', { class: 'ds-ico', html: I.layers }), title, h('div', { class: 'grow' }));
   const empty = h('p', { class: 'ds-empty' }, 'Nothing on this page yet.');
   // A Tokens, Components or Docs page has no board items: it hands over its own tree ({ title, el }) and the panel is named after it.
   const pageHost = h('div', { class: 'ds-tree ly-tree ly-page', hidden: true });
@@ -203,7 +202,7 @@ export function createLayers(side, opts) {
     const pt = opts.pageTree?.();
     title.textContent = pt ? pt.title : 'Layers';
     header.querySelector('.ly-tools')?.remove();
-    if (pt?.tools) { pt.tools.classList.add('ly-tools'); header.insertBefore(pt.tools, header.lastElementChild); }
+    if (pt?.tools) { pt.tools.classList.add('ly-tools'); header.append(pt.tools); }
     pageHost.hidden = !pt;
     if (pt) { const keep = pageHost.scrollTop; pageHost.replaceChildren(pt.el); empty.hidden = true; tree.hidden = true; pageHost.scrollTop = keep; return; }
     const top = tree.scrollTop;

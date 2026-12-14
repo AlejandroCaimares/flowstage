@@ -1,5 +1,6 @@
 import { paintFigmaWaiting } from './figma-import-ui.js';
 // Prototype: the live app in its device(s). States list on the left, Record to turn clicks into a flow.
+import { I } from './design-icons.js';
 import { h, md, fitScale } from './util.js';
 import { menu } from './menu.js';
 import { variationMenu } from './variations.js';
@@ -289,18 +290,15 @@ export function mountPrototype(root, ctx, route) {
 
   // ---------- side ----------
   function paintSide() {
-    side.innerHTML = '';
-    // Open and closed from the States button in the header, like Tweaks. Recording always shows it.
+    // Leave the content in place during the closing animation.
     side.classList.toggle('gone', collapsed && !recording);
+    if (collapsed && !recording) return;
+    side.replaceChildren();
     if (recording) return paintRecorder();
-    if (collapsed) return;
-    // With the Sidebar | Layers tabs on (dock-layers.js) the tab already says States and holds the close button,
-    // so this row is just a full-width Record button.
     const tabbed = !!ctx.dockLayers?.enabled();
     side.append(h('div', { class: 'side-head' + (tabbed ? ' tabbed' : '') }, tabbed ? null : h('b', null, 'States'),
       tabbed ? null : h('div', { class: 'grow' }),
-      ctx.static || ctx.guest ? null : h('button', { class: 'btn rec' + (tabbed ? ' wide' : ''), title: 'Click through the prototype; each tap becomes a flow step', onclick: startRec }, h('i'), tabbed ? 'Record a state' : 'Record'),
-      tabbed ? null : h('button', { class: 'btn icon ghost', title: 'Close (S)', onclick: () => setCollapsed(true), html: '&times;' })));
+      ctx.static || ctx.guest ? null : h('button', { class: 'btn rec' + (tabbed ? ' wide' : ''), title: 'Click through the prototype; each tap becomes a flow step', onclick: startRec }, h('i'), tabbed ? 'Record a state' : 'Record')));
     if (!screens.length) {
       side.append(h('p', { class: 'empty' }, 'No screens yet. Add "screens" to flowstage.json: each one is a state of the app the URL can open.'));
       return;
@@ -372,23 +370,25 @@ export function mountPrototype(root, ctx, route) {
     if (!screens.length) return;
     const i = screens.findIndex((x) => x.id === selected);
     const n = i < 0 ? (dir > 0 ? 0 : screens.length - 1) : Math.max(0, Math.min(screens.length - 1, i + dir));
-    if (n !== i) openScreen(screens[n]);
+    if (n !== i) { openScreen(screens[n]); ctx.dockLayers?.paint(); }
   }
 
   // ---------- recorder ----------
   function startRec() {
+    ctx.dockLayers?.showSidebar();
+    collapsed = false;
     recording = { steps: [], start: frames.map((f) => ({ id: f.surface.id, path: f.surface.current, device: f.device.id })) };
     // Start from a clean copy of the current state, so the flow replays the same way. Recording turns on at "ready".
     const hadBridge = frames.some((f) => f.bridge);
     frames.forEach(loadFrame);
     if (!hadBridge) ctx.toast('Recording needs the bridge in the app (flowstage-bridge.js).', 'error', 5000);
-    paintSide();
+    paintSide(); ctx.renderTopbar();
   }
 
   function stopRec() {
     frames.forEach((f) => f.bridge && f.rpc('record', { on: false }).catch(() => {}));
     recording = null;
-    paintSide();
+    paintSide(); ctx.renderTopbar();
   }
 
   function paintRecorder() {
@@ -427,7 +427,7 @@ export function mountPrototype(root, ctx, route) {
     recording = null;
     frames.forEach((f) => f.bridge && f.rpc('record', { on: false }).catch(() => {}));
     ctx.toast(`Saved flow “${title}”. Open it in the Flow tab.`);
-    paintSide();
+    paintSide(); ctx.renderTopbar();
   }
 
   /** ?screen=id opens a screen; ?apps=a,b picks the apps on stage; ?solo=auto shows only the screen's own app (solo=all|<id> also work). */
@@ -483,7 +483,18 @@ export function mountPrototype(root, ctx, route) {
       const frame = frames.find((f) => selected && screenOf(f)?.id === selected) || frames.find((f) => screenOf(f));
       return frame ? { screen: screenOf(frame), frame } : null;
     },
-    onParams(p) { applyParams(p); },
+    toolbarItems() {
+      if (recording) return [];
+      const actions = screens.length > 1 ? [
+        { id: 'previous-screen', label: 'Previous screen', icon: I.previous, onclick: () => stepScreen(-1) },
+        { id: 'next-screen', label: 'Next screen', icon: I.next, onclick: () => stepScreen(1) },
+      ] : [];
+      if (!ctx.static && !ctx.guest) actions.push({ id: 'record-flow', label: 'Record a flow', icon: I.record, onclick: startRec });
+      return actions;
+    },
+    selectedScreen: () => selected,
+    onParams(p) { applyParams(p); ctx.dockLayers?.paint(); },
+    onBoard: () => ctx.dockLayers?.paint(),
     onComments() { if (!recording) paintSide(); paintLabels(); },
     // Multiplayer: the apps on stage and the state each one is in (apps move on as people click).
     mpState: () => ({ shown: ctx.deviceMode ? shown().map((x) => x.id) : shownIds, paths: Object.fromEntries(frames.map((f) => [f.surfaceId, pathOf(f)])) }),
@@ -497,11 +508,9 @@ export function mountPrototype(root, ctx, route) {
       }
     },
     onKey(e) {
-      if (ctx.present) {
-        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); stepScreen(e.key === 'ArrowRight' ? 1 : -1); }
-        return;
+      if (ctx.present && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+        e.preventDefault(); stepScreen(e.key === 'ArrowRight' ? 1 : -1);
       }
-      if (e.key === 's' || e.key === 'S') setCollapsed(!collapsed);
     },
     /** Present on or off, or its frame toggled: rebuild only when the device body comes or goes (the apps keep their place). */
     onPresent() {
@@ -509,7 +518,7 @@ export function mountPrototype(root, ctx, route) {
       for (const f of frames) f.surface.current = pathOf(f);
       build();
     },
-    sidebar: () => ({ name: 'States', open: !collapsed }),
+    sidebar: () => recording ? null : ({ name: 'States', open: !collapsed }),
     toggleSidebar: () => setCollapsed(!collapsed),
     repaintSidebar: () => paintSide(),
   };

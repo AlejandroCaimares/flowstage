@@ -10,7 +10,7 @@ import { createPages } from './pages.js';
 import { paintVariationCard, variationMenu } from './variations.js';
 import { a11yItems } from './a11y.js';
 import { canvasPageHash } from './pages-core.js';
-import { barButton, zoomControls } from './zoom-controls.js';
+import { zoomControls } from './zoom-controls.js';
 import { createTokensView } from './tokens-view.js';
 // Canvas: screen cards on a pan/zoom board, notes under each, arrows from touch points.
 import { h, md, esc, debounce, waitFor } from './util.js';
@@ -23,7 +23,7 @@ import { canvasEditor } from './canvas-edit.js';
 import { sectionOrder, sectionTitle } from './section-core.js';
 import { paintAnnotation } from './annotation-ui.js';
 import { drawConnectors, paintShape, previewConnector } from './shape-ui.js';
-import { createLayers, layerName, LAYERS_ICON } from './layers.js';
+import { createLayers, layerName } from './layers.js';
 import { unionBox } from './snap-core.js';
 import { closeMenu, menu } from './menu.js';
 import { compareItems, compareSelectionButton } from './compare-entry.js';
@@ -700,8 +700,10 @@ export function mountCanvas(root, ctx, route) {
     ctx.prefs.canvasLayers = !!v; ctx.savePrefs();
     side.classList.toggle('gone', !layersOpen());
     if (layersOpen()) layers.paint();
-    layersBtn?.setAttribute('aria-pressed', String(layersOpen()));
-    ctx.renderTopbar(); // the stage and Fit make room for the panel (--dock-l)
+    ctx.renderTopbar();
+    // Refit a fitted board, but keep a manually positioned camera at its current zoom.
+    if (boardPage()) boardPage().fit();
+    else if (!isFullPage() && fitted) fit();
   }
   // ---------- branch-backed iteration pages (B5): the page's screens load from the branch's own app ----------
   let branchInfo = {}, branchKey = 'null', branchTimer = 0;
@@ -764,7 +766,6 @@ export function mountCanvas(root, ctx, route) {
     },
     screenTitle,
     pageTree: () => { ctx.onBoardState?.(); return pageView()?.layerTree?.() || null; }, // (every repaint, so the bar follows the page)
-    close: () => setLayersOpen(false),
     icons: ctx.design.icons,
     // A screen's own layers come from its live app (Design mode's tree). A screen far off view isn't running:
     // zoom to it first, then read.
@@ -801,11 +802,12 @@ export function mountCanvas(root, ctx, route) {
   }
   side.classList.toggle('gone', !layersOpen());
 
-  let scaledAt;
-  function apply() {
+  let scaledAt, fitted = false;
+  function apply(autoFit = false) {
+    fitted = autoFit;
     board.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
     board.style.setProperty('--cv-z', z); // section titles keep their size on screen
-    zoomLabel.textContent = Math.round(z * 100) + '%';
+    paintBoardBar();
     ctx.prefs.zoom[zoomKey()] = { z, tx, ty }; ctx.savePrefs();
     mountVisible();
     if (scaledAt !== z) {
@@ -825,10 +827,13 @@ export function mountCanvas(root, ctx, route) {
     const inL = parseFloat(css.getPropertyValue('--dock-l')) || 0, inR = parseFloat(css.getPropertyValue('--dock-w')) || 0;
     const W = viewport.clientWidth - inL - inR, H = viewport.clientHeight;
     const { left, top, w, h } = sizeBoard();
-    const topPad = pageOf(model())?.iteration?.request ? 76 : 40;
-    z = Math.min(1, (W - 80) / w, (H - topPad - 40) / h);
-    if (savedLayout) z = Math.max(.05, z);
-    tx = inL + (W - w * z) / 2 - left * z; ty = Math.max(topPad, (H - h * z) / 2) - top * z; apply();
+    const topPad = savedLayout ? 108 : 68; // section labels sit above saved cards
+    const bottomPad = parseFloat(css.getPropertyValue('--tool-space')) || 82;
+    z = Math.min(1, (W - 80) / w, (H - topPad - bottomPad) / h);
+    z = Math.max(.05, z);
+    tx = inL + (W - w * z) / 2 - left * z;
+    ty = Math.max(topPad, (H - h * z + topPad - bottomPad) / 2) - top * z;
+    apply(true);
   }
   /** Tidy up: the selection (2+ items) in even rows, or with nothing selected the whole page (sections stacked, members in rows). */
   function tidy() {
@@ -1092,17 +1097,27 @@ export function mountCanvas(root, ctx, route) {
   function fitAny() { const b = boardPage(); if (b) b.fit(); else fit(); }
   function tidyAny() { const b = boardPage(); if (b) b.tidy(); else tidy(); }
   const BAR_ICON = (d) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-  // Only on a page board: snapping, and putting the frames back where the board first placed them.
-  const snapBtn = barButton({ name: 'Snap', key: 'hold ⌘ to skip', cls: 'btn icon ghost pb-only', pressed: true, html: BAR_ICON('<path d="M3.5 3v5.2a4.5 4.5 0 0 0 9 0V3"/><path d="M3.5 5.5h3M9.5 5.5h3"/>'),
-    onclick: () => { boardPage()?.toggleSnap(); paintBoardBar(); } });
-  const restoreBtn = barButton({ name: 'Restore layout', cls: 'btn icon ghost pb-only', html: BAR_ICON('<path d="M3 8a5 5 0 1 0 1.6-3.7"/><path d="M3 2.8v3.1h3.1"/>'),
-    onclick: () => boardPage()?.restore() });
+  function toolbarItems() {
+    const tools = pageView()?.toolbarItems?.() || [];
+    const b = boardPage();
+    if (isComponents() || isDocs()) tools.push({
+      id: 'refresh-page', label: isDocs() ? 'Refresh docs' : 'Refresh components', key: 'R',
+      icon: BAR_ICON('<path d="M13 6a5.3 5.3 0 1 0 0 4M13 2v4H9"/>'), onclick: () => ctx.view.reload(),
+    });
+    if (b || (!isFullPage() && ctx.board.editable())) tools.push({
+      id: 'tidy', label: 'Tidy up', key: b ? '' : 'Ctrl+Alt+T', icon: I.grid, onclick: tidyAny,
+    });
+    if (b) tools.push(
+      { id: 'snap', label: 'Snap', pressed: b.snapOn(), icon: BAR_ICON('<path d="M3.5 3v5.2a4.5 4.5 0 0 0 9 0V3"/><path d="M3.5 5.5h3M9.5 5.5h3"/>'),
+        onclick: () => { b.toggleSnap(); ctx.renderTopbar(); } },
+      { id: 'restore-layout', label: 'Restore layout', icon: BAR_ICON('<path d="M3 8a5 5 0 1 0 1.6-3.7"/><path d="M3 2.8v3.1h3.1"/>'), onclick: () => b.restore() });
+    return tools;
+  }
   /** The bar shows the page board's controls and zoom while a page is a board. */
   function paintBoardBar() {
     const b = boardPage();
     root.classList.toggle('cv-pageboard', !!b);
-    if (b) { zoomLabel.textContent = Math.round(b.zoom() * 100) + '%'; snapBtn.setAttribute('aria-pressed', String(b.snapOn())); }
-    else zoomLabel.textContent = Math.round(z * 100) + '%';
+    zoomLabel.textContent = Math.round((b ? b.zoom() : z) * 100) + '%';
   }
   ctx.onBoardState = paintBoardBar;
   ctx.onBoardZoom = () => { if (boardPage()) paintBoardBar(); };
@@ -1116,16 +1131,8 @@ export function mountCanvas(root, ctx, route) {
   }, html: icon, 'aria-pressed': String(ctx.prefs[key] !== false) });
   const arrowsToggle = tgl('Arrows', 'canvasArrows', CV_ICONS.arrows);
   const notesToggle = tgl('Notes', 'canvasNotes', CV_ICONS.notes);
-  const layersBtn = h('button', { class: 'tb-btn', 'data-tb': 'Layers', 'data-tbk': 'L', 'aria-label': 'Layers (L)', 'aria-pressed': String(layersOpen()), html: LAYERS_ICON, onclick: () => setLayersOpen(!layersOpen()) });
-  // Two floating pieces, so neither runs into the tool bar in the middle: zoom (bottom left), view options (bottom right).
-  root.append(
-    compare.el,
-    h('div', { class: 'cv-tools' },
-      ...zc.els,
-      ctx.board.editable() ? barButton({ name: 'Tidy up', key: 'Ctrl+Alt+T', cls: 'btn ghost', onclick: tidyAny, text: 'Tidy up' }) : null,
-      snapBtn, restoreBtn,
-      layersBtn,
-      sectionNav, pages.switcher),
+  root.append(compare.el, zc.el,
+    h('div', { class: 'cv-tools cv-nav' }, pages.switcher, sectionNav),
     h('div', { class: 'cv-tools cv-view' },
       arrowsToggle, notesToggle,
       imageOnly && !ctx.static && !ctx.guest ? h('button', { class: 'tb-btn', 'data-tb': 'Retake pictures', 'aria-label': 'Retake pictures', html: CV_ICONS.retake, onclick: () => fetch('__fs/shots/clear', { method: 'POST' }) }) : null,
@@ -1138,7 +1145,6 @@ export function mountCanvas(root, ctx, route) {
   const isComponents = () => pageOf(model())?.kind === 'components';
   function paintComponentsPage(params) {
     root.classList.toggle('cv-components-page', isComponents());
-    side.classList.remove('cp-pages-only'); // these pages show their own tree now
     if (!isComponents()) { componentsView?.close(); return; }
     if (!componentsView) {
       componentsView = createComponentsView(ctx, { pageId: () => pageId });
@@ -1157,7 +1163,7 @@ export function mountCanvas(root, ctx, route) {
   let codeView;
   function paintCodePage() {
     root.classList.toggle('cv-code-page', isCode());
-    side.classList.toggle('cp-pages-only', isFullPage());
+    side.classList.toggle('cp-pages-only', isCode());
     if (!isCode()) { codeView?.close(); return; }
     if (!codeView) {
       codeView = createCodeView(ctx);
@@ -1167,7 +1173,6 @@ export function mountCanvas(root, ctx, route) {
   }
   function paintDocsPage(params) {
     root.classList.toggle('cv-docs-page', isDocs());
-    side.classList.remove('cp-pages-only');
     if (!isDocs()) { docsView?.close(); return; }
     if (!docsView) {
       docsView = createDocsView(ctx, { pageId: () => pageId });
@@ -1363,6 +1368,8 @@ export function mountCanvas(root, ctx, route) {
       return entry ? { screen: entry.screen, frame: entry.frame, board: model, page: pageId } : null;
     },
     sectionTool: () => !isFullPage() && ctx.board.editable(),
+    sidebar: () => ({ name: 'Layers', open: layersOpen() }),
+    toggleSidebar: () => setLayersOpen(!layersOpen()),
     designTool: () => !isFullPage(),
     propsSupported,
     propsOpen: () => propsSupported() && props.isOpen(),
@@ -1385,19 +1392,15 @@ export function mountCanvas(root, ctx, route) {
     onBranches: () => refreshBranches(),
     onTokens: () => tokensView?.refresh(),
     /** Buttons the open page adds to the bottom toolbar (Tokens: New token, Search). */
-    toolbarItems: () => pageView()?.toolbarItems?.() || [],
+    toolbarItems,
     onTokenEdits: () => tokensView?.editsChanged(),
     onKey(e) {
-      if (isFullPage()) {
-        if (e.key.toLowerCase() === 'l' && !e.shiftKey) setLayersOpen(!layersOpen());
-        return;
-      }
-      if (editor.onKey(e)) return;
-      if (e.key === 'f' || e.key === 'F' || (e.shiftKey && (e.code === 'Digit1' || e.key === '!'))) fit();
-      else if (e.shiftKey && (e.code === 'Digit2' || e.key === '@')) zoomToSelection();
-      else if ((e.key === 'l' || e.key === 'L') && !e.shiftKey) setLayersOpen(!layersOpen());
-      else if (e.key === '-') zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
-      else if (e.key === '=' || e.key === '+') zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
+      if (isFullPage() && !boardPage()) return;
+      if (!isFullPage() && editor.onKey(e)) return;
+      if (e.key === 'f' || e.key === 'F' || (e.shiftKey && (e.code === 'Digit1' || e.key === '!'))) fitAny();
+      else if (!isFullPage() && e.shiftKey && (e.code === 'Digit2' || e.key === '@')) zoomToSelection();
+      else if (e.key === '-') zoomStep(1 / 1.25);
+      else if (e.key === '=' || e.key === '+') zoomStep(1.25);
     },
     onParams(q) {
       canvasParams = q;

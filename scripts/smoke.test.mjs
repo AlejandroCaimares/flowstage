@@ -13,17 +13,24 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.FLOWSTAGE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-home-'));
 const CLI = path.join(ROOT, 'bin', 'flowstage.mjs');
 const EXAMPLE = path.join(ROOT, 'examples', 'barista');
-const PORT = 4400 + 70 + Math.floor(Math.random() * 20);
-const base = `http://localhost:${PORT}`;
-let server;
-
-before(async () => {
-  server = spawn(process.execPath, [CLI, 'dev', EXAMPLE, '--port', String(PORT)], { stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) {
-    try { if ((await fetch(base + '/__fs/manifest')).ok) return; } catch {}
+// Let the OS assign each port. A guessed port may already serve another project.
+async function startHost(dir, ...args) {
+  const srv = spawn(process.execPath, [CLI, 'dev', dir, '--port', '0', '--no-cover', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = '';
+  srv.stdout.on('data', (chunk) => { log += chunk; });
+  srv.stderr.on('data', (chunk) => { log += chunk; });
+  for (let i = 0; i < 50 && srv.exitCode === null; i++) {
+    const url = log.match(/http:\/\/localhost:\d+/)?.[0];
+    if (url) return { srv, url };
     await new Promise((r) => setTimeout(r, 100));
   }
-  throw new Error('host did not start');
+  srv.kill();
+  throw new Error('host did not start: ' + log);
+}
+
+let server, base;
+before(async () => {
+  ({ srv: server, url: base } = await startHost(EXAMPLE));
 });
 after(() => server?.kill());
 
@@ -37,7 +44,7 @@ test('manifest is served and valid', async () => {
 
 test('the host boots at its bare address (no #/… route) in a real browser', (t) => {
   // Every other test uses hash URLs; a bare "/" once read the manifest before it loaded and drew nothing.
-  const r = spawnSync(process.execPath, [CLI, 'shot', base + '/', '--wait', '2500', '--out', path.join(os.tmpdir(), `fs-bare-${PORT}.png`),
+  const r = spawnSync(process.execPath, [CLI, 'shot', base + '/', '--wait', '2500', '--out', path.join(os.tmpdir(), `fs-bare-${server.pid}.png`),
     '--eval', "document.querySelector('#topbar .tabs') ? 'booted' : 'blank'"], { encoding: 'utf8', timeout: 60000 });
   const out = `${r.stdout}${r.stderr}`;
   if (/No Chrome found/.test(out)) return t.skip('needs Chrome');
@@ -181,11 +188,9 @@ test('tasks for the agent: @mentions, status ops, and the CLI moves them along',
 
 test('the dev server saves comments to comments.json', async () => {
   const { tmp, dir } = tmpProject();
-  const port = PORT + 40;
-  const srv = spawn(process.execPath, [CLI, 'dev', dir, '--port', String(port)], { stdio: 'ignore' });
+  const { srv, url: origin } = await startHost(dir);
   try {
-    const url = `http://localhost:${port}/__fs/comments`;
-    for (let i = 0; i < 50; i++) { try { if ((await fetch(url)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
+    const url = `${origin}/__fs/comments`;
     assert.deepEqual((await (await fetch(url)).json()).store.comments, []);
     const r = await (await fetch(url, { method: 'POST', body: JSON.stringify({ ops: [addOp('a')] }) })).json();
     assert.equal(r.ok, true);
@@ -193,14 +198,14 @@ test('the dev server saves comments to comments.json', async () => {
     const bad = await fetch(url, { method: 'POST', body: JSON.stringify({ ops: [{ op: 'nope' }] }) });
     assert.equal(bad.status, 400);
     // The Share button: export, then the zip and the copy are served.
-    const ex = await (await fetch(`http://localhost:${port}/__fs/export`, { method: 'POST', body: '{}' })).json();
+    const ex = await (await fetch(`${origin}/__fs/export`, { method: 'POST', body: '{}' })).json();
     assert.equal(ex.ok, true, ex.error);
     assert.equal(ex.comments, 1);
-    const zip = await fetch(`http://localhost:${port}/__fs/export/download`);
+    const zip = await fetch(`${origin}/__fs/export/download`);
     assert.equal(zip.headers.get('content-type'), 'application/zip');
     assert.match(zip.headers.get('content-disposition'), /filename="Brew prototype\.zip"/);
     assert.ok((await zip.arrayBuffer()).byteLength > 1000);
-    assert.match(await (await fetch(`http://localhost:${port}/__fs/export/site/`)).text(), /flowstage-static/);
+    assert.match(await (await fetch(`${origin}/__fs/export/site/`)).text(), /flowstage-static/);
   } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
@@ -381,12 +386,9 @@ test('comments import merges a file from a shared copy, once', () => {
 
 // ---------- hosting + presence ----------
 test('--host: guests need the access code, cannot write the project, and see each other', async () => {
-  const port = PORT + 60;
-  const srv = spawn(process.execPath, [CLI, 'dev', EXAMPLE, '--port', String(port), '--host', '--key', 'k3y-test'], { stdio: 'ignore' });
-  const base2 = `http://localhost:${port}`;
+  const { srv, url: base2 } = await startHost(EXAMPLE, '--host', '--key', 'k3y-test');
   const guest = { 'X-Forwarded-For': '10.1.2.3' }; // a tunnel or proxy: not this machine
   try {
-    for (let i = 0; i < 50; i++) { try { if ((await fetch(base2 + '/__fs/session')).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
     assert.equal((await fetch(base2 + '/')).status, 200, 'this machine needs no code');
     assert.equal((await fetch(base2 + '/', { headers: guest })).status, 401);
     assert.equal((await fetch(base2 + '/?key=wrong', { headers: guest })).status, 401);
@@ -413,12 +415,9 @@ test('--host: guests need the access code, cannot write the project, and see eac
 // ---------- agents ----------
 test('an agent joins, goes, points, comments, replies and resolves through the dev server', async () => {
   const { tmp, dir } = tmpProject();
-  const port = PORT + 80;
-  const srv = spawn(process.execPath, [CLI, 'dev', dir, '--port', String(port)], { stdio: 'ignore' });
-  const base3 = `http://localhost:${port}`;
+  const { srv, url: base3 } = await startHost(dir);
   const cli = (...a) => { const r = spawnSync(process.execPath, [CLI, ...a, '--dir', dir], { encoding: 'utf8' }); assert.equal(r.status, 0, a.join(' ') + '\n' + r.stderr); return r.stdout; };
   try {
-    for (let i = 0; i < 50; i++) { try { if ((await fetch(base3 + '/__fs/session')).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
     // It finds the server from .flowstage/server.json: no --port needed.
     assert.ok(fs.existsSync(path.join(dir, '.flowstage', 'server.json')));
     cli('go', '#/canvas/cart', '--as', 'Bot');
@@ -458,4 +457,75 @@ test('send to agent: a comment becomes a sent task, once; picking it up clears s
   assert.ok(!isSent(s.comments[0]));
   applyOps(s, [{ op: 'task', id: 'c1', status: 'question' }, { op: 'send', id: 'c1', at: '2026-12-04T01:00:00Z' }]);
   assert.ok(isSent(s.comments[0]), 'an answer sends it back');
+});
+
+test('host scripts, styles and bridge negotiate gzip without changing content', async () => {
+  for (const file of ['app.js', 'styles.css', '__fs/bridge.js']) {
+    const get = (encoding) => fetch(base + '/' + file, { headers: { 'Accept-Encoding': encoding } });
+    const plain = await get('*;q=1, gzip;q=0');
+    assert.equal(plain.headers.get('content-encoding'), null);
+    const compressed = await get('br, GZip; q=0.5');
+    assert.equal(compressed.headers.get('content-encoding'), 'gzip');
+    assert.equal(compressed.headers.get('vary'), 'Accept-Encoding');
+    assert.equal(await compressed.text(), await plain.text());
+  }
+});
+
+test('Layers opens on all three tabs and a Flow layer navigates to Prototype', (t) => {
+  const exercise = async () => {
+    const find = async (selector) => {
+      for (let i = 0; i < 100; i++) {
+        const el = document.querySelector(selector);
+        if (el?.getClientRects().length) return el;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('Missing ' + selector);
+    };
+    const controls = async (action) => {
+      await find('#toolbar [data-fs="' + action + '"]');
+      const bar = (await find('.zoom-bar')).getBoundingClientRect();
+      const label = await find('.zoom-bar .zl');
+      const before = label.textContent;
+      (await find('[data-fs="zoom-in"]')).click();
+      if (label.textContent === before) throw new Error('Zoom did not change on ' + location.hash);
+      label.click();
+      const toggleButton = await find('[data-fs="toggle-sidebar"]');
+      const expanded = toggleButton.ariaExpanded;
+      toggleButton.click();
+      await find('.panel-btn[aria-expanded="' + (expanded !== 'true') + '"]');
+      toggle();
+      if (toggleButton.ariaExpanded !== expanded || !toggleButton.isConnected) return false;
+      return [bar.right, bar.bottom].join(',');
+    };
+    const toggle = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l' }));
+    const corner = await controls('next-screen');
+    if (!corner) return false;
+    (await find('.dl-tab[data-mode="layers"]')).click();
+    await find('.dl-list .ly-row');
+    location.hash = '#/canvas';
+    await find('.cv-board');
+    if (await controls('board-sticky') !== corner) return false;
+    toggle();
+    await find('.cv-layers .ly-row');
+    location.hash = '#/flow/order-latte';
+    await find('.view-flow');
+    if (await controls('flow-captions') !== corner) return false;
+    (await find('.dl-tab[data-mode="sidebar"]')).click();
+    await find('.flow-list');
+    toggle();
+    toggle();
+    if (!document.querySelector('.dl-tab[data-mode="sidebar"][aria-pressed="true"]')) return false;
+    (await find('.dl-tab[data-mode="layers"]')).click();
+    (await find('.dl-list .ly-row[data-kind="screen"]')).click();
+    await find('.view-prototype');
+    await find('.dl-list .ly-row[aria-selected="true"]');
+    return location.hash.startsWith('#/prototype?screen=');
+  };
+  const r = spawnSync(process.execPath, [CLI, 'shot', base + '/#/prototype', '--wait', '1500',
+    '--eval', '(' + exercise + ')()', '--out', path.join(os.tmpdir(), 'fs-layers-' + server.pid + '.png')],
+    { encoding: 'utf8', timeout: 60000 });
+  const out = r.stdout + r.stderr;
+  if (/No Chrome found/.test(out)) return t.skip('needs Chrome');
+  assert.match(out, /eval: true/, out);
+  assert.doesNotMatch(out, /exception:/, out);
 });

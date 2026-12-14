@@ -34,11 +34,8 @@ export function mountGrid(root, ctx, route) {
   const bar = h('div', { class: 'float gr-bar' });
   const zc = zoomControls({ out: () => zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2), inn: () => zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2), fit: () => fit() });
   const zoomLabel = zc.label;
-  root.append(viewport, bar,
-    h('div', { class: 'cv-tools' },
-      ...zc.els,
-      h('span', { class: 'sep' }),
-      h('span', { class: 'muted cv-hint' }, component ? 'Double-click a cell to use its args' : 'Double-click a cell to open it')));
+  root.append(viewport, bar, zc.el,
+    h('div', { class: 'cv-tools cv-nav muted cv-hint' }, component ? 'Double-click a cell to use its args' : 'Double-click a cell to open it'));
 
   let frames = [];
   let grid = null;

@@ -1,4 +1,5 @@
 // Flow: press play and watch a finger drive the real app, step by step. Several devices can share a flow.
+import { I } from './design-icons.js';
 import { h, md, sleep, waitFor, fitScale } from './util.js';
 import { createFrame, scaled } from './frame.js';
 import { reorderable } from './reorder.js';
@@ -40,7 +41,12 @@ export function mountFlow(root, ctx, route) {
   if (!flows.length) {
     stageRow.append(h('div', { class: 'cv-empty' }, h('b', null, 'No flows yet'),
       h('p', null, 'Add "flows" to flowstage.json (each step: a title, a caption and what the finger does), or use Record in the Prototype tab.')));
-    return { unmount() {} };
+    return {
+      unmount() { window.removeEventListener('fs-recording', onRecording); },
+      sidebar: () => ({ name: 'Flows', open: !collapsed }),
+      toggleSidebar() { collapsed = !collapsed; side.classList.toggle('gone', collapsed); ctx.renderTopbar(); },
+      onBoard: () => ctx.dockLayers?.paint(),
+    };
   }
 
   let flow = flows.find((f) => encodeURIComponent(f.id) === route.arg) || flows.find((f) => f.id === route.arg) || flows[0];
@@ -405,17 +411,26 @@ export function mountFlow(root, ctx, route) {
     return h('div', { class: 'flow-iteration-picker' }, h('span', null, 'Iteration'), pick);
   }
 
+  function toggleOption(key) {
+    ctx.prefs[key] = ctx.prefs[key] === false;
+    ctx.savePrefs();
+    if (key === 'captions') { fit(); paintCaption(); }
+    if (key === 'finger' && !ctx.prefs.finger) frames.forEach((f) => f.finger.reset());
+    paintSide();
+    ctx.renderTopbar();
+  }
+
   function paintSide() {
     side.innerHTML = '';
     const transport = h('div', { class: 'transport' }, ...transportButtons());
-    const tg = (label, key, after) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: ctx.prefs[key] !== false, onchange: (e) => { ctx.prefs[key] = e.target.checked; ctx.savePrefs(); after && after(); } }), label);
+    const tg = (label, key) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: ctx.prefs[key] !== false, onchange: () => toggleOption(key) }), label);
     side.append(
       h('div', { class: 'side-head' }, h('b', null, 'Flows'), h('div', { class: 'grow' }), h('span', { class: 'muted' }, `${flows.length}`)),
       transport,
-      iterationPicker(),
+      ...(variants.length ? [iterationPicker()] : []),
       h('div', { class: 'opts' }, speedSeg(),
         tg('Finger', 'finger'),
-        tg('Captions', 'captions', () => { fit(); paintCaption(); }),
+        tg('Captions', 'captions'),
         h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: playAll, onchange: (e) => { playAll = e.target.checked; paintPlayer(); } }), 'Play all')),
     );
     // How far the review has got: each part narrows the list to it (the flow on stage always stays).
@@ -493,7 +508,7 @@ export function mountFlow(root, ctx, route) {
       playAll ? h('span', { class: 'chip info pl-all' }, `Flow ${flows.indexOf(flow) + 1} of ${flows.length}`) : null,
       speedSeg(),
       ctx.present ? null : ctx.recorder?.button({ compact: true }), // in Present it sits with the present controls
-      h('button', { class: 'btn icon ghost pl-panel', title: 'Show the Flows panel (S)', 'aria-label': 'Show the Flows panel', onclick: () => setCollapsed(false), html: PANEL_ICON })));
+      h('button', { class: 'btn icon ghost pl-panel', title: 'Show the sidebar (L)', 'aria-label': 'Show the Flows panel', onclick: () => setCollapsed(false), html: PANEL_ICON })));
   }
 
   const ro = new ResizeObserver(() => fit());
@@ -510,6 +525,11 @@ export function mountFlow(root, ctx, route) {
     onTheme(theme) { frames.forEach((f) => f.setTheme(theme)); jumpTo(done); },
     onTweak() { jumpTo(done); },
     sidebar: () => ({ name: 'Flows', open: !collapsed, right: true }),
+    toolbarItems: () => ['finger', 'captions'].map((key) => ({
+      id: 'flow-' + key, label: key === 'finger' ? 'Finger' : 'Captions', icon: I[key],
+      pressed: ctx.prefs[key] !== false, onclick: () => toggleOption(key),
+    })),
+    onBoard: () => ctx.dockLayers?.paint(),
     /** Record (record.js): back to step 1 during the count, then this flow played to its end (not "Play all"). */
     recordable: () => ({ id: flow.id, prepare: () => jumpTo(0), play: async () => { const all = playAll; playAll = false; try { await play(); } finally { playAll = all; } }, stop: pause }),
     toggleSidebar: () => setCollapsed(!collapsed),
@@ -521,7 +541,6 @@ export function mountFlow(root, ctx, route) {
       jumpTo(done);
     },
     onKey(e) {
-      if (e.key === 's' || e.key === 'S') return setCollapsed(!collapsed);
       if (e.key === ' ') { e.preventDefault(); playing ? pause() : play(); }
       else if (e.key === 'ArrowRight') next();
       else if (e.key === 'ArrowLeft') jumpTo(done - 1);

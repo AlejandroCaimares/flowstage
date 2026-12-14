@@ -79,43 +79,17 @@ Seeded screens keep their state in memory, apart from the shared store (see the 
 Follow `references/authoring.md`: screens (one per state, with notes and links), canvas sections (one row per story or actor), flows (steps that read like a script) and tweaks. "Polish the recorded flow" is in there too.
 The user also writes to the manifest from the UI (**Record**, tweaks' **Save as defaults**): read it again before editing it.
 
-Brand-specific token tasks name the brand ("for the Acme brand"): change that brand's file or set only, never the shared ones. A new token names its collection; put it in that collection's file.
-
-Token tasks (context kind `tokens`, from the Tokens page's Send to agent): make each listed change in the token source file it names, in that file's format (DTCG `$value`, Tokens Studio `value`, CSS custom properties…), keep aliases as aliases, and for a rename update every `{alias}` and `var(--…)` that uses the old name. Then run `flowstage tokens --live` and `flowstage check`, and mark the task done.
-
-Design tokens: a **Tokens page** (Pages + → Tokens page) shows them laid out with where each is used. `flowstage tokens [dir]` lists the project's tokens from DTCG, Tokens Studio or Style Dictionary files (`"tokens"` in the manifest, or `tokens/`), with their modes; `--live` checks them against the app's CSS custom properties and lists what is only in code or only in files. Edit the token files, not generated CSS, and run `flowstage check` after (alias cycles and broken references fail it).
-
-Design systems: `"type": "design-system"` in `flowstage.json` declares a project that documents the system rather than an app. There is no app, screens or flows to check; tokens, components and present settings still are. The starter board (`flowstage init <dir> --design-system`) has Tokens, Components and Docs pages. The **Docs** page renders every `docs/**/*.md` file as a card and refreshes live; its renderer escapes all text, drops raw HTML and refuses unsafe URLs, so write ordinary Markdown. Put usage rules, do/don't guidance and component notes under `docs/`, one topic per file, with a `#` title the page can use. See `docs/manifest.md#docs`.
-
 For a demo, set `present.background` to a named preset or hex color, or use `?present=1&bg=light` on the review link. The Present picker remembers the browser choice and can save the project default. Pass `--background light` to `flowstage video` to override that default for a recording and its title card.
 
 After the first Canvas layout edit, the arrangement lives in `flowstage.board.json` next to the manifest. You may edit the board file directly. Read the latest file first, preserve item order and other pages, and run `flowstage check`. See `docs/manifest.md#editable-canvas-layout` for the v1 format and how automatic rows are adopted. To group screens and annotations, add a section and set each member’s `parent` to its item ID. Sections cannot nest. Use sticky notes for short review cues, text for labels, and image items for references. Commit hashed files in `flowstage-assets/` alongside the board. App-rendered boards keep their layout in the app.
 
-### How to write a variant
+### Specialized workflows
 
-1. Read the task and `flowstage.json`. Find the variant entry (such as `menu@2`) and its `variantOf` base. The screen keeps its seeded path. Use the exact variant number from the entry, since different screens on one iteration page can have different numbers.
-2. Branch on `Flowstage.variant`. Keep the base branch identical to its existing rendering. Plain JS can set the content during render and subscribe if it needs to handle a live change.
+Read the relevant reference before starting one of these tasks.
 
-   ```js
-   function renderHeading() {
-     heading.textContent = window.Flowstage?.variant === 2 ? 'Choose a coffee' : 'What are we brewing?';
-   }
-   renderHeading();
-   window.Flowstage?.onVariant(renderHeading);
-   ```
-
-   In React, pass the bridge value to the component at startup, or subscribe in an effect if the variant can change without a new page load.
-
-   ```jsx
-   const [variant, setVariant] = useState(() => window.Flowstage?.variant ?? null);
-   useEffect(() => window.Flowstage?.onVariant(setVariant), []);
-   return <h1>{variant === 2 ? 'Choose a coffee' : 'What are we brewing?'}</h1>;
-   ```
-
-3. Keep the original `data-fs` targets used by any flows. Run `flowstage check`. Shoot the base before and after the edit with the same device, theme, and tweaks. Compare the PNGs. Shoot the variant with `flowstage shot '#/prototype?screen=menu%402&solo=auto'` and look at it. Play the flow with the corresponding **Iteration** selected. Report what changed and the screenshot paths in the task.
-
-For a **Make variations** task (`context.kind: "variations"`), use the allocated IDs in the task and implement each version behind its assigned number. Follow the brief and its Keep options. The task includes the screen path and any available source hints. Run `flowstage check` and capture the base before and after with the same device, theme and tweaks. Use `flowstage diff` when available and report the percentage of changed pixels (under 0.1%). Otherwise compare the `flowstage shot` PNGs byte for byte and report the result. Capture and inspect each variant. In `flowstage task done`, include the measured base difference and screenshot paths. Give each variant its own line as `menu@2: <what changed>` so Canvas can show the summary on its card.
-4. Review two variants in **Compare** from an iteration page or the screen’s **Compare versions** menu. Use Highlight to see the changed regions. For an `app.serve` project, run `flowstage diff menu <dir> --from <baseline-commit> --to working --out <scratch>/menu-diff` to check that the base still renders identically. Read `summary.json` for the measured percentage and look at `diff.png` when it changes. Include the baseline and the measured percentage in the task reply.
+- `references/variants.md` covers variants, Make variations, Compare and checking the base with `flowstage diff`.
+- `references/design-systems.md` covers token and brand edits, Docs, Storybook, component galleries, developer handoff and Figma sync or drift. Keep Figma credentials out of project files, logs and exports.
+- `references/accessibility.md` covers `flowstage a11y`, accessibility tasks and verifying fixes.
 
 ## 5. Run and verify (every time)
 
@@ -160,30 +134,3 @@ Read the reference before doing any of these:
 - Canvas keeps up to 12 nearby screens live at zooms of 35% or higher, and shows cached pictures elsewhere. To verify a screen at a low zoom, use `#/canvas?focus=<id>` or open Design and select its card. Export bakes pictures into shared copies when Chromium is available.
 - For canvas renderers (Compose/wasm, Flutter web), read `references/stacks.md` for picture mode, `waitForPaint`, and the app-owned Canvas. Call `Flowstage.painted()` after the first real frame so Canvas and screenshot capture can reveal it.
 - Native iOS/Android (SwiftUI, Jetpack Compose on Android) cannot be framed. Use their web targets (Compose MP wasm, Expo web, Flutter web) or say so.
-
-## Storybook and components
-
-In Canvas, open Layers and choose **Pages + → Components page**. Set `components.storybook` to an HTTP(S) Storybook URL, a project-relative static build folder, or `{ "command": "npm run storybook -- --ci --port {port}" }`. Story actions open Tweaks for the story’s URL args, its state grid, or Compare. For Design mode, put Flowstage’s `bridge/flowstage-bridge.js` in a Storybook static directory and add `<script src="./flowstage-bridge.js"></script>` to `.storybook/preview-head.html`.
-
-The Components page also shows where components are used: each story card has a **Used on N screens** chip (click it to see and focus those screens), a section’s Canvas toolbar lists the components its screens use, and Design mode shows the selected element’s other screens. The map reads React, Vue and Svelte component names from the bridge; `flowstage components [dir] [--json]` prints it, and canvas-rendered apps (Flutter, Compose) report it as unavailable. `components.renames` maps old names to current ones so story titles keep matching after a rename.
-
-**Developer handoff.** In Design mode, select a layer, hold ⌥/Alt and point at another: red lines show the distances (Figma-style), purple when the distance is a spacing token. **Copy CSS** (beside the layer name) copies the layer's styles with its tokens as `var(--…)` and the resolved value in a comment; sizes the code doesn't set are a comment, not fixed pixels. The Tokens page's **Export** downloads the tokens as W3C design tokens (`.tokens.json`, themes kept) or CSS custom properties, the same as `flowstage tokens export`.
-
-**Accessibility checks.** A screen's actions menu (⋯ on its card, Canvas or Prototype) has **Check accessibility…**: text contrast (WCAG 1.4.3: 4.5:1, large text 3:1), tap targets under 24×24 px (2.5.8; under 44×44 on touch devices is a warning), controls and links without a name, images without `alt`, and fields with only a placeholder. **Show** opens the element in Design mode; **Send fixes to agent** makes one task. `flowstage a11y [dir] [--screen id] [--theme name|all] [--json] [--fix-task]` runs the same checks headless and exits 1 on any failure, so it works in CI. Automated checks catch some problems, not all: still try a keyboard and a screen reader.
-When you get an accessibility task, keep the look: fix contrast with existing colour tokens, grow hit areas with padding, prefer visible labels, then re-run `flowstage a11y --screen <id>`.
-
-An app can serve its own component previews with `"components": { "gallery": "#/__components?name={name}", "names": ["Button"] }`. The unconfigured page can create an **Add a components gallery route** task. For that task, build the route, make each named component directly reachable, configure the manifest, and run `flowstage check`. See `docs/manifest.md#components`.
-
-## Figma
-
-Set `"figma": { "file": "<key or URL>", "tokens": { "file": "tokens/figma.tokens.json", "modes": { "Light": "light", "Dark": "dark" } } }` in `flowstage.json`. Figma tokens reach the Tokens page three ways:
-
-1. **REST Variables API** by the local server (`GET /v1/files/:key/variables/local`; Enterprise-only, cached under `.flowstage/figma`, back off on 429, **Refresh Figma** re-reads). A 403 is explained on the page.
-2. **An exported DTCG or Figma variables file** at `tokens.file`. No token, no network.
-3. **`flowstage figma sync` / “Sync from Figma (via agent)”**, which creates a task for you: use the Figma MCP tool `get_variable_defs`, write the tokens as W3C DTCG at the output path, then run `flowstage check`.
-
-For a sync task, write the DTCG file; never write a Figma personal access token anywhere. For a **drift** task (context `kind: "tokens"`, `figmaDrift: true`), change the code token files to match Figma, or say which side is right where you cannot tell, then run `flowstage tokens --live` and `flowstage check`. The Tokens page has a **Drift** filter and **Send drift to agent** sends every difference as one task.
-
-`flowstage figma login` saves a token from stdin to `~/.flowstage/credentials.json` (mode `0600`); `FIGMA_TOKEN` wins. The token is server-only, for HTTPS calls to `api.figma.com`, and never goes in project files, exports, published copies, logs or the browser.
-
-Stories get **Open in Figma** from `parameters.design.url`, a `figma` field in the index, `figma.components`, or Code Connect (`*.figma.tsx` + `figma.config.json`). With a token, the story card shows the Figma render beside it and **Compare with Figma** diffs the two. See `docs/manifest.md#figma`.

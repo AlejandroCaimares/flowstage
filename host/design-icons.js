@@ -2,6 +2,12 @@
 const s = (body, extra = '') => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" ${extra}>${body}</svg>`;
 
 export const I = {
+  // Workspace tools
+  previous: s('<path d="M13 8H3m4-4L3 8l4 4"/>'),
+  next: s('<path d="M3 8h10M9 4l4 4-4 4"/>'),
+  record: s('<circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="3" fill="currentColor" stroke="none"/>'),
+  captions: s('<rect x="1.5" y="3" width="13" height="10" rx="2"/><path d="M4 7h3m2 0h3m-8 3h1m2 0h5"/>'),
+  finger: s('<path d="M6.4 9.5V4.4a1.1 1.1 0 0 1 2.2 0V8l3.6.8q1.4.4 1 2L12 14H6.4L3 10.5q-1-2 1.2-1.9zM3.6 6A4 4 0 1 1 11 6"/>'),
   // layers
   frame: s('<path d="M5 2v12M11 2v12M2 5h12M2 11h12"/>'),
   'stack-v': s('<rect x="3.5" y="2.5" width="9" height="4.5" rx="1"/><rect x="3.5" y="9" width="9" height="4.5" rx="1"/>'),

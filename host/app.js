@@ -5,16 +5,12 @@ import { COMPONENT_DEVICE, isComponentId } from './components-core.js';
 import { componentCatalog } from './components-data.js';
 import { deviceTable } from './devices.js';
 import { mountPrototype } from './prototype.js';
-import { mountCanvas } from './canvas.js';
 import { STICKY_ICON, TEXT_ICON } from './annotation-ui.js';
 import { SHAPE_ICON, CONNECTOR_ICON } from './shape-ui.js';
 import { SECTION_ICON } from './section-ui.js';
 import { createBoardStore } from './board-store.js';
 import { mountFlow } from './flow.js';
-import { mountCapture } from './capture.js';
 import { tweaksPanel, requestTweak } from './tweaks.js';
-import { mountCompare } from './compare.js';
-import { mountGrid } from './grid.js';
 import { createComments } from './comments.js';
 import { createSignoff } from './signoff.js';
 import { connectRoom } from './room.js';
@@ -31,7 +27,14 @@ import { createPalette, paletteShortcut } from './palette.js';
 import { createDockLayers } from './dock-layers.js';
 import { refreshPageLayouts } from './page-layout.js';
 
-const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture, grid: mountGrid, compare: mountCompare, device: mountDevice };
+// Device uses both Prototype and Flow. Other routes can load on first use.
+const views = { prototype: mountPrototype, flow: mountFlow, device: mountDevice };
+const loaders = {
+  canvas: async () => (await import('./canvas.js')).mountCanvas,
+  capture: async () => (await import('./capture.js')).mountCapture,
+  grid: async () => (await import('./grid.js')).mountGrid,
+  compare: async () => (await import('./compare.js')).mountCompare,
+};
 const $ = (s) => document.querySelector(s);
 
 const ctx = {
@@ -339,7 +342,7 @@ function route() {
   const raw = location.hash.replace(/^#\/?/, '');
   const [p, q] = raw.split('?');
   const parts = p.split('/').filter(Boolean);
-  const name = VIEWS[parts[0]] ? parts[0] : 'prototype'; // runs before the manifest loads too (welcomeOnce)
+  const name = Object.hasOwn(views, parts[0]) || Object.hasOwn(loaders, parts[0]) ? parts[0] : 'prototype'; // runs before the manifest loads too (welcomeOnce)
   return { name, arg: parts.slice(1).join('/'), params: new URLSearchParams(q || '') };
 }
 ctx.go = (hash, replace) => {
@@ -373,7 +376,7 @@ function onRoute() {
   mountView(r);
 }
 
-function mountView(r) {
+async function mountView(r) {
   if (ctx.present && !PRESENTABLE.includes(r.name)) leavePresent();
   ctx.view?.unmount?.();
   ctx.comments?.reset();
@@ -391,15 +394,21 @@ function mountView(r) {
   $('#dock-left > .side')?.remove();
   const componentRoute = ['capture', 'grid', 'compare'].includes(r.name) &&
     [...r.params.values()].some(isComponentId);
-  if (componentRoute && !ctx.components.data) {
-    ctx.view = {};
-    void ctx.components.load().then(() => { if (current === r) mountView(r); });
+  try {
+    if (!views[r.name]) views[r.name] = await loaders[r.name]();
+    if (current !== r) return; // Navigated away while the module loaded.
+    if (componentRoute && !ctx.components.data) {
+      await ctx.components.load();
+      if (current !== r) return;
+    }
+  } catch (error) {
+    if (current === r) host.textContent = `Could not load ${r.name}. ${error.message}`;
     return;
   }
-  ctx.view = VIEWS[r.name](host, ctx, r);
+  ctx.view = views[r.name](host, ctx, r);
   const side = host.querySelector(':scope > aside.side');
-  if (side) $('#dock-left').append(side); // States / Flows float on the left; Tweaks on the right
-  // The "layersDock" tweak previews a Sidebar | Layers switch on the tabs that have a side panel (Canvas has its own Layers).
+  if (side) $('#dock-left').append(side);
+  // Prototype and Flow share the dock. Canvas manages its own Layers panel.
   if (side && r.name !== 'canvas') ctx.dockLayers?.attach(side); else ctx.dockLayers?.detach();
   renderTopbar();
 }
@@ -413,10 +422,6 @@ function renderTopbar() {
   const name = current?.name;
   const tab = (id, label) => h('a', { class: 'tab' + (name === id ? ' on' : ''), href: '#/' + id }, label);
   const themes = m.themes || [];
-  const side = ctx.view?.sidebar?.();
-  // Three floating pieces: tabs (left), the project (middle), controls (right). Views with a panel (States, Flows) get its button here.
-  const panelBtn = side ? h('button', { class: 'btn ghost panel-btn' + (side.open ? ' on' : ''), title: `${side.open ? 'Hide' : 'Show'} ${side.name.toLowerCase()} (S)`, onclick: () => ctx.view.toggleSidebar(),
-    html: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="2.2"/><path d="M10 2.5v11"/></svg><span>${side.name}</span>` }) : null;
   const themeSeg = themes.length > 1 ? h('div', { class: 'seg' }, ...themes.map((t) => h('button', { class: t === ctx.prefs.theme ? 'on' : '', onclick: () => ctx.setTheme(t) }, cap(t)))) : null;
   const controls = [
     ctx.lint && name !== 'capture' ? h('button', { class: 'btn ghost' + (ctx.lint.open() ? ' on' : ''),
@@ -441,7 +446,6 @@ function renderTopbar() {
   ].filter(Boolean);
   const people = ctx.mp && name !== 'capture' ? ctx.mp.pill() : null;
   bar.append(...[
-    panelBtn ? h('div', { class: 'float panel-pill' }, panelBtn) : null,
     h('nav', { class: 'float tabs' }, tab('prototype', 'Prototype'), tab('canvas', 'Canvas'), tab('flow', 'Flow')),
     // The project's name: on your own dev server it opens the switcher (the other projects on this computer).
     ctx.switcher && !ctx.guest && name !== 'capture'
@@ -518,32 +522,42 @@ function renderToolbar() {
   const nComments = ctx.comments ? ctx.comments.count('people') : 0;
   const nAgent = ctx.comments ? ctx.comments.count('agent') : 0;
   const nDesign = ctx.design ? ctx.design.count() : 0;
-  // Icons only, a fixed size: the bar never changes width. The name and key show in a tooltip on hover or focus.
-  const tool = (id, label, key, icon, count, countTitle) => h('button', { class: 'tb-btn' + (id === 'cursor' ? ' tb-cursor' : '') + (on[id] ? ' on' : ''), 'aria-pressed': String(!!on[id]), 'aria-label': key ? `${label} (${key})` : label, 'data-tb': label, 'data-tbk': key, 'data-fs': ['sticky', 'text', 'shape', 'connector'].includes(id) ? 'board-' + id : null, onclick: () => (id === 'cursor' ? setTool('cursor') : toggleTool(id)),
+  // Views contribute actions between navigation and the shared review tools.
+  const tool = (id, label, key, icon, count, countTitle) => h('button', { class: 'tb-btn' + (id === 'cursor' ? ' tb-cursor' : '') + (on[id] ? ' on' : ''), 'aria-pressed': String(!!on[id]), 'aria-label': key ? `${label} (${key})` : label, 'data-tb': label, 'data-tbk': key, 'data-fs': ['sticky', 'text', 'shape', 'connector'].includes(id) ? 'board-' + id : 'tool-' + id, onclick: () => (id === 'cursor' ? setTool('cursor') : toggleTool(id)),
     html: `${icon}${count ? `<span class="tb-count" title="${countTitle}">${count > 99 ? '99+' : count}</span>` : ''}` });
   const editableBoard = ctx.view?.sectionTool?.();
-  const items = [
+  const navigation = [
     tool('cursor', 'Cursor', 'V', TB_ICONS.cursor),
     tool('hand', 'Hand', 'H', TB_ICONS.hand),
+  ];
+  const actions = [
     ctx.view?.propsSupported?.() ? tool('props', 'Properties', 'I', PROPS_ICON) : null,
     editableBoard ? tool('section', 'Draw section', '', SECTION_ICON) : null,
     editableBoard ? tool('sticky', 'Sticky note', 'N', STICKY_ICON) : null,
     editableBoard ? tool('text', 'Board text', '', TEXT_ICON) : null,
     editableBoard ? tool('shape', 'Shape', 'O', SHAPE_ICON) : null,
     editableBoard ? tool('connector', 'Connector', 'X', CONNECTOR_ICON) : null,
+    ...(ctx.view?.toolbarItems?.() || []).map((x) => h('button', {
+      class: 'tb-btn' + (x.primary ? ' tb-primary' : '') + (x.pressed ? ' on' : ''),
+      'aria-pressed': x.pressed == null ? null : String(x.pressed),
+      'aria-label': x.key ? `${x.label} (${x.key})` : x.label, 'data-tb': x.label, 'data-tbk': x.key || '',
+      'data-fs': x.id, onclick: x.onclick, html: x.icon + (x.dot ? '<span class="tb-dot"></span>' : ''),
+    })),
+  ];
+  const review = [
     ctx.design?.enabled() && ctx.view?.designTool?.() !== false ? tool('design', 'Design', 'D', ctx.design.icon, nDesign, `${nDesign} design ${nDesign === 1 ? 'change' : 'changes'} not in your code yet`) : null,
     ctx.comments ? tool('comments', 'Comments', 'C', ctx.comments.icon, nComments, `${nComments} open ${nComments === 1 ? 'comment' : 'comments'}`) : null,
     ctx.comments && !ctx.static ? tool('agent', 'Ask agent', 'A', ctx.comments.agentIcon, nAgent, `${nAgent} open ${nAgent === 1 ? 'task' : 'tasks'} for the agent`) : null,
     hasTweaks() ? tool('tweaks', 'Tweaks', 'T', TB_ICONS.tweaks) : null,
     ctx.comments ? h('button', { class: 'tb-btn tb-eye' + (ctx.comments.hidden() ? ' pins-off' : ''), 'aria-label': 'Pins (Shift+C)', 'data-tb': ctx.comments.hidden() ? 'Show pins' : 'Hide pins', 'data-tbk': '⇧C', 'aria-pressed': String(ctx.comments.hidden()),
       onclick: () => ctx.comments.toggleHidden(), html: ctx.comments.hidden() ? ctx.comments.eyeOff : ctx.comments.eye || ctx.comments.icon }) : null,
-  ].filter(Boolean);
-  // Cursor + a lone eye is not a toolbar.
-  if (items.length < 3) return;
-  const tools = (editableBoard ? 7 : 2) + (ctx.view?.propsSupported?.() ? 1 : 0);
-  const extras = (ctx.view?.toolbarItems?.() || []).map((x) => h('button', { class: 'tb-btn' + (x.primary ? ' tb-primary' : '') + (x.pressed ? ' on' : ''), 'aria-pressed': String(!!x.pressed), 'aria-label': x.key ? `${x.label} (${x.key})` : x.label, 'data-tb': x.label, 'data-tbk': x.key || '', onclick: x.onclick,
-    html: `${x.icon}${x.dot ? '<span class="tb-dot"></span>' : ''}` }));
-  bar.append(...items.slice(0, tools), ...extras, h('span', { class: 'tb-sep' }), ...items.slice(tools));
+  ];
+  for (const group of [navigation, actions, review]) {
+    const buttons = group.filter(Boolean);
+    if (!buttons.length) continue;
+    if (bar.childElementCount) bar.append(h('span', { class: 'tb-sep' }));
+    bar.append(...buttons);
+  }
 }
 
 /** The logo sits centered over the stage; when panels and avatars crowd the header it slides into the free gap, then drops its name, then hides. */
@@ -576,9 +590,23 @@ function notesOnly(a, b) {
   const strip = (m) => JSON.stringify({ ...m, screens: (m.screens || []).map(({ notes, ...s }) => s) });
   return strip(a) === strip(b);
 }
-/** The stage makes room for whatever is floating on the right. */
+// Keep the same focusable control through header repaints and sidebar transitions.
+const panelBtn = h('button', {
+  class: 'float panel-btn', 'data-fs': 'toggle-sidebar', hidden: true,
+  'aria-controls': 'dock-left', 'aria-keyshortcuts': 'L', onclick: () => ctx.view.toggleSidebar(),
+});
+$('#dock-left').append(panelBtn);
+
 function updateDock() {
   const left = $('#dock-left > .side');
+  const side = ctx.view?.sidebar?.();
+  panelBtn.hidden = !side;
+  if (side) {
+    const name = left?.classList.contains('dl-on') ? 'Layers' : side.name;
+    panelBtn.title = `${side.open ? 'Hide' : 'Show'} ${name} (L)`;
+    panelBtn.setAttribute('aria-label', panelBtn.title);
+    panelBtn.setAttribute('aria-expanded', String(side.open));
+  }
   const designing = !!ctx.design?.isOpen();
   const occupied = tweaksOpen || ctx.comments?.isOpen() || designing || ctx.view?.propsOpen?.();
   if (occupied) ctx.lint?.close();
@@ -700,6 +728,7 @@ async function boot() {
   ctx.comments.load();
   // Design mode: select any layer of a live screen and change it; a preview until the agent writes it into the code.
   ctx.design = createDesign(ctx);
+  panelBtn.innerHTML = ctx.design.icons.chevron;
   $('#design').append(ctx.design.panel);
   $('#layers').append(ctx.design.layersPanel);
   ctx.onDesignOpen = (open) => {
@@ -771,6 +800,7 @@ async function boot() {
     else if (e.key === 'Escape' && ctx.hand) setTool('cursor');
     else if (e.key === 'v' || e.key === 'V') setTool('cursor');
     else if (e.key === 'h' || e.key === 'H') toggleTool('hand');
+    else if (e.key.toLowerCase() === 'l' && !e.shiftKey && !e.altKey && !e.repeat && !panelBtn.hidden && !ctx.design.isOpen()) ctx.view.toggleSidebar();
     else if (e.key === 't' || e.key === 'T') toggleTool('tweaks');
     else if ((e.key === 'a' || e.key === 'A') && ctx.comments && !ctx.static) toggleTool('agent');
     else if ((e.key === 'c' || e.key === 'C') && e.shiftKey) ctx.comments.toggleHidden();

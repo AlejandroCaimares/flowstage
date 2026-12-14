@@ -50,10 +50,24 @@ test('source and route writes reject guests and cross-site requests over HTTP', 
   assert.deepEqual(await (await fetch(base + '/__fs/screens/pending', { method: 'POST' })).json(), { pending: false });
   assert.deepEqual(await (await fetch(base + '/__fs/screens/pending')).json(), { pending: false });
   const forwarded = { 'x-forwarded-for': '192.0.2.5' };
-  for (const [endpoint, method] of [['code', 'GET'], ['code/match', 'POST'], ['screens/find', 'POST']]) {
+  for (const [endpoint, method] of [['code', 'GET'], ['code/match', 'POST'], ['screens/find', 'POST'], ['tokens/upload', 'POST'], ['docs/upload', 'POST'], ['components/upload', 'POST'], ['design-md/upload', 'POST']]) {
     assert.equal((await fetch(base + '/__fs/' + endpoint, { method, headers: forwarded })).status, 403);
     assert.equal((await fetch(base + '/__fs/' + endpoint, { method, headers: { origin: 'http://external.example.test' } })).status, 403);
   }
+  // Connecting a source from an empty page writes only for this computer.
+  assert.equal((await fetch(base + '/__fs/design-systems', { headers: forwarded })).status, 403);
+  assert.equal((await fetch(base + '/__fs/design-systems')).status, 200);
+  assert.equal((await fetch(base + '/__fs/figma/connect', { method: 'POST', headers: forwarded, body: JSON.stringify({ file: 'https://www.figma.com/design/AbC123fileKey/Test' }) })).status, 403);
+  const figma = await fetch(base + '/__fs/figma/connect', { method: 'POST', body: JSON.stringify({ file: 'https://www.figma.com/design/AbC123fileKey/Test' }) });
+  assert.equal(figma.status, 200);
+  assert.equal((await figma.json()).file, 'AbC123fileKey');
+  assert.equal(JSON.parse(await fs.readFile(path.join(dir, 'flowstage.json'), 'utf8')).figma.file, 'https://www.figma.com/design/AbC123fileKey/Test');
+  // Uploads from the empty pages: code token files are kept for the agent, Markdown goes to docs/, component source to components/.
+  const tokens = await fetch(base + '/__fs/tokens/upload', { method: 'POST', body: JSON.stringify({ files: [{ name: 'theme.ts', text: 'export const brand = "#123456";' }] }) });
+  assert.deepEqual(await tokens.json(), { ok: true, written: 1, convert: ['theme.ts'] });
+  assert.deepEqual(await (await fetch(base + '/__fs/docs/upload', { method: 'POST', body: JSON.stringify({ files: [{ name: 'intro.md', text: '# Intro' }] }) })).json(), { ok: true, written: 1 });
+  assert.deepEqual(await (await fetch(base + '/__fs/components/upload', { method: 'POST', body: JSON.stringify({ files: [{ name: 'Button.tsx', text: 'export const Button = null;' }] }) })).json(), { ok: true, files: ['components/Button.tsx'] });
+  assert.deepEqual(await (await fetch(base + '/__fs/design-md/upload', { method: 'POST', body: JSON.stringify({ files: [{ name: 'DESIGN.md', text: '# Design' }] }) })).json(), { ok: true, file: 'DESIGN.md' });
   for (const name of ['.env', '../package.json', '/etc/passwd']) {
     assert.equal((await fetch(base + '/__fs/code?' + new URLSearchParams({ file: name }))).status, 404);
   }

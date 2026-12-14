@@ -22,3 +22,15 @@ export const readBody = (req, limit = 50e6) => new Promise((resolve, reject) => 
 export function lanAddresses() {
   return Object.values(os.networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
 }
+
+/** An explicit gzip preference takes precedence over the wildcard, including q=0. */
+export function acceptsGzip(header = '') {
+  let wildcard = false;
+  for (const item of header.toLowerCase().split(',')) {
+    const [coding, weight] = item.trim().split(/\s*;\s*/);
+    const allowed = weight === undefined || Number(weight.replace(/^q\s*=\s*/, '')) > 0;
+    if (coding === 'gzip') return allowed;
+    if (coding === '*') wildcard = allowed;
+  }
+  return wildcard;
+}
