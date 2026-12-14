@@ -138,8 +138,8 @@ export function createLayers(side, opts) {
     const rows = [];
     const walk = (n, d) => {
       const hasKids = n.kids > 0, isOpen = !!n.children;
-      const row = h('div', { class: 'ds-row ly-el' + (n.hidden ? ' hidden' : ''), role: 'treeitem', 'aria-level': String(d + 1),
-        'aria-expanded': hasKids ? String(isOpen) : null, 'data-node': n.id, style: `padding-left:${6 + d * 14}px`,
+      const row = h('div', { class: 'ds-row ly-el' + (n.id === t.data.sel ? ' on' : '') + (n.hidden ? ' hidden' : ''), role: 'treeitem', 'aria-level': String(d + 1),
+        'aria-selected': String(n.id === t.data.sel), 'aria-expanded': hasKids ? String(isOpen) : null, 'data-node': n.id, style: `padding-left:${6 + d * 14}px`,
         title: 'Open in Design', onclick: () => opts.pickInScreen(item.id, n.id) },
       hasKids ? chev(isOpen, () => { if (isOpen) { t.closed.add(n.id); t.open.delete(n.id); } else { t.open.add(n.id); t.closed.delete(n.id); } loadTree(item.id); }) : noChev(),
       h('i', { class: 'ds-kind k-' + n.kind, html: I[n.kind] || I.frame }),
@@ -235,5 +235,8 @@ export function createLayers(side, opts) {
     sel?.scrollIntoView({ block: 'nearest' });
   }
 
-  return { paint, cancel: () => renaming?.(false), refreshScreen: (id) => { if (expanded.has(id)) loadTree(id); } };
+  return { paint, cancel: () => renaming?.(false),
+    refreshScreen: (id) => { if (expanded.has(id)) loadTree(id); },
+    /** Open a screen into its layer tree (Design selected something in it). */
+    expand: (id) => { if (!expanded.has(id)) toggleScreen(id); } };
 }

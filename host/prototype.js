@@ -173,7 +173,7 @@ export function mountPrototype(root, ctx, route) {
         anchor: () => { const sc2 = screenOf(f); return sc2 ? { view: 'prototype', screen: sc2.id, surface: s.id } : { view: 'prototype', surface: s.id, path: pathOf(f) }; },
         match: (c) => { const a = c.anchor; if (a.view === 'flow') return false; const sc2 = screenOf(f); return sc2 ? a.screen === sc2.id : !a.screen && a.surface === s.id && a.path === pathOf(f); } }));
       // Design mode: select and change layers on this screen (a preview over the app).
-      f.screen.append(ctx.design.layer(f, { wheel: true, name: () => screenOf(f)?.title || s.label || s.id,
+      f.screen.append(ctx.design.layer(f, { wheel: true, screen: () => screenOf(f)?.id, name: () => screenOf(f)?.title || s.label || s.id,
         anchor: () => { const sc2 = screenOf(f); return sc2 ? { view: 'prototype', screen: sc2.id, surface: s.id } : { view: 'prototype', surface: s.id, path: pathOf(f) }; } }));
       const label = h('div', { class: 'frame-label' });
       f.labelEl = label;

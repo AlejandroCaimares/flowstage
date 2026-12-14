@@ -137,7 +137,7 @@ export function createDesign(ctx) {
     if (!L) return;
     if (m.event === 'editRects') paintRects(L, m);
     if (m.event === 'edits') { L.applied = m.applied || 0; paintBadge(L); }
-    if (m.event === 'editTree' && tree.L === L) treeSoon();
+    if (m.event === 'editTree') treeSoon();
   });
   // An app can load its own copy of the bridge (a file in its public folder). An old copy can't do Layers.
   const BRIDGE_DESIGN = 3;
@@ -268,7 +268,6 @@ export function createDesign(ctx) {
     for (const x of overlays) if (x !== L) x.box.hidden = true;
     sel = snap ? { L, snap } : null;
     if (!sel && L) L.box.hidden = true;
-    if (L) tree.L = L;
     paintPanel();
     treeSoon(true);
   }
@@ -475,86 +474,17 @@ export function createDesign(ctx) {
   }
   document.addEventListener('pointerdown', (e) => { if (tokPop && !tokPop.contains(e.target) && !e.target.closest('.ds-tokbtn')) closeTokens(); }, true);
 
-  // ---------- Layers panel ----------
-  const tree = { L: null, data: null, busy: false, again: false };
-  const layersEl = h('div', { class: 'ds-layers' });
+  // ---------- Layers ----------
+  // The one Layers panel (layers.js: Canvas, and the left dock of Prototype and Flow) shows a screen's tree. Design only
+  // says when the selection or structure changed, so that panel re-reads the tree and highlights the selected layer.
   let treeT = 0;
-  function treeSoon(scroll) {
+  function treeSoon() {
     if (!open) return;
     clearTimeout(treeT);
-    treeT = setTimeout(() => loadTree(scroll), 60);
+    treeT = setTimeout(() => ctx.onDesignTree?.((sel && sel.L.f) || live().find((L) => L.f.bridge)?.f || null), 60);
   }
-  function treeOverlay() {
-    const all = live();
-    if (tree.L && all.includes(tree.L)) return tree.L;
-    return (sel && all.includes(sel.L) && sel.L) || all.find((L) => L.f.bridge) || all[0] || null;
-  }
-  async function loadTree(scroll) {
-    const L = treeOverlay();
-    tree.L = L;
-    if (!L || !L.f.bridge) { tree.data = null; paintLayers(); return; }
-    if (tree.busy) { tree.again = true; return; }
-    tree.busy = true;
-    try { tree.data = await L.f.rpc('editTree', { open: [...L.open], closed: [...L.closed] }, 4000); }
-    catch { tree.data = null; }
-    tree.busy = false;
-    paintLayers(scroll);
-    if (tree.again) { tree.again = false; loadTree(); }
-  }
+  const loadTree = treeSoon;
   const nameOf = (L) => (L?.opts.name && L.opts.name()) || L?.f.device.label || 'Screen';
-  function paintLayers(scroll) {
-    const top = layersEl.querySelector('.ds-tree')?.scrollTop || 0;
-    const all = live().filter((L) => L.f.bridge);
-    const L = tree.L;
-    const picker = all.length > 1
-      ? h('select', { class: 'ds-sel ds-screen', title: 'Which screen’s layers to show', onchange: (e) => { tree.L = all[Number(e.target.value)]; loadTree(); } },
-        ...all.map((x, i) => h('option', { value: String(i), selected: x === L }, nameOf(x))))
-      : null; // one screen: the root row names it
-    const body = h('div', { class: 'ds-tree' });
-    if (!L) body.append(h('p', { class: 'ds-empty' }, 'No screen on stage.'));
-    else if (!L.f.bridge) body.append(h('p', { class: 'ds-empty' }, 'This screen has no Flowstage bridge, so its layers can’t be read.'));
-    else if (stale(L)) body.append(h('p', { class: 'ds-empty' }, 'This app loads an older copy of the Flowstage bridge. Copy bridge/flowstage-bridge.js from Flowstage into the app again and reload to select layers here.'));
-    else if (!tree.data) body.append(h('p', { class: 'ds-empty' }, 'Reading layers…'));
-    else {
-      const selId = sel && sel.L === L ? tree.data.sel : null;
-      const walk = (n, depth, inSel) => {
-        const isSel = n.id === selId;
-        const hasKids = n.kids > 0;
-        const isOpen = !!n.children;
-        const rowEl = h('div', { class: 'ds-row' + (isSel ? ' on' : inSel ? ' in-sel' : '') + (depth === 0 ? ' root' : ''), style: `padding-left:${6 + depth * 14}px`, 'data-id': n.id, role: 'treeitem', 'aria-selected': String(isSel), 'aria-expanded': hasKids ? String(isOpen) : null },
-          hasKids ? h('button', { class: 'ds-chev' + (isOpen ? ' open' : ''), title: isOpen ? 'Collapse' : 'Expand', html: I.chevron, onclick: (e) => { e.stopPropagation(); toggleNode(n, isOpen); } }) : h('span', { class: 'ds-chev none' }),
-          h('i', { class: 'ds-kind k-' + n.kind, html: depth === 0 ? I.frame : I[n.kind] || I.frame }),
-          h('span', { class: 'ds-name' }, depth === 0 ? nameOf(L) : n.name || 'layer'),
-          n.edited ? h('span', { class: 'ds-dot', title: 'Has design changes (preview, not in code)' }) : null,
-          depth ? h('button', { class: 'ds-ib ds-eye' + (n.hidden ? ' on' : ''), title: n.hidden ? 'Show layer' : 'Hide layer', html: n.hidden ? I.eyeOff : I.eye,
-            onclick: async (e) => { e.stopPropagation(); const snap = await L.f.rpc('editPickId', { node: n.id }, 3000).catch(() => null); if (!snap) return; select(L, snap); set('display', n.hidden ? null : 'none'); } }) : null);
-        if (n.hidden) rowEl.classList.add('hidden');
-        rowEl.addEventListener('mouseenter', () => L.f.rpc('editHoverId', { node: n.id }).catch(() => {}));
-        rowEl.addEventListener('mouseleave', () => L.f.rpc('editHoverId', {}).catch(() => {}));
-        rowEl.addEventListener('click', async () => {
-          if (L.opts.enabled && !L.opts.enabled()) return ctx.toast(L.opts.why || 'Pause first to design.');
-          const snap = await L.f.rpc('editPickId', { node: n.id }, 3000).catch(() => null);
-          if (snap) select(L, snap);
-        });
-        rowEl.addEventListener('dblclick', () => { if (hasKids) toggleNode(n, isOpen); });
-        body.append(rowEl);
-        if (isOpen) n.children.forEach((c) => walk(c, depth + 1, inSel || isSel));
-      };
-      walk(tree.data.root, 0, false);
-    }
-    layersEl.replaceChildren(...[
-      h('header', null, h('i', { class: 'ds-ico', html: I.layers }), h('b', null, 'Layers'), h('div', { class: 'grow' }),
-        h('button', { class: 'ds-ib', title: 'Close Design (D)', html: I.close, onclick: () => setOpen(false) })),
-      picker ? h('div', { class: 'ds-screen-row' }, picker) : null,
-      body].filter(Boolean));
-    body.scrollTop = top;
-    if (scroll) body.querySelector('.ds-row.on')?.scrollIntoView({ block: 'nearest' });
-  }
-  function toggleNode(n, isOpen) {
-    const L = tree.L;
-    if (isOpen) { L.closed.add(n.id); L.open.delete(n.id); } else { L.open.add(n.id); L.closed.delete(n.id); }
-    loadTree();
-  }
 
   // ---------- the Design panel ----------
   const panel = h('div', { class: 'ds' });
@@ -765,6 +695,7 @@ export function createDesign(ctx) {
     const scrollTop = panel.querySelector('.ds-body')?.scrollTop || 0;
     panel.replaceChildren();
     panel.append(
+      ...[ctx.rightTabs?.('design')].filter(Boolean),
       h('header', null, h('div', { class: 'ds-tabs' }, h('span', { class: 'on' }, 'Design')), h('div', { class: 'grow' }),
         h('button', { class: 'ds-ib', title: 'Undo (⌘Z)', disabled: !past.length, onclick: undo, html: I.undo }),
         h('button', { class: 'ds-ib', title: 'Redo (⇧⌘Z)', disabled: !future.length, onclick: redo, html: I.redo }),
@@ -1161,7 +1092,7 @@ export function createDesign(ctx) {
     if (!open) { closeTokens(); if (sel?.L.f.bridge) sel.L.f.rpc('editClear').catch(() => {}); sel = null; }
     for (const L of overlays) { syncOverlay(L); if (L.f.bridge) L.f.rpc('editMode', { on: open }).catch(() => {}); }
     paintPanel();
-    if (open) { paintLayers(); loadTree(); live().forEach(checkBridge); void ctx.whereUsed?.ensure(); }
+    if (open) { treeSoon(); live().forEach(checkBridge); void ctx.whereUsed?.ensure(); }
     zoomShow();
     ctx.onDesignOpen?.(open);
   }
@@ -1209,13 +1140,20 @@ export function createDesign(ctx) {
       if (!overlays.delete(overlay)) return;
       if (sel?.L === overlay) deselect();
       if (open) treeSoon();
-    }, setOpen, toggle: () => setOpen(!open), isOpen: () => open, panel, layersPanel: layersEl,
+    }, setOpen, toggle: () => setOpen(!open), isOpen: () => open, panel,
     /** For the Canvas Layers panel: a live screen's layer tree (null when it can't be read), and its kind icons. */
     async screenTree(f, { open: openIds = [], closed = [] } = {}) {
       if (!f?.bridge || stale(overlayOf(f))) return null;
       return f.rpc('editTree', { open: openIds, closed }, 4000).catch(() => null);
     },
     icons: I,
+    /** The live screen showing `screen` (null when none is on stage). */
+    frameForScreen(screen) {
+      const all = live().filter((L) => L.f.bridge);
+      const hit = all.filter((L) => L.opts.screen?.() === screen);
+      return (hit.find((L) => sel && sel.L === L) || hit[0] || (all.length === 1 && !all[0].opts.screen ? all[0] : null))?.f || null;
+    },
+    screenOfFrame(f) { return overlayOf(f)?.opts.screen?.() ?? null; },
     /** Open Design on one layer of a live screen (from the Canvas Layers panel). */
     async pickInScreen(f, node) {
       const L = overlayOf(f);
@@ -1233,7 +1171,7 @@ export function createDesign(ctx) {
     /** The where-used map learned more screens: the inspector's "used on" line keeps up. */
     onWhereUsed() { if (sel) paintPanel(); },
     /** A view is mounting: its old overlays go. */
-    reset() { closeTokens(); sel = null; overlays.clear(); tree.L = null; tree.data = null; zm.row = null; zm.z = 1; zm.tx = zm.ty = 0; if (open) { paintPanel(); paintLayers(); } setTimeout(zoomShow, 0); },
+    reset() { closeTokens(); sel = null; overlays.clear(); zm.row = null; zm.z = 1; zm.tx = zm.ty = 0; if (open) paintPanel(); setTimeout(zoomShow, 0); },
     /** Zoom changed: keep boxes and badges crisp. */
     rescale() { for (const L of overlays) paintBadge(L); },
     onTheme() { tokenCache = new Map(); if (sel) refresh(); },

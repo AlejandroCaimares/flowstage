@@ -12,7 +12,8 @@ export function createDockLayers(ctx) {
   let side = null, bar = null, list = null, watch = null, own = '', layers = null, pages = null;
 
   const enabled = () => ctx.prefs.tweaks?.layersDock !== false;
-  const mode = () => (ctx.prefs.dockMode === 'layers' ? 'layers' : 'sidebar');
+  // Designing always shows Layers: the layer you pick lives in that tree.
+  const mode = () => (ctx.design?.isOpen() || ctx.prefs.dockMode === 'layers' ? 'layers' : 'sidebar');
   const model = () => ctx.board?.value?.();
   // Before Canvas measures and saves its first layout, offer read-only screen navigation.
   let fallback;
@@ -21,6 +22,8 @@ export function createDockLayers(ctx) {
   });
   const screenTitle = (id) => (ctx.manifest.screens || []).find((s) => s.id === id)?.title || id;
   let selection = new Set();
+  const screenOfItem = (id) => pageOf(model())?.items.find((i) => i.id === id)?.screen;
+  const itemOfScreen = (screen) => pageOf(model())?.items.find((i) => i.type === 'screen' && i.screen === screen)?.id;
 
   /** The same panels Canvas builds, over the same board; built once per mounted view. */
   function build() {
@@ -54,8 +57,15 @@ export function createDockLayers(ctx) {
       screenTitle,
       icons: ctx.design.icons,
       // A screen's own element tree needs Design mode on a live frame; the board rows are what this panel is for.
-      screenTree: async () => ({ message: 'Press D (Design) to select layers inside a live screen.' }),
-      pickInScreen: async () => {},
+      // A screen's own layers come from its live frame (Design's tree); only the screen on stage is running.
+      screenTree: async (id, sets) => {
+        const frame = ctx.design.frameForScreen(screenOfItem(id));
+        return frame ? ctx.design.screenTree(frame, sets) : { message: 'Open this screen to see its layers.' };
+      },
+      pickInScreen: async (id, node) => {
+        const frame = ctx.design.frameForScreen(screenOfItem(id));
+        if (!frame || !(await ctx.design.pickInScreen(frame, node))) ctx.toast('Could not open that layer in Design.');
+      },
     });
   }
 
@@ -76,9 +86,19 @@ export function createDockLayers(ctx) {
       pages.panel.hidden = !model();
       pages.paint();
       layers.paint();
+      if (ctx.design?.isOpen()) designTree(null);
     }
     bar.querySelectorAll('.dl-tab').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === mode())));
     ctx.renderTopbar?.();
+  }
+
+  /** Design selected or changed something: open that screen's tree and re-read it. */
+  function designTree(frame) {
+    if (!layers) return;
+    const id = itemOfScreen(frame ? ctx.design.screenOfFrame(frame) : ctx.view?.selectedScreen?.());
+    if (!id) return;
+    layers.expand(id);
+    layers.refreshScreen(id);
   }
 
   function set(m) { ctx.prefs.dockMode = m; ctx.savePrefs(); paint(); }
@@ -103,5 +123,5 @@ export function createDockLayers(ctx) {
   /** The tweak flipped: the tab's own panel redraws without (or with) its title and close button. */
   function refresh() { ctx.view?.repaintSidebar?.(); paint(); }
 
-  return { attach, detach, refresh, enabled, paint, showSidebar: () => set('sidebar') };
+  return { attach, detach, refresh, enabled, paint, designTree, showSidebar: () => set('sidebar') };
 }

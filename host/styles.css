@@ -884,10 +884,7 @@ html.designing .ds-badge:hover { opacity: 1; }
 html.ds-panning, html.ds-panning * { cursor: grabbing !important; }
 
 /* docks: Layers on the left (States / Flows step aside), Design on the right */
-#dock-left > #layers:not(.open) { opacity: 0; visibility: hidden; pointer-events: none; transform: translateX(-28px) scale(.98); position: absolute; inset: 0; }
-#dock-left > #layers.open { display: flex; flex-direction: column; }
-html.designing #dock-left { width: 280px; }
-html.designing #dock-left > .side, html.designing .panel-btn { display: none; }
+html.designing .panel-btn { display: none; }
 .cv-hint-ds, html.designing .cv-hint { display: none; }
 html.designing .cv-hint-ds { display: inline; }
 .ds-zoom[hidden] { display: none; }
@@ -2630,3 +2627,7 @@ html[data-app-theme="dark"] #lint { --bg: #26262c; --bg2: #323239; --line: #3a3a
   #dock:has(#lint.open) { width: min(340px, 95vw); }
   #topbar:has([data-fs="lint"]) .controls .btn:not([data-fs="lint"]) span { display: none; }
 }
+
+/* Properties | Design: one right panel, switched like States | Layers */
+.rt-tabs { padding-right: 16px; }
+#dock.swap > *, #dock.swap ~ * { transition: none !important; }

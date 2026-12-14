@@ -193,7 +193,7 @@ export function mountCanvas(root, ctx, route) {
         inspect: (x, y) => f.bridge ? f.rpc('inspect', { x, y }, 1500) : null,
         epoch: () => `${frames.epoch()}:${entry.geometry ?? 0}:${f.bridge}`,
         anchor: () => ({ view: 'canvas', page: pageId, screen: id }), match: (c) => c.anchor.view !== 'flow' && c.anchor.screen === id }));
-    pins.append(ctx.design.layer(f, { anchor: () => ({ view: 'canvas', page: pageId, screen: id }), name: () => sc.title || sc.id }));
+    pins.append(ctx.design.layer(f, { screen: () => id, anchor: () => ({ view: 'canvas', page: pageId, screen: id }), name: () => sc.title || sc.id }));
     frameBox.append(pins);
     const card = h('div', { class: 'cv-card', 'data-id': id, style: `width:${f.outerW}px` },
       h('div', { class: 'cv-title' }, h('span', { class: 'n' }, sc.number ?? String(n)), h('b', null, sc.title || sc.id),
@@ -695,7 +695,7 @@ export function mountCanvas(root, ctx, route) {
   });
 
   // ---------- layers panel (L) ----------
-  function layersOpen() { return !!ctx.prefs.canvasLayers && !ctx.design?.isOpen(); }
+  function layersOpen() { return !!ctx.prefs.canvasLayers; }
   function setLayersOpen(v) {
     ctx.prefs.canvasLayers = !!v; ctx.savePrefs();
     side.classList.toggle('gone', !layersOpen());
@@ -1307,6 +1307,14 @@ export function mountCanvas(root, ctx, route) {
   };
 
   return {
+    /** Design selected or changed something in a live screen: open that card's tree in Layers and re-read it. */
+    designTree(f) {
+      const card = activeCards.find((x) => x.frame === f);
+      const id = card?.el.dataset.boardId;
+      if (!id) return;
+      layers.expand(id);
+      layers.refreshScreen(id);
+    },
     unmount() {
       responsiveDialog?.close();
       if (captureMode) { delete window.__fsImageExport; document.documentElement.classList.remove('fs-image-export'); }

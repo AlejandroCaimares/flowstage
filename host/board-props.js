@@ -130,7 +130,7 @@ export function createBoardProps(ctx, opts) {
     if (!open) return;
     const items = selected();
     const scroll = el.querySelector('.ds-body')?.scrollTop || 0;
-    el.replaceChildren(header(items), body(items));
+    el.replaceChildren(...[ctx.rightTabs?.('props'), header(items), body(items)].filter(Boolean));
     const bodyEl = el.querySelector('.ds-body');
     if (bodyEl && scroll) bodyEl.scrollTop = scroll;
   }

@@ -497,6 +497,19 @@ function setTool(id) {
   if (['sticky', 'text', 'shape', 'connector'].includes(id)) ctx.view?.setAnnotationTool?.(id);
   renderToolbar();
 }
+/** The right dock's switch: Properties and Design share one panel slot, like States and Layers on the left. */
+ctx.rightTabs = (active) => {
+  const both = ctx.view?.propsSupported?.() && ctx.design?.enabled() && ctx.view?.designTool?.() !== false;
+  const tab = (id, label) => h('button', { type: 'button', class: 'dl-tab', 'aria-pressed': String(active === id), onclick: () => {
+    if (active === id) return;
+    // Instant, like States | Layers: no slide or fade between the two panels.
+    const dock = $('#dock');
+    dock.classList.add('swap');
+    setTool(id);
+    requestAnimationFrame(() => requestAnimationFrame(() => dock.classList.remove('swap')));
+  } }, label);
+  return both ? h('div', { class: 'dl-tabs rt-tabs', role: 'group', 'aria-label': 'Right panel' }, tab('props', 'Properties'), tab('design', 'Design')) : null;
+};
 function toggleTool(id) {
   if (['section', 'sticky', 'text', 'shape', 'connector'].includes(id)) return setTool(toolsOn()[id] ? 'cursor' : id);
   ctx.view?.setSectionTool?.(false);
@@ -612,7 +625,7 @@ function updateDock() {
   if (occupied) ctx.lint?.close();
   document.documentElement.style.setProperty('--dock-w', occupied || ctx.lint?.open() ? '352px' : '0px');
   // Designing, the Layers panel takes the left (States / Flows step aside).
-  document.documentElement.style.setProperty('--dock-l', designing || (left && !left.classList.contains('gone')) ? (designing ? '292px' : '352px') : '0px');
+  document.documentElement.style.setProperty('--dock-l', left && !left.classList.contains('gone') ? '352px' : '0px');
 }
 /** The project mark: "logo" in flowstage.json is an image path (next to the manifest), a URL / data URL, inline <svg>, or a short emoji/letter. */
 function logoSrc(v) {
@@ -730,10 +743,15 @@ async function boot() {
   ctx.design = createDesign(ctx);
   panelBtn.innerHTML = ctx.design.icons.chevron;
   $('#design').append(ctx.design.panel);
-  $('#layers').append(ctx.design.layersPanel);
+  ctx.onDesignTree = (f) => { ctx.dockLayers?.designTree(f); ctx.view?.designTree?.(f); };
+  let sideOpenedForDesign = false;
   ctx.onDesignOpen = (open) => {
+    // Layers is part of designing: a collapsed left panel opens with Design and closes again after it.
+    const side = ctx.view?.sidebar?.();
+    if (open && side && !side.open) { ctx.view.toggleSidebar(); sideOpenedForDesign = true; }
+    else if (!open && sideOpenedForDesign) { sideOpenedForDesign = false; if (ctx.view?.sidebar?.()?.open) ctx.view.toggleSidebar(); }
     $('#design').classList.toggle('open', open);
-    $('#layers').classList.toggle('open', open);
+    ctx.dockLayers?.paint();
     if (open && tweaksOpen) setTweaksOpen(false);
     if (open) setHand(false);
     renderTopbar();
