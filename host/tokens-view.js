@@ -737,9 +737,8 @@ export function createTokensView(ctx, opts) {
     const seg = h('div', { class: 'seg tk-filters', role: 'group', 'aria-label': 'Show' }, ...FILTERS.map(([k, text]) => h('button', {
       class: state.filter === k ? 'on' : '', 'aria-pressed': String(state.filter === k), disabled: k !== 'all' && !counts[k],
       onclick: () => { state.filter = k; paint(); filtered(); } }, text, counts[k] && k !== 'all' ? h('span', { class: 'tk-count' }, counts[k]) : null)));
-    const scan = !opts.screens()?.length ? null : state.scanning
-      ? h('span', { class: 'tk-scan muted', role: 'status' }, `Looking at screens… ${state.scanning.done}/${state.scanning.total}`)
-      : h('button', { class: 'btn ghost tk-scanbtn', title: 'Load each screen once and see which tokens it uses', onclick: scanUsage, disabled: !state.tokens.some((t) => t.css) }, state.usage ? 'Rescan usage' : 'Find where tokens are used');
+    // The scan itself starts from a token's detail or its menu; the header only reports progress.
+    const scan = state.scanning ? h('span', { class: 'tk-scan muted', role: 'status' }, `Looking at screens… ${state.scanning.done}/${state.scanning.total}`) : null;
     // On the board the chips would crowd the floating bar: the same filters, as one dropdown.
     const filterMenu = menu({ title: 'Show', class: 'tk-filter-menu', value: state.filter, align: 'right',
       items: FILTERS.filter(([k]) => k === 'all' || k === state.filter || counts[k]).map(([k, text]) => ({ value: k, label: text, detail: k === 'all' ? String(counts.all) : String(counts[k]) })),
