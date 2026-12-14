@@ -50,6 +50,9 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     const { send, close } = await connect(t.webSocketDebuggerUrl);
     try {
       await send('Emulation.setDeviceMetricsOverride', { width: 2400, height: 2400, deviceScaleFactor: 2, mobile: false });
+      // Pictures are taken in parallel tabs of one window. A tab that is not in front paints stale or tiled frames
+      // (a screen drawn over and over down the picture), so each tab is told it has focus and is brought to the front to shoot.
+      await send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
       await send('Page.navigate', { url });
       const until = Date.now() + timeout;
       let cap = null;
@@ -62,7 +65,19 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       if (!cap || !cap.ready) throw new Error(`timed out taking a picture of "${screenId}"`);
       if (cap.error) throw new Error(cap.error);
       if (cap.signIn) throw Object.assign(new Error('This route needs sign-in.'), { signIn: true });
-      const s = await send('Page.captureScreenshot', { format: 'png', clip: { x: cap.rect.x, y: cap.rect.y, width: cap.rect.w, height: cap.rect.h, scale: 1 } });
+      const shoot = async () => {
+        await send('Page.bringToFront').catch(() => {});
+        // Two frames after coming to the front, so the tab has painted as the visible one.
+        await send('Runtime.evaluate', { expression: 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))', awaitPromise: true }).catch(() => {});
+        return send('Page.captureScreenshot', { format: 'png', clip: { x: cap.rect.x, y: cap.rect.y, width: cap.rect.w, height: cap.rect.h, scale: 1 } });
+      };
+      // Two shots that disagree mean a glitchy paint: take it again (up to three times) and keep the last agreeing pair.
+      let s = await shoot();
+      for (let attempt = 0; attempt < 2 && s.result?.data; attempt++) {
+        const again = await shoot();
+        if (again.result?.data === s.result.data) break;
+        s = again;
+      }
       if (!s.result?.data) throw new Error(s.error?.message || 'Chrome returned no screenshot');
       if (version !== generation) throw new Error('Canvas pictures were cleared');
       await fsp.mkdir(path.dirname(file), { recursive: true });
