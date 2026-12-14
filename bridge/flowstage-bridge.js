@@ -884,6 +884,54 @@
     return { tag: tag, name: name || null, id: el.id || null, cls: cls || null, text: text.slice(0, 40) };
   }
 
+  // Read author declarations, not inherited values repeated on every descendant.
+  ops.designLint = function (m) {
+    var props = ['color', 'background-color', 'border-color', 'border-radius', 'font-size', 'padding', 'margin', 'gap', 'box-shadow'];
+    var nodes = [], invalid = [], rules = [];
+    (m.selectors || []).forEach(function (selector, index) {
+      try { document.body.matches(selector); rules.push({ selector: selector, index: index }); }
+      catch (e) { invalid.push(index); }
+    });
+    var elements = document.body.querySelectorAll('*');
+    var limit = Math.min(elements.length, 600);
+    for (var i = 0; i < limit; i++) {
+      var el = elements[i];
+      if (!el.getClientRects().length || getComputedStyle(el).visibility !== 'visible') continue;
+      var matches = rules.filter(function (r) { return el.matches(r.selector); });
+      var declarations = {}, styles = rulesFor(el);
+      if (styles.length) props.forEach(function (prop) {
+        var value = declaredOf(styles, prop);
+        if (value && value.length < 160 && !/var\(|url\(/i.test(value)) declarations[prop] = value;
+      });
+      var control = el.matches('button, select, textarea, input:not([type=hidden])');
+      if (!control && !matches.length && !Object.keys(declarations).length) continue;
+      var source = sourceOf(el) || { components: [] };
+      var named = el.closest('[data-fs-component]');
+      nodes.push({
+        selector: uniquePath(el), label: labelOf(el), declarations: declarations,
+        rules: matches.map(function (r) { return r.index; }),
+        control: control ? (el.type === 'checkbox' || el.type === 'radio' ? el.type : el.tagName.toLowerCase()) : null,
+        components: source.components.concat(named ? [named.getAttribute('data-fs-component')] : []),
+        file: source.explicit || source.react || source.file
+      });
+    }
+    return { nodes: nodes, invalid: invalid, partial: elements.length > limit };
+  };
+
+  var lintHighlight;
+  ops.revealLint = function (m) {
+    var el = document.querySelector(m.selector);
+    if (!el || !el.getClientRects().length) return false;
+    el.scrollIntoView({ block: 'center', inline: 'nearest' });
+    if (lintHighlight) lintHighlight.cancel();
+    lintHighlight = el.animate([
+      { outline: '3px solid #ff6700', outlineOffset: '3px', offset: 0 },
+      { outline: '3px solid #ff6700', outlineOffset: '3px', offset: 0.85 },
+      { outline: '3px solid transparent', outlineOffset: '3px' }
+    ], 4000);
+    return true;
+  };
+
   function snapshot(el) {
     var cs = getComputedStyle(el), rules = rulesFor(el), styles = {}, declared = {}, tokens = {}, up = [];
     // Text color and type are inherited: with nothing on the element, the token is on a parent (often :root).

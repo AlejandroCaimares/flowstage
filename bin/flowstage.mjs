@@ -12,7 +12,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { findRoutes, saveFoundScreens } from './routes.mjs';
 import { authPath, resolveRoute } from '../host/routes-path-core.js';
-import { importFolder, importGit } from './import.mjs';
+import { importFolder, importGit, staticStorybook } from './import.mjs';
 import { gitRemote, installArgs, projectCommands, runCommand, splitCommand } from './git-import-core.mjs';
 import { createInterface } from 'node:readline/promises';
 import { codeFiles, matchSource, readCode } from './code.mjs';
@@ -1461,8 +1461,7 @@ async function initDesignSystem(dir, args) {
   if (fs.existsSync(manifestFile)) {
     console.log(c.yellow('  skip ') + MANIFEST + c.dim(' (exists; set "type": "design-system" in it by hand)'));
   } else {
-    const storybook = ['index.json', 'stories.json'].some((file) => fs.existsSync(path.join(dir, 'storybook-static', file)))
-      ? 'storybook-static/' : undefined;
+    const storybook = staticStorybook(dir);
     await fsp.writeFile(manifestFile, JSON.stringify(starterManifest(name, { storybook }), null, 2) + '\n');
     console.log(c.green('  add ') + MANIFEST + c.dim(storybook ? ' (Storybook: storybook-static/)' : ''));
   }
@@ -2308,6 +2307,7 @@ function describeContext(x) {
   const k = x.context;
   if (!k) return [];
   const lines = [];
+  if (k.kind === 'design-lint') return [['lint', 'Recheck the listed findings in the Lint sidebar']];
   if (k.kind === 'flow') return [['flow', `the whole flow “${k.flow}”: ${k.steps.join(' · ')}`]];
   if (k.kind === 'signoff') {
     // "Changes requested" in a review: the note is the brief; it may be about the app (the screen's code) or its manifest entry.
@@ -2330,6 +2330,11 @@ function describeContext(x) {
   }
   if (k.kind === 'components') {
     if (k.request === 'gallery') lines.push(['components', 'Add a components gallery route to the app and configure it in flowstage.json. See docs/manifest.md#components.']);
+    if (k.request === 'from-screens') lines.push(['components', c.yellow('Make reusable components from the screens already in this project. Extract repeated UI into the app’s own components, add a gallery route where each opens by name, set components.gallery and components.names, then run flowstage check.')]);
+    return lines;
+  }
+  if (k.kind === 'docs') {
+    if (k.request === 'from-screens') lines.push(['docs', c.yellow('Write short Markdown docs under docs/ from the screens already in this project: the tokens, components and patterns they share. Base them on the real screens and code, then run flowstage check.')]);
     return lines;
   }
   if (k.kind === 'a11y') {
@@ -2350,6 +2355,10 @@ function describeContext(x) {
       return lines;
     }
     if (Array.isArray(k.findings)) return [['check', 'flowstage tokens lint, then flowstage check']];
+    if (k.fromScreens) {
+      lines.push(['tokens', c.yellow('Make the design tokens from the screens already in this project. Read the app’s CSS and the screens in flowstage.json, write a W3C DTCG token file under tokens/ for colour, typography, spacing, radii, shadows and motion, point tokens.files at it, then run flowstage tokens --live and flowstage check.')]);
+      return lines;
+    }
     // Suggested on the Tokens page: make each change in the token source files (or the CSS, for code-only tokens).
     lines.push(['tokens', c.yellow('Token changes suggested on the Tokens page. Make them in the token source files, in their own format; keep aliases as aliases.')]);
     if (k.files?.length) lines.push(['files', k.files.join(' · ')]);
@@ -2701,6 +2710,6 @@ async function componentsCmdRun(a) {
   const { launchChrome, connect, firstPage } = await import('./cdp.mjs');
   return componentsCmd(a, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage });
 }
-const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, 'setup-browser': (a) => setupBrowser(a, { warm: warmBrowser }), 'export-image': (a) => exportImageCmd(a, { readManifest }), dev, init, check, import: importCmd, trust: trustCmd, install: installCmd, screens: screensCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, a11y: a11yCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, checkManifest, sendOps }), 'install-skill': installSkill }[cmd];
+const run = { diff: () => diffCmd(process.argv.slice(3), { readManifest, tweakDefaults }), desktop: desktopCmd, home: (a) => homeCmd(a, { c, checkManifest }), projects: (a) => projectsCmd(a, { c }), add: (a) => addCmd(a, { c }), scan: (a) => scanCmd(a, { c }), remove: (a) => removeCmd(a, { c }), where: whereCmd, 'setup-browser': (a) => setupBrowser(a, { warm: warmBrowser }), 'export-image': (a) => exportImageCmd(a, { readManifest }), dev, init, check, import: importCmd, trust: trustCmd, install: installCmd, screens: screensCmd, shot, export: exportCmd, serve: serveCmd, comments: commentsCmd, status: statusCmd, publish: (a) => publishCmd(a, { exportProject, readManifest, readComments, writeComments, c }), unpublish: (a) => unpublishCmd(a, { readManifest, c }), tasks: tasksCmd, task: taskCmd, wait: waitCmd, who: whoCmd, targets: targetsCmd, go: goCmd, point: pointCmd, comment: commentCmd, reply: replyCmd, resolve: resolveCmd, watch: watchCmd, video: (a) => videoCmd(a, { c, readManifest }), tokens: tokensCmdRun, components: componentsCmdRun, a11y: a11yCmdRun, figma: (a) => figmaCmd(a, { c, readManifest, readComments, checkManifest, sendOps }), 'install-skill': installSkill }[cmd];
 if (!run) { console.log(HELP); process.exit(cmd ? 1 : 0); }
 run(args).catch((e) => { console.error(c.red(e.message || e)); process.exit(e.exitCode || 1); });

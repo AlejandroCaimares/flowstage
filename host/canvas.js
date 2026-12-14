@@ -27,7 +27,6 @@ import { createLayers, layerName, LAYERS_ICON } from './layers.js';
 import { unionBox } from './snap-core.js';
 import { closeMenu, menu } from './menu.js';
 import { compareItems, compareSelectionButton } from './compare-entry.js';
-import { maybeOpenFindScreens } from './find-screens.js';
 import { createBoardProps } from './board-props.js';
 import { contextMenu } from './context-menu.js';
 import { I } from './design-icons.js';
@@ -47,7 +46,6 @@ export function mountCanvas(root, ctx, route) {
   const cfg = m.canvas || {};
   if (cfg.render === 'app' && cfg.path && !route.params.has('code')) return mountAppBoard(root, ctx, route);
   const captureMode = route.params.has('export-image');
-  if (!captureMode) setTimeout(() => void maybeOpenFindScreens(ctx), 600); // once, right after `flowstage import`
   const screens = m.screens || [];
   const byId = new Map(screens.map((s) => [s.id, s]));
   function pageFor(data, params) {
@@ -1416,6 +1414,7 @@ export function mountCanvas(root, ctx, route) {
       if (q.get('props') === '1' && propsSupported()) props.setOpen(true);
     },
     /** The screen picked on the board (a tweak request says which screen was showing). */
+    selectedStory: () => componentsView?.selectedStory(),
     componentTweaks: () => componentsView?.tweaks(),
     selected: editor.selected,
     // Multiplayer: the camera as the board point in the middle of the window, and the zoom.

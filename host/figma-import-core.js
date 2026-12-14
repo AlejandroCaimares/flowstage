@@ -94,7 +94,7 @@ export function figmaImportPlan({ file, stack, nodes, source, title, manifest, v
   const backend = { react: 'React with Vite', html: 'plain HTML, CSS and JavaScript', vue: 'Vue', next: 'Next.js' }[stack];
   if (!nodes.length) {
     tasks.push({ id: makeTaskId(), anchor: { view: 'canvas' }, context: { kind: 'figma-import', file, stack },
-      text: `Open https://www.figma.com/design/${file}/ with the Figma MCP. Use get_metadata to find its top-level frames. Run flowstage figma import with --frames followed by their node IDs, --into pointing at this project, and --stack ${stack}. This will queue a task for each screen.` });
+      text: `Open https://www.figma.com/design/${file}/ with the Figma MCP. Use get_metadata to find its top-level frames. Run flowstage figma import with --frames followed by their node IDs, --into pointing at this project, and --stack ${stack}. Verify the new screens with flowstage check and confirm each has one task.` });
   }
   for (const node of nodes) {
     const id = allocate(taken, 'figma', node.name || node.id);
@@ -117,7 +117,7 @@ export function figmaImportPlan({ file, stack, nodes, source, title, manifest, v
       ? `Open ${url} with the Figma MCP. Use get_metadata to identify the frame, get_design_context to read its design, get_screenshot to save its reference at ${reference}, and get_variable_defs to map its variables.`
       : `Use the Figma frame at ${url} and its cached PNG at ${reference} as the reference. If you need more detail, use the Figma MCP tools get_design_context and get_variable_defs.`;
     tasks.push({ id: task, anchor: { view: 'canvas', screen: id }, context: { kind: 'figma-import', file, nodeId: node.id, screen: id, stack },
-      text: `Build “${name}” in ${backend}. ${open} Match the frame using this project’s tokens and components. Write working source for ${route} and add data-fs names for interactive elements. If this is the starter project, wire the stack’s app entry into flowstage.json. Keep the Figma link on the screen and mark this task done when the route is ready.` });
+      text: `Build “${name}” in ${backend}. ${open} Match the frame using this project’s tokens and components. Write working source for ${route} and add data-fs names for interactive elements. If this is the starter project, wire the stack’s app entry into flowstage.json. Keep the Figma link on the screen and run flowstage check. Open the route and compare it to the reference before marking this task done.` });
   }
   const groups = new Map();
   for (const node of nodes) {

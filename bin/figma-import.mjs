@@ -154,6 +154,10 @@ export async function importFigmaProject({ url, frames, into = '.', stack, name,
   const issues = [...(checkManifest?.(next)?.errs || []), ...checkBoard(board, next.screens.map((s) => s.id)).errs];
   if (issues.length) throw new Error(issues.join('\n'));
   const comments = readStore(oldComments?.toString('utf8'));
+  if (!plan.screens.length && comments.comments.some((c) => c.context?.kind === 'figma-import' &&
+      c.context.file === input.file && !c.context.nodeId && !c.resolved && c.task?.status !== 'done')) {
+    throw new Error('Frame discovery is already pending for this file. Open the existing agent task or choose frame IDs.');
+  }
   const at = new Date().toISOString();
   for (const task of plan.tasks) {
     applyOps(comments, [{ op: 'add', comment: { ...task, author: 'Flowstage', created: at } }, { op: 'send', id: task.id, to: 'agent', by: 'Flowstage', at }]);

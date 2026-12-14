@@ -177,7 +177,7 @@ test('Code Connect files and figma.config.json give component links', () => {
   ], { config, components: { Button: '99:1' }, file: 'AbC123fileKey' });
   assert.equal(links.links.filter((l) => !l.configured).length, 2);
   assert.equal(links.byComponent.get('button').nodeId, '12:34'); // Code Connect wins over figma.components
-  assert.equal(decorateStories([{ id: 'storybook:button--primary', group: 'Example/Button', title: 'Primary' }], { links })[0].figmaVia, 'code-connect');
+  assert.equal(decorateStories([{ id: 'storybook:button--primary', group: 'Example / Button', title: 'Primary' }], { links })[0].figmaVia, 'code-connect');
 });
 
 test('stories with parameters.design.url or a figma field get Open in Figma links', () => {

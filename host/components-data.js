@@ -8,13 +8,16 @@ export function componentCatalog(ctx) {
     data: null,
     load(refresh = false) {
       if (!pending || refresh) {
-        if (refresh) runtime.clear();
         const config = ctx.manifest.components;
         const load = ctx.static
           ? Promise.resolve({ source: config?.gallery ? 'gallery' : null, stories: config?.gallery ? galleryStories(config) : [] })
           : fetch('__fs/components' + (refresh ? '?refresh=1' : ''), { cache: 'no-store' }).then((response) => response.json());
         const request = pending = load.catch(() => ({ error: 'Could not load the components catalog.' })).then((data) => {
-          if (pending === request) api.data = data;
+          if (!Array.isArray(data?.stories) && !data?.error) data = { error: 'Could not read the components catalog.' };
+          if (pending === request && (!data.error || !api.data?.stories?.length)) {
+            if (refresh) runtime.clear();
+            api.data = data;
+          }
           return data;
         });
       }

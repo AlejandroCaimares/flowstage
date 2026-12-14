@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { homeDir } from './projects.mjs';
 import {
   FIGMA_API, FIGMA_DEFAULT_TOKEN_FILE, checkFigmaConfig, codeConnectLinks, decorateStories, figmaDriftTaskText,
-  figmaFileKey, figmaModel, figmaSyncTaskText, readFigmaConfig,
+  figmaFileKey, figmaModel, figmaSyncTaskText, pendingFigmaSync, readFigmaConfig,
 } from '../host/figma-core.js';
 import { buildModel, modeFilesFromDTCG, readTokenFile } from '../host/tokens-core.js';
 import { loadTokenFiles, globRe } from './tokens.mjs';
@@ -224,6 +224,8 @@ export function createFigma({ dir, getManifest = () => ({}), token = null, crede
     if (!cfg) return null;
     const errors = checkFigmaConfig(cfg);
     if (errors.length) return { error: errors.join('; ') };
+    const variablesModel = (json, file) => figmaModel(json, { modes: cfg.tokens?.modes || {},
+      collections: cfg.tokens?.collections || null, kinds: cfg.tokens?.kinds || {}, file });
     if (cfg.tokens?.file) {
       const rel = cfg.tokens.file;
       const full = path.resolve(dir, rel);
@@ -231,6 +233,9 @@ export function createFigma({ dir, getManifest = () => ({}), token = null, crede
       let json;
       try { json = JSON.parse(await fsp.readFile(full, 'utf8')); }
       catch (e) { return { error: e.code === 'ENOENT' ? `figma.tokens.file ${rel} does not exist yet. Use Sync from Figma (via agent) to create it.` : `${rel}: ${e.message}` }; }
+      if (json?.meta?.variableCollections && json.meta.variables) {
+        return { model: variablesModel(json, rel), file: rel, source: 'file', lastModified: null, fetchedAt: null };
+      }
       const read = readTokenFile(json, cfg.tokens.format || 'auto', rel);
       const files = [{ name: rel, json, kind: 'figma' }, ...modeFilesFromDTCG(json).map((x) => ({ name: rel, json: x.json, mode: x.mode, kind: 'figma' }))];
       const model = buildModel(files, { format: 'auto', collectionKinds: cfg.tokens.kinds || {} });
@@ -239,7 +244,7 @@ export function createFigma({ dir, getManifest = () => ({}), token = null, crede
     const r = await variables({ refresh });
     const base = { file: fileKey() ? `Figma · ${fileKey()}` : 'Figma', source: 'rest', lastModified: r.lastModified || null, fetchedAt: r.fetchedAt || null, message: r.error || null, stale: !!r.error && !!r.data };
     if (!r.data) return base;
-    const model = figmaModel(r.data, { modes: cfg.tokens?.modes || {}, collections: cfg.tokens?.collections || null, kinds: cfg.tokens?.kinds || {}, file: base.file });
+    const model = variablesModel(r.data, base.file);
     return { ...base, model };
   }
 
@@ -391,7 +396,7 @@ const projectDir = (args, i = 1) => path.resolve(args.dir || (args._[i] && fs.ex
  * flowstage figma login|logout|status|pull|sync. The token is read from stdin, saved 0600 and never printed.
  * opts: { c, readManifest, sendOps, stdin, home } (tests pass their own folder and stdin).
  */
-export async function figmaCmd(args, { c, readManifest, checkManifest, sendOps, stdin = readStdin } = {}) {
+export async function figmaCmd(args, { c, readManifest, readComments, checkManifest, sendOps, stdin = readStdin } = {}) {
   const sub = args._[1];
   if (sub === 'import') {
     const { importFigmaProject, figmaStackFor } = await import('./figma-import.mjs');
@@ -473,6 +478,10 @@ export async function figmaCmd(args, { c, readManifest, checkManifest, sendOps, 
     const dir = projectDir(args, 2);
     const manifest = await readManifest(dir);
     const cfg = manifest.figma || {};
+    if (readComments && pendingFigmaSync((await readComments(dir)).comments, cfg)) {
+      console.log('A sync task for this Figma file is already pending. Open it in Agent tasks.');
+      return;
+    }
     const output = cfg.tokens?.file || FIGMA_DEFAULT_TOKEN_FILE;
     const text = figmaSyncTaskText({ file: cfg.file ? figmaFileKey(cfg.file) || cfg.file : null, output, collections: cfg.tokens?.collections || [], modes: cfg.tokens?.modes || {} });
     const author = args.as || process.env.FLOWSTAGE_AGENT_NAME || 'Agent';

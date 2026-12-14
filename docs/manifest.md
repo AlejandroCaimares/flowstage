@@ -29,6 +29,10 @@ Edits reload the host live; `flowstage check` validates the file.
 
 Optional. Omit it for an app project. Set `"type": "design-system"` for a design system: a project that documents tokens, components and usage rather than an app with screens. There is no app to run and no screens or flows to review, so `flowstage check` does not require `app`, `screens`, `flows`, variants, canvas sections or a cover. Tokens, components, grids and present settings are still checked. `flowstage init <dir> --design-system` writes this manifest with a starter Tokens, Components and Docs board.
 
+**Existing design system.** In Projects, choose **New project → Import a design system**. Review the root folder before creating the board. Flowstage uses the same token discovery as the Tokens page, Markdown under `docs/`, and the index in `storybook-static/`. It creates `flowstage.json` and `flowstage.board.json` in place without starter content. Finding a Storybook index does not guarantee its previews load. For a remote Storybook, set `components.storybook` after import. For a folder that already has a manifest, choose **Open a folder** and add any missing pages in **Layers → Pages → +**. To copy a shared system into a different app, use the [library](#library) instead.
+
+**Page layout.** Tokens, Docs and Components share a Board or List preference in the browser. Use the labeled buttons or focus one and press the left or right arrow. Board is the default. An explicit `pageBoard` toggle set to false limits these pages to List. The separate `tokenRows` tweak still selects the token table or outlined rows. Document expansion, the board camera and temporary story args live in the current tab. Reloading restores the layout preference and saved frame positions.
+
 ## logo
 
 Optional. The mark shown beside the project name in the header (and as the tab icon). One of:
@@ -469,6 +473,20 @@ Add a **Docs page** from **Pages → +** in the Canvas Layers panel. Its board p
 
 The page renders every Markdown file under the project's `docs/` folder, one card per file, newest edits appear live, and the sidebar lists the documents. Flowstage's renderer escapes all text, never passes raw HTML through, and only links to `http(s)`, `mailto:`, in-page anchors and project-relative paths. A document's title is its first `#` heading, else its first line, else its file name. Add a file under `docs/` and it appears; remove it and it goes away.
 
+### Design lint in the host
+
+Choose **Lint** in the top bar to scan the project. Select a finding to open its preview, token or guide. Expand a repeated suggestion to review each location. **Send** queues one occurrence. **Send 5**, for example, sends five matching locations as a single task to check for a shared fix. Search narrows the group to matching locations. **Send all** groups every unsent finding across filters into one task. **Rescan** checks the previews again after edits.
+
+The scan checks broken token aliases, local Markdown document links and rendered styles matching the selected brand and theme. Projects without file tokens use the preview’s CSS variables. Native controls such as buttons are suggested for review when a matching catalog component exists and the bridge cannot identify it in the component hierarchy. Plain HTML can identify a shared control with `data-fs-component="Button"`.
+
+To check an explicit usage rule, add a paragraph like this to a Markdown file under `docs/`. The inline code is a CSS selector for elements that violate the rule. The rest is the message shown in the sidebar.
+
+~~~markdown
+Lint `button:not([type])` Set a button type so a form does not submit by accident.
+~~~
+
+Lint reads the first 600 elements in each listed screen and local catalog preview through the Flowstage bridge. It checks visible declarations in accessible stylesheets and inline styles. It reports incomplete coverage in the sidebar. Source-only ignore patterns and comments apply to the CLI scan.
+
 ## figma
 
 Connect a Figma file for Figma-sourced tokens and Figma links on stories. Everything here is optional; without it the Tokens and Components pages work as before.
@@ -493,7 +511,7 @@ Connect a Figma file for Figma-sourced tokens and Figma links on stories. Everyt
 **Three ways in.** All end in the same token model, with the Figma value kept beside the code value.
 
 1. **REST Variables API** — `GET /v1/files/:key/variables/local`, read by the local server. Figma limits it to Enterprise plans. On a 403 the Tokens page says so plainly and offers the export-file and agent routes. Responses are cached in `cache.folder` (default `.flowstage/figma`) with their `Last-Modified`; a 429 backs off, and **Refresh Figma** on the Tokens page re-reads now.
-2. **An exported file** — Figma's variables export, or any DTCG export, at `tokens.file`. No network and no token. This route wins whenever the file exists, so a static published copy reads the file too.
+2. **An exported file** — Set `figma.tokens.file` to a DTCG export or a local Variables API response containing `meta.variableCollections` and `meta.variables`. Keep raw API JSON outside token globs, for example in `design/variables.json`. For separate `Collection.Mode.tokens.json` exports, use [token discovery](#tokens). No network and no token. This route wins whenever the file exists, so a static published copy reads the file too.
 3. **The agent** — **Sync from Figma (via agent)** creates one task that names the Figma MCP tool `get_variable_defs`, the output path and DTCG. The agent writes `tokens.file`; Flowstage reads it as route 2.
 
 **The token stays on this computer.** `flowstage figma login` reads a personal access token from stdin and stores it in `~/.flowstage/credentials.json` (mode `0600`; `FIGMA_TOKEN` wins). Only the server reads it, only for HTTPS requests to `api.figma.com`. It is never written to the project, `flowstage.json`, exports, published copies, logs, the cache or the browser. `flowstage figma logout` removes it; `status` says where the token comes from without printing it.
@@ -537,12 +555,6 @@ Select a Canvas image and choose **Add hotspot**. Drag an area and link it to a 
 
 An image’s `hotspots` array uses fractional item coordinates. Each hotspot has an `id`, `label`, `x`, `y`, `w`, `h` and `target`. Targets are `{ "type": "screen", "id": "menu" }`, `{ "type": "page", "id": "main" }` (optionally `"item"` to focus an item on that page), or `{ "type": "url", "url": "https://example.com" }`.
 
-### Starter kits
-
-**Pages → + → Starter kit…** inserts the Wireframe kit, Common flows, or Device sets on the current board page. The insertion is centred in the viewport and takes one undo step. Common flows includes playable onboarding, sign-in, and checkout placeholders.
-
-`flowstage init [dir] --kit wireframe|flows|devices` scaffolds a project and inserts the kit. On an existing project it adds the kit to the first board page.
-
 ### Editing together on a local host
 
 `flowstage dev --host` prints a view code and a board edit code. Share the edit link with someone who should move or edit Canvas items. In **Open on device**, **Let guests edit the board** controls this access. The edit code is saved with the project in `.flowstage/board-access.json` (mode 0600; `.flowstage` is never committed, exported, published or shown in the Code view), so the same edit link works every time you share the project. Turning editing off deletes the code and revokes the link; **New code** replaces it, and the old link stops working at once.
@@ -567,4 +579,4 @@ Design systems are listed in `~/.flowstage/design-systems.json` (source kinds `f
 
 ## designMd
 
-Optional. `"designMd": false` stops Flowstage refreshing `DESIGN.md`; `"designMd": { "file": "design/DESIGN.md" }` moves it. The Tokens page **DESIGN.md** menu has **Export** (token files → file; your Markdown and unknown front matter stay) and **Import** (a diff you accept; changes are written into the token files, new tokens into `tokens/design-md.tokens.json`). Token files stay canonical. While `DESIGN.md` is unedited it is refreshed whenever tokens change; once edited it waits for Import. Maps `colors`, `typography`, `rounded` and `spacing`; colour keys come from the path (`color.surface.default` → `surface-default`), aliases are written as their resolved value, one mode only.
+Optional. `"designMd": false` stops Flowstage refreshing `DESIGN.md`; `"designMd": { "file": "design/DESIGN.md" }` moves it. The Tokens page **Export** menu has **DESIGN.md** (token files → file; your Markdown and unknown front matter stay) and, below the divider, **Import from DESIGN.md** (a diff you accept; changes are written into the token files, new tokens into `tokens/design-md.tokens.json`). Token files stay canonical. While `DESIGN.md` is unedited it is refreshed whenever tokens change; once edited it waits for Import. Maps `colors`, `typography`, `rounded` and `spacing`; colour keys come from the path (`color.surface.default` → `surface-default`), aliases are written as their resolved value, one mode only.

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { detect, workspaceApps } from '../bin/detect-core.mjs';
-import { fileReader, importGit } from '../bin/import.mjs';
+import { fileReader, importFolder, importGit } from '../bin/import.mjs';
 
 const fixtures = path.resolve('scripts/fixtures/detect');
 const expected = {
@@ -160,4 +160,44 @@ test('dependency install requires consent and records lifecycle-script choice', 
   run('--yes', '--ignore-scripts');
   assert.equal(await fs.readFile(marker, 'utf8'), 'install\n--ignore-scripts\n');
   assert.equal(JSON.parse(await fs.readFile(list, 'utf8')).projects[0].ignoreScripts, true);
+});
+
+test('design system review reads in place, retries safely and never seeds or replaces content', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'fs-system-import-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'team');
+  await fs.mkdir(dir);
+  const previous = process.env.FLOWSTAGE_HOME;
+  process.env.FLOWSTAGE_HOME = path.join(root, 'registry');
+  t.after(() => {
+    if (previous === undefined) delete process.env.FLOWSTAGE_HOME;
+    else process.env.FLOWSTAGE_HOME = previous;
+  });
+  const review = () => importFolder(dir, { designSystem: true, dryRun: true });
+  await assert.rejects(review(), /Choose the folder/);
+  await assert.rejects(importFolder(dir), /No app found/);
+  assert.deepEqual(await fs.readdir(dir), []);
+  await fs.mkdir(path.join(dir, 'docs'));
+  await fs.writeFile(path.join(dir, 'docs', 'guide.md'), '# Existing');
+  const partial = await review();
+  assert.equal(partial.sources.docs, 1);
+  assert.equal(partial.sources.tokens, 0);
+  assert.deepEqual(await fs.readdir(dir), ['docs']);
+  await fs.cp('scripts/fixtures/tokens/figma-brands', path.join(dir, 'tokens'), { recursive: true });
+  await fs.cp('scripts/fixtures/storybook/storybook-static', path.join(dir, 'storybook-static'), { recursive: true });
+  const preview = await review();
+  assert.ok(preview.sources.tokens > 0);
+  assert.equal(preview.manifest.components.storybook, 'storybook-static/');
+  const board = path.join(dir, 'flowstage.board.json');
+  await fs.writeFile(board, 'saved layout');
+  await assert.rejects(review(), /already has a board/);
+  assert.equal(await fs.readFile(board, 'utf8'), 'saved layout');
+  await fs.unlink(board);
+  const imported = await importFolder(dir, { designSystem: true });
+  assert.deepEqual(imported.manifest, preview.manifest);
+  assert.equal(imported.project.trusted, false);
+  assert.equal((await importFolder(dir, { designSystem: true })).exists, true);
+  assert.deepEqual(JSON.parse(await fs.readFile(board)).pages.map((p) => p.kind), ['tokens', 'components', 'docs']);
+  assert.equal(await fs.readFile(path.join(dir, 'docs', 'guide.md'), 'utf8'), '# Existing');
+  await assert.rejects(fs.stat(path.join(dir, '.flowstage', 'find-screens.pending')), { code: 'ENOENT' });
 });

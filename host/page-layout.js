@@ -1,7 +1,7 @@
-// A Board | List switch for the Tokens, Components and Docs pages, behind the "pageBoard" tweak (Tweaks panel, T).
+// A Board | List switch for the Tokens, Components and Docs pages, unless the pageBoard tweak explicitly disables Board.
 //   Board  (the default) every section at once on an infinite board, like Canvas: drag the background (or scroll) to pan, pinch or
 //          ⌘/Ctrl-scroll to zoom at the pointer. No header: Canvas's bottom-left bar has the zoom, Fit, Tidy up, Snap and Restore,
-//          and the Layers panel has the Board | List switch.
+//          and Layers mirrors the page switch.
 //   List   the page as it always was: the sidebar's sections, one at a time, with its header.
 // The pages share one shape (.tk-view > .tk-body > nav + .tk-main + detail), so the layout is a data attribute and styles.css
 // does the rest; in Board the .tk-body is the viewport and .tk-main the board layer that is moved and scaled.
@@ -19,14 +19,17 @@ export function refreshPageLayouts() {
 }
 
 /**
- * el: the page's .tk-view. onChange(): the page repaints (Tokens switches between one section and all of them).
+ * capture() runs before the layout changes. change() can repaint and return the item to keep in view.
  * Returns { el: the switch, mode(), all(), sync() }.
  */
-export function pageLayout(ctx, el, onChange) {
-  const enabled = () => ctx.prefs.tweaks?.pageBoard === true;
+export function pageLayout(ctx, el, { capture, change } = {}) {
+  const enabled = () => ctx.prefs.tweaks?.pageBoard !== false;
   // The board is the default; List is the other way to read the page. (A saved 'grid' from before is the board now.)
   const mode = () => (!enabled() || ctx.prefs.pageLayout === 'list' ? 'list' : 'board');
-  const set = (next) => { ctx.prefs.pageLayout = next; ctx.savePrefs(); sync(); };
+  const set = (next) => {
+    ctx.prefs.pageLayout = next; ctx.savePrefs(); sync();
+    seg.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+  };
   const body = () => el.querySelector(':scope > .tk-body');
   const main = () => body()?.querySelector(':scope > .tk-main');
 
@@ -50,42 +53,53 @@ export function pageLayout(ctx, el, onChange) {
   /** Everything on screen, centred, never larger than 100%. */
   function fit() {
     const b = body(), m = main();
-    if (!b || !m) return;
-    // Columns for the sections there are (at most 3), so a short board is not fitted as if it were wide.
-    const n = [...m.children].filter((c) => c.matches('.tk-section, .dc-card')).length;
-    el.style.setProperty('--pgl-cols', String(Math.max(1, Math.min(3, n))));
+    if (!onBoard() || !b || !m) return;
+    if (!m.querySelector(':scope > :not(.cm-layer)')) return;
+    arrange();
     const w = m.offsetWidth, hgt = m.offsetHeight;
     if (!w || !hgt || !b.clientWidth) { fitted = false; whenSized(b); return; } // hidden or not laid out yet
     // The board runs under the docks, the floating header and the bottom toolbar: fit into what they leave free.
     const root = getComputedStyle(document.documentElement);
     const dockL = parseFloat(root.getPropertyValue('--dock-l')) || 0, dockW = parseFloat(root.getPropertyValue('--dock-w')) || 0;
     // No header on the board: start below the app's top bar, and leave the bottom toolbar and the icon dock clear.
-    const L = dockL + PAD, R = dockW + PAD, T = 84, B = 96;
+    const L = dockL + PAD, R = dockW + PAD, T = 118, B = 96;
     const availW = Math.max(200, b.clientWidth - L - R), availH = Math.max(120, b.clientHeight - T - B);
     // Fit the width; shrink for height only down to a size you can still read (pan down for the rest).
     const z = clamp(Math.min(1, availW / w, Math.max(availH / hgt, 0.3)));
+    fitted = true;
     view.z = z; view.x = Math.round(L + (availW - w * z) / 2); view.y = T;
     paintView();
   }
 
   // ---------- the controls ----------
-  // The List view's header has a small Board | List switch. On the Board there is no header: zoom, Fit, Tidy up, Snap and Restore are in
-  // Canvas's own bottom-left bar (zoom-controls.js), and the Board | List switch is in the Layers panel (viewToggle below).
+  // Keep the same buttons mounted for keyboard focus, even when a view rebuilds its header.
   const ICON = (d) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const ICONS = {
     board: ICON('<rect x="2" y="2.5" width="5" height="5" rx="1"/><rect x="9" y="2.5" width="5" height="3.2" rx="1"/><rect x="9" y="7.5" width="5" height="6" rx="1"/><rect x="2" y="9.5" width="5" height="4" rx="1"/>'),
     list: ICON('<path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><circle cx="2.8" cy="4" r=".7"/><circle cx="2.8" cy="8" r=".7"/><circle cx="2.8" cy="12" r=".7"/>'),
   };
   const seg = h('div', { class: 'seg pgl-seg', role: 'group', 'aria-label': 'Page layout' },
-    ...MODES.map(([k, text]) => h('button', { type: 'button', 'data-layout': k, onclick: () => set(k) }, text)));
+    ...MODES.map(([k, text]) => h('button', { type: 'button', 'data-layout': k, 'data-fs': 'layout-' + k, onclick: () => set(k) }, h('span', { html: ICONS[k] }), text)));
   const root = h('div', { class: 'pgl-switch', hidden: true }, seg);
+  el.prepend(root);
+  seg.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.stopPropagation(); // Leave native button activation intact, without Canvas shortcuts.
+      return;
+    }
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    set(event.key === 'ArrowLeft' ? 'board' : 'list');
+  });
   /** A fresh Board | List toggle (two icon buttons with the toolbar's hover tooltips) for a panel header; each call makes its own. */
   function viewToggle() {
+    if (!enabled()) return null;
     const wrap = h('div', { class: 'pgl-vt', role: 'group', 'aria-label': 'View' },
       ...MODES.map(([k, text]) => h('button', { type: 'button', class: 'pgl-vt-btn', 'data-tb': text, 'data-tbk': '', 'data-pgl': 'view-' + k, 'aria-label': text + ' view', 'aria-pressed': String(mode() === k), onclick: () => set(k), html: ICONS[k] })));
     return wrap;
   }
-  const paintSnap = () => {};
+
 
   /** Fit as soon as the board has a size (a page opens hidden, and a section can paint a moment late). */
   let sizing = null;
@@ -101,8 +115,10 @@ export function pageLayout(ctx, el, onChange) {
   // section (Colours: Primitives, Semantic) can be stretched but not moved. "Reset" goes back to the grid.
   const kind = el.classList.contains('cp-view') ? 'components' : el.classList.contains('dc-view') ? 'docs' : 'tokens';
   const store = () => ((ctx.prefs.pageSizes ||= {})[kind] ||= {});
-  const frameKey = (f) => f.id || f.dataset.doc || null;
+  const frameKey = (f) => f.dataset.doc ? 'doc:' + f.dataset.doc : f.id || null;
   const rec = (key) => { const r = store()[key]; return typeof r === 'number' ? (store()[key] = { w: r }) : r || null; };
+  // Earlier boards used an index-based DOM id for documents. Keep those positions until moved.
+  const frameRecord = (f) => rec(frameKey(f)) || (f.dataset.doc && rec(f.id));
   const setRec = (key, patch) => { store()[key] = { ...(rec(key) || {}), ...patch }; ctx.savePrefs(); };
   const MIN_W = 320, MIN_H = 120, MAX = 8000;
   const topFrames = () => [...(main()?.querySelectorAll(':scope > .tk-section, :scope > .dc-card') || [])];
@@ -123,7 +139,7 @@ export function pageLayout(ctx, el, onChange) {
     if (h == null) { f.style.removeProperty('--h'); delete f.dataset.h; } else { f.style.setProperty('--h', h + 'px'); f.dataset.h = '1'; }
   }
   function applyRecord(f) {
-    const r = rec(frameKey(f));
+    const r = frameRecord(f);
     setWidth(f, r?.w ?? null);
     if (!isCollection(f)) setHeight(f, r?.h ?? null);
   }
@@ -142,12 +158,14 @@ export function pageLayout(ctx, el, onChange) {
     m.classList.remove('arranged');
     m.style.width = m.style.height = '';
     const frames = topFrames();
+    if (!frames.length) return;
+    el.style.setProperty('--pgl-cols', String(Math.min(3, frames.length)));
     for (const f of frames) { f.style.left = f.style.top = ''; applyRecord(f); }
     for (const c of m.querySelectorAll('.tk-collection')) applyRecord(c);
     const natural = frames.map((f) => [f, f.offsetLeft, f.offsetTop]);
     m.classList.add('arranged');
     for (const [f, x, y] of natural) {
-      const r = rec(frameKey(f));
+      const r = frameRecord(f);
       f.style.left = (r?.x ?? x) + 'px'; f.style.top = (r?.y ?? y) + 'px';
     }
     bounds();
@@ -313,7 +331,7 @@ export function pageLayout(ctx, el, onChange) {
       if (!head) continue;
       head.classList.add('pgl-move');
       head.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || pinning() || e.target.closest('button, a, input, select, textarea')) return;
+        if (!onBoard() || e.button !== 0 || pinning() || e.target.closest('button, a, input, select, textarea')) return;
         const l0 = parseFloat(f.style.left) || 0, t0 = parseFloat(f.style.top) || 0;
         let x = l0, y = t0;
         f.classList.add('moving');
@@ -328,7 +346,11 @@ export function pageLayout(ctx, el, onChange) {
     sections?.obs.disconnect(); sections?.size.disconnect();
     // Guides and the comment layer come and go on the board without moving any frame: only real frames re-lay it out.
     const quiet = (n) => n.nodeType !== 1 || n.classList.contains('pgl-guide') || n.classList.contains('cm-layer');
-    const obs = new MutationObserver((muts) => { if (muts.every((mu) => [...mu.addedNodes, ...mu.removedNodes].every(quiet))) return; arrange(); });
+    const obs = new MutationObserver((muts) => {
+      if (muts.every((mu) => [...mu.addedNodes, ...mu.removedNodes].every(quiet))) return;
+      arrange();
+      if (onBoard() && !fitted) requestAnimationFrame(fit);
+    });
     obs.observe(m, { childList: true });
     // A frame's height follows its content (a filter, a theme): keep the board's size in step.
     const size = new ResizeObserver(() => bounds());
@@ -368,20 +390,43 @@ export function pageLayout(ctx, el, onChange) {
   let shownMode = mode(), fitted = false; // the page paints its first layout itself
   function sync() {
     const on = enabled(), m = mode();
+    const changed = shownMode !== m;
+    const place = changed ? capture?.() : null;
     root.hidden = !on;
     el.dataset.layout = m;
     el.dataset.rows = ctx.prefs.tweaks?.tokenRows === 'rows' ? 'rows' : 'table'; // how token rows look (the tokenRows tweak)
     seg.querySelectorAll('button').forEach((b) => { const pressed = b.dataset.layout === m; b.classList.toggle('on', pressed); b.setAttribute('aria-pressed', String(pressed)); });
     paintView();
-    paintSnap();
     el.dispatchEvent(new Event('fs-layout', { bubbles: true }));
     if (body()) wire(body());
     watchSections();
-    if (m === 'board') arrange(); else clearArrange();
-    if (shownMode !== m) { shownMode = m; onChange?.(m); }
-    // Entering the board (or opening a page already on it): show all of it once it is laid out.
-    if (m === 'board' && !fitted) requestAnimationFrame(() => requestAnimationFrame(fit));
-    fitted = m === 'board';
+    if (m === 'list') clearArrange();
+    shownMode = m;
+    const target = changed && change?.(place);
+    if (m === 'board') {
+      main().scrollTop = main().scrollLeft = 0;
+      arrange();
+      if (!fitted) requestAnimationFrame(fit);
+    }
+    if (target) requestAnimationFrame(() => reveal(target));
+  }
+
+  // Preserve the board camera when the item is still visible. Otherwise pan at the current scale.
+  function reveal(target) {
+    if (!target?.isConnected || !el.offsetWidth) return;
+    if (!onBoard()) {
+      target.scrollIntoView({ block: 'center', inline: 'nearest' });
+      return;
+    }
+    const r = target.getBoundingClientRect(), b = body().getBoundingClientRect();
+    const style = getComputedStyle(document.documentElement);
+    const left = parseFloat(style.getPropertyValue('--dock-l')) || 0;
+    const detail = el.querySelector('.tk-detail:not([hidden])');
+    const right = detail?.getBoundingClientRect().left ?? b.right - (parseFloat(style.getPropertyValue('--dock-w')) || 0);
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (x < left || x > right) view.x += (left + right) / 2 - x;
+    if (y < 112 || y > b.bottom - 72) view.y += (112 + b.bottom - 72) / 2 - y;
+    paintView();
   }
   /** Bring an element into view: on the board, zoom and pan to it (never larger than 100%); in the list, scroll to it. */
   function focus(target, { maxZoom = 1 } = {}) {
@@ -392,7 +437,7 @@ export function pageLayout(ctx, el, onChange) {
     const x = (tr.left - mr.left) / view.z, y = (tr.top - mr.top) / view.z, w = tr.width / view.z, hgt = tr.height / view.z;
     const rootStyle = getComputedStyle(document.documentElement);
     const dockL = parseFloat(rootStyle.getPropertyValue('--dock-l')) || 0, dockW = parseFloat(rootStyle.getPropertyValue('--dock-w')) || 0;
-    const L = dockL + 40, R = dockW + 40, T = 84, B = 96;
+    const L = dockL + 40, R = dockW + 40, T = 118, B = 96;
     const availW = Math.max(200, b.clientWidth - L - R), availH = Math.max(120, b.clientHeight - T - B);
     const z = clamp(Math.min(maxZoom, availW / Math.max(1, w), availH / Math.max(1, hgt)));
     // A little ease so the move reads as a move, not a jump; gone again before you can pan.
@@ -401,7 +446,7 @@ export function pageLayout(ctx, el, onChange) {
     paintView();
     clearTimeout(focus.t); focus.t = setTimeout(() => m.classList.remove('pgl-easing'), 420);
   }
-  const api = { el: root, mode, all: () => mode() !== 'list', sync, fit, focus, tidy, restore: () => resetLayout(), zoomBy, zoom: () => view.z, viewToggle,
+  const api = { el: root, mode, all: () => mode() !== 'list', sync, fit, focus, reveal, tidy, restore: () => resetLayout(), zoomBy, zoom: () => view.z, viewToggle,
     toggleSnap() { ctx.prefs.pageSnap = !snapOn(); ctx.savePrefs(); }, snapOn: () => snapOn() };
   live.add(new WeakRef(api));
   sync();

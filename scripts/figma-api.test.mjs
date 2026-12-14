@@ -167,6 +167,12 @@ test('the export-file route needs no token and tags tokens as Figma', async () =
     assert.equal(r.file, 'tokens/figma.tokens.json');
     assert.ok(r.model.tokens.get('color.bg'));
     assert.equal(r.model.tokens.get('color.bg').source[0].kind, 'figma');
+    await fsp.copyFile(fixture('variables.json'), path.join(dir, 'tokens', 'figma.tokens.json'));
+    const raw = await client.tokens();
+    assert.equal(raw.source, 'file');
+    assert.equal(raw.model.tokens.get('color.brand').aliasOf[0], 'color.base.brown');
+    assert.equal(raw.model.tokens.get('color.bg').modes.dark, '#14100d');
+    assert.ok(raw.model.collections.includes('Semantic'));
     assert.equal(api.requests.length, 0);
   } finally { await api.close(); await fsp.rm(dir, { recursive: true, force: true }); }
 });

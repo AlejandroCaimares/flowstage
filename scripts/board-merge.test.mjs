@@ -68,7 +68,8 @@ test('hosted board accepts edit-code guests and refuses view-code and manifest w
   await new Promise((resolve) => socket.close(resolve));
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'flowstage-board-edit-http-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
-  await fs.cp('examples/barista', dir, { recursive: true });
+  // This test creates its own initial board. A contributor may already have arranged the example.
+  await fs.cp('examples/barista', dir, { recursive: true, filter: (file) => path.basename(file) !== 'flowstage.board.json' });
   assert.equal(saveBoard(dir, [], start, null).status, 200);
   const child = spawn(process.execPath, ['bin/flowstage.mjs', 'dev', dir, '--host', '--key', 'view-only', '--port', String(port), '--no-cover'], {
     stdio: 'ignore', env: { ...process.env, FLOWSTAGE_HOME: path.join(dir, 'home'), FLOWSTAGE_NO_REGISTRY: '1' },

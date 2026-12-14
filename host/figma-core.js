@@ -381,6 +381,12 @@ export function figmaDriftTaskText(rows, { file } = {}) {
 }
 
 /** The agent route: a task that names the Figma MCP tool, the output path and DTCG. */
+export function pendingFigmaSync(comments, config = {}) {
+  const output = config.tokens?.file || FIGMA_DEFAULT_TOKEN_FILE;
+  return comments.find((c) => !c.resolved && c.task && c.task.status !== 'done' && c.context?.figmaSync &&
+    c.context.output === output && c.context.figmaFile === config.file);
+}
+
 export function figmaSyncTaskText({ file, output = FIGMA_DEFAULT_TOKEN_FILE, collections = [], modes = {} } = {}) {
   const scope = collections.length ? ` Collections: ${collections.join(', ')}.` : '';
   const modeList = Object.entries(modes || {}).filter(([, v]) => v);
@@ -458,7 +464,7 @@ export function codeConnectGlob(glob) {
 }
 
 /** The last path of a Storybook title ("Example/Button" → "Button"). */
-const storyComponent = (story) => String(story?.group || '').split('/').filter(Boolean).at(-1) || '';
+const storyComponent = (story) => String(story?.group || '').split('/').filter(Boolean).at(-1)?.trim() || '';
 
 /**
  * Give stories their Figma link: `parameters.design.url` / a `figma` field, then Code Connect by component name.

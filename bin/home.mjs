@@ -357,7 +357,7 @@ async function api(req, res, url, homePort, checkManifest) {
     case 'import-folder': {
       if (typeof body.path !== 'string' || !body.path.trim()) return json(res, 400, { error: 'Choose a folder.' });
       try {
-        const result = await importFolder(body.path, { app: body.app, validate: checkManifest });
+        const result = await importFolder(body.path, { app: body.app, designSystem: body.designSystem === true, dryRun: body.dryRun === true, validate: checkManifest });
         return json(res, result.exists ? 409 : 200, result);
       } catch (e) { return json(res, 400, { error: e.message }); }
     }

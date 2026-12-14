@@ -130,7 +130,13 @@ export const taskFor = (c, name) => !!c.task && (!name || c.task.to === 'agent' 
 export function hashOf(anchor) {
   const a = anchor || {};
   if (a.view === 'flow' && a.scope === 'flow') return `#/flow/${encodeURIComponent(a.flow)}`;
-  if (a.view === 'tokens' || a.view === 'components' || a.view === 'docs') return '#/canvas' + (a.page ? '?page=' + encodeURIComponent(a.page) : '');
+  if (a.view === 'tokens' || a.view === 'components' || a.view === 'docs') {
+    const params = new URLSearchParams();
+    if (a.page) params.set('page', a.page);
+    if (a.doc) params.set('focus', a.doc);
+    if (a.token) params.set('token', a.token);
+    return '#/canvas' + (params.size ? '?' + params : '');
+  }
   if (a.view === 'flow') return `#/flow/${encodeURIComponent(a.flow)}?` + new URLSearchParams({ step: a.step || 0, ...(a.iteration && { iteration: a.iteration }) });
   if (a.view === 'canvas' && a.screen) return `#/canvas?focus=${encodeURIComponent(a.screen)}${a.page ? '&page=' + encodeURIComponent(a.page) : ''}`;
   if (a.screen) return `#/prototype?screen=${encodeURIComponent(a.screen)}&solo=auto`;

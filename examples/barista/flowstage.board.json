@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "id": "main",
+      "name": "Board",
+      "kind": "board",
+      "items": [
+        {"id":"sec-1","type":"section","x":20,"y":153,"w":3311,"h":1075,"title":"Order a drink","note":"Customer app, iPhone 16"},
+        {"id":"s-menu","type":"screen","x":60,"y":193,"screen":"menu","parent":"sec-1"},
+        {"id":"s-item","type":"screen","x":533,"y":193,"screen":"item","parent":"sec-1"},
+        {"id":"s-menu-cart","type":"screen","x":1006,"y":193,"screen":"menu-cart","parent":"sec-1"},
+        {"id":"s-cart","type":"screen","x":1479,"y":193,"screen":"cart","parent":"sec-1"},
+        {"id":"s-status-new","type":"screen","x":1952,"y":193,"screen":"status-new","parent":"sec-1"},
+        {"id":"s-status-preparing","type":"screen","x":2425,"y":193,"screen":"status-preparing","parent":"sec-1"},
+        {"id":"s-status-ready","type":"screen","x":2898,"y":193,"screen":"status-ready","parent":"sec-1"},
+        {"id":"sec-2","type":"section","x":20,"y":1388,"w":4080,"h":1035,"title":"Behind the bar","note":"Barista queue, laptop"},
+        {"id":"s-queue-new","type":"screen","x":60,"y":1428,"screen":"queue-new","parent":"sec-2"},
+        {"id":"s-queue-preparing","type":"screen","x":1420,"y":1428,"screen":"queue-preparing","parent":"sec-2"},
+        {"id":"s-queue-ready","type":"screen","x":2780,"y":1428,"screen":"queue-ready","parent":"sec-2"},
+        {"id":"sec-3","type":"section","x":20,"y":2583,"w":2302,"h":1391,"title":"Kiosk and edge cases"},
+        {"id":"s-kiosk","type":"screen","x":60,"y":2623,"screen":"kiosk","parent":"sec-3"},
+        {"id":"s-kiosk-item","type":"screen","x":974,"y":2623,"screen":"kiosk-item","parent":"sec-3"},
+        {"id":"s-soldout","type":"screen","x":1888,"y":2623,"screen":"soldout","parent":"sec-3"}
+      ]
+    }
+  ]
+}

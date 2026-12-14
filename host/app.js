@@ -1,4 +1,5 @@
 // Flowstage host: loads flowstage.json, owns shared state (device, theme, tweaks), routes between views.
+import { createLint } from './lint.js';
 import { h, debounce } from './util.js';
 import { COMPONENT_DEVICE, isComponentId } from './components-core.js';
 import { componentCatalog } from './components-data.js';
@@ -140,6 +141,7 @@ ctx.setTheme = (theme) => {
   renderTopbar();
   ctx.view?.onTheme?.(theme);
   ctx.design?.onTheme();
+  ctx.lint?.onTheme();
 };
 
 /** A tweak changed (from the panel, a flow step or a flow's start). */
@@ -417,6 +419,17 @@ function renderTopbar() {
     html: `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="2.2"/><path d="M10 2.5v11"/></svg><span>${side.name}</span>` }) : null;
   const themeSeg = themes.length > 1 ? h('div', { class: 'seg' }, ...themes.map((t) => h('button', { class: t === ctx.prefs.theme ? 'on' : '', onclick: () => ctx.setTheme(t) }, cap(t)))) : null;
   const controls = [
+    ctx.lint && name !== 'capture' ? h('button', { class: 'btn ghost' + (ctx.lint.open() ? ' on' : ''),
+      'data-fs': 'lint', 'aria-pressed': String(ctx.lint.open()), title: 'Scan for design system issues',
+      onclick: () => {
+        if (!ctx.lint.open()) {
+          ctx.view?.closeProps?.();
+          ctx.comments.setOpen(false);
+          ctx.design.setOpen(false);
+          setTweaksOpen(false);
+        }
+        ctx.lint.toggle();
+      } }, 'Lint') : null,
     // Share: export a copy for other people (only where there is a dev server to write it).
     ctx.share && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost sh-btn' + (ctx.share.isOpen() ? ' on' : ''), title: 'Share a copy', onclick: (e) => { ctx.share.toggle(e.currentTarget); renderTopbar(); },
       html: `${SHARE_ICON}<span>Share</span>` }) : null,
@@ -567,7 +580,9 @@ function notesOnly(a, b) {
 function updateDock() {
   const left = $('#dock-left > .side');
   const designing = !!ctx.design?.isOpen();
-  document.documentElement.style.setProperty('--dock-w', tweaksOpen || ctx.comments?.isOpen() || designing || ctx.view?.propsOpen?.() ? '352px' : '0px');
+  const occupied = tweaksOpen || ctx.comments?.isOpen() || designing || ctx.view?.propsOpen?.();
+  if (occupied) ctx.lint?.close();
+  document.documentElement.style.setProperty('--dock-w', occupied || ctx.lint?.open() ? '352px' : '0px');
   // Designing, the Layers panel takes the left (States / Flows step aside).
   document.documentElement.style.setProperty('--dock-l', designing || (left && !left.classList.contains('gone')) ? (designing ? '292px' : '352px') : '0px');
 }
@@ -665,6 +680,10 @@ async function boot() {
   ctx.requestTweak = (o) => requestTweak(ctx, o);
   ctx.revealTweak = (c) => { if (!hasTweaks()) return null; setTweaksOpen(true); renderToolbar(); return tweaks.rowFor(c); };
   ctx.comments = createComments(ctx);
+  if (!ctx.static) {
+    ctx.lint = createLint(ctx, renderTopbar);
+    $('#dock').append(ctx.lint.panel);
+  }
   tweaks.rebuild(); // now it can ask the agent
   $('#comments').append(ctx.comments.panel);
   $('#agent').append(ctx.comments.agentPanel);

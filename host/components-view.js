@@ -4,6 +4,8 @@ import { canSetStoryArg, COMPONENT_BRIDGE, formatStoryArgChange, groupStories, p
 import { compareHash } from './compare-core.js';
 import { createFrame } from './frame.js';
 import { gridHash } from './grid-core.js';
+import { SOURCE_ICONS, emptyState } from './empty-state.js';
+import { loadLibrary, openPullDialog } from './library-view.js';
 import { menu } from './menu.js';
 import { contextMenu } from './context-menu.js';
 import { h } from './util.js';
@@ -24,20 +26,22 @@ export function createComponentsView(ctx, { pageId }) {
   const el = h('div', { class: 'tk-view cp-view', hidden: true },
     h('header', { class: 'tk-head' }, h('div', { class: 'tk-title' }, h('h1', null, 'Components'), status, usageNote), help),
     h('div', { class: 'tk-body' }, nav, main));
-  const layout = pageLayout(ctx, el); // Board | List (the pageBoard tweak)
-  el.querySelector('.tk-head').append(layout.el);
+  const layout = pageLayout(ctx, el, { change: () => selected?.el });
+  const notice = h('div', { class: 'pgl-notice', role: 'status', hidden: true });
+  el.append(notice);
   const treeOpen = new Set(['root']);
   pageComments(ctx, el, { view: 'components', pageId }); // the comment cursor works on this page
   el.addEventListener('contextmenu', (e) => {
     if (e.target.closest('.cp-card, input, textarea, select, button, a, .fs-menu')) return;
     e.preventDefault();
     const items = [{ label: 'Reload components', hint: 'R', run: () => load(true) }];
-    if (data && !data.source && !ctx.static && !ctx.guest) items.push({ sep: true }, { label: 'Add a components gallery route', run: () => void addGalleryTask() });
+    if (data && canRequestGallery() && !galleryTask()) items.push({ sep: true }, { label: 'Add a components gallery route', run: () => void addGalleryTask() });
     contextMenu({ x: e.clientX, y: e.clientY, label: 'Components page', items });
   });
 
   let cards = [], selected = null, scheduler, generation = 0, active = false, currentPage;
   let focusId, data, sending = false, usageUnsub = null;
+  let library = null;
   const storyTasks = new Map();
   const canSendStoryTask = () => !ctx.static && !ctx.guest;
   const resize = new ResizeObserver(() => scheduler?.schedule());
@@ -97,14 +101,14 @@ export function createComponentsView(ctx, { pageId }) {
       onclick: () => setSelection(card) }, screen.title);
     const usage = h('button', { class: 'cp-usage', type: 'button', hidden: true, 'data-fs': 'story-used-' + screen.id,
       onclick: (event) => { event.stopPropagation(); openUsage(card); } });
-    const bridge = h('span', { class: 'cp-bridge', hidden: true }, 'URL only');
+    const bridge = h('span', { class: 'cp-bridge', hidden: true }, 'Inspection unavailable');
     const signoff = h('span', { class: 'cp-signoff' });
     const figmaImg = h('img', { alt: `Figma render of ${screen.title}` });
     const figmaCap = h('figcaption', null, h('span', { class: 'cp-figma-label' }, 'Figma'), screen.figmaVia === 'code-connect' ? h('span', { class: 'muted' }, ' · Code Connect') : null);
     const figmaFig = h('figure', { class: 'cp-figma-shot', hidden: true }, figmaImg, figmaCap);
     const body = h('div', { class: 'cp-card-body' }, frameBox, figmaFig);
     const openFigma = screen.figma
-      ? h('a', { class: 'cp-figma-open', href: screen.figma, target: '_blank', rel: 'noopener', title: 'Open this story in Figma' }, 'Open in Figma') : null;
+      ? h('a', { class: 'cp-figma-open', href: screen.figma, target: '_blank', rel: 'noopener', title: 'Open this story in Figma' }, 'Figma reference ↗') : null;
     const actions = menu({ title: 'Story actions', align: 'right', items: [
       ...(screen.storyId ? [{ value: 'args', label: 'Edit args' }, { value: 'grid', label: 'State grid' }] : []),
       ...(screen.figma ? [{ value: 'figma', label: 'Open in Figma' }] : []),
@@ -239,7 +243,8 @@ export function createComponentsView(ctx, { pageId }) {
   function paintUsageNote() {
     const state = ctx.whereUsed?.status();
     let text = '';
-    if (state?.reason === 'canvas') text = 'Where-used isn’t available for canvas-rendered apps.';
+    if (!ctx.manifest.screens?.length) text = 'Usage needs app screens.';
+    else if (state?.reason === 'canvas') text = 'Where-used isn’t available for canvas-rendered apps.';
     else if (state && !state.available && state.reason === 'none' && state.complete) {
       text = 'No named components found. The map reads React, Vue and Svelte component names from a dev build.';
     } else if (state && !state.available && state.reason === 'unscanned' && state.complete) {
@@ -253,7 +258,7 @@ export function createComponentsView(ctx, { pageId }) {
     const state = ctx.whereUsed?.status();
     for (const card of cards) {
       const uses = ctx.whereUsed?.storyUses(card.screen);
-      if (!uses || !state?.complete || !['ok', 'unmatched'].includes(uses.status)) { card.usage.hidden = true; continue; }
+      if (card.screen.external || !ctx.manifest.screens?.length || !uses || !state?.complete || !['ok', 'unmatched'].includes(uses.status)) { card.usage.hidden = true; continue; }
       const n = uses.screens.length;
       card.usage.hidden = false;
       card.usage.textContent = n ? `Used on ${n} screen${n === 1 ? '' : 's'}` : 'Not used';
@@ -284,7 +289,7 @@ export function createComponentsView(ctx, { pageId }) {
   }
   function onComments() {
     for (const card of cards) card.signoff.replaceChildren(ctx.signoff.pill('screen', card.screen.id));
-    if (active && data && !data.error && !data.stories.length && !data.source) paintEmpty();
+    if (active && data && !data.error && !data.stories.length && !data.source && !data.sources?.length) paintEmpty();
   }
 
   function action(value, card) {
@@ -314,26 +319,76 @@ export function createComponentsView(ctx, { pageId }) {
     }
   }
 
+  const canRequestGallery = () => !!ctx.manifest.app && !ctx.static && !ctx.guest && !data?.source;
+  const galleryTask = () => ctx.comments.all().findLast((c) => c.context?.kind === 'components' &&
+    c.context.request === 'gallery' && c.anchor.page === pageId() && !c.resolved);
+  const screensTask = () => ctx.comments?.all?.().findLast((c) => c.context?.kind === 'components' &&
+    c.context.request === 'from-screens' && c.anchor.page === pageId() && !c.resolved);
+  const projectScreens = () => (ctx.manifest.screens || []).filter((s) => !s.external);
+  /** One task: pull reusable components out of the screens already built. */
+  async function addFromScreensTask() {
+    if (!canSendStoryTask() || screensTask()) return;
+    const author = ctx.comments.author() || null, at = new Date().toISOString();
+    const c = { id: newId(), anchor: { view: 'components', page: pageId() }, author, created: at,
+      context: { kind: 'components', request: 'from-screens' }, task: { to: 'agent' },
+      text: 'Make reusable components from the screens already in this project. Extract repeated UI into components in the app’s own stack and idioms, then add a gallery route where each component opens by name (for example, #/__components?name={name}). Set components.gallery and components.names in flowstage.json, load the Flowstage bridge, and run flowstage check.' };
+    sending = true;
+    paintEmpty();
+    const ok = await ctx.comments.apply([{ op: 'add', comment: c }, { op: 'send', id: c.id, to: 'agent', by: author, at }]);
+    sending = false;
+    if (!ok) ctx.toast('Could not send the components task.', 'error');
+    if (active) paintEmpty();
+  }
+  /** Pull the library's Storybook and docs, then read the catalog again. */
+  function pullComponents() {
+    if (!library?.diff || ctx.static || ctx.guest) return;
+    openPullDialog(library, { onPull: async () => {
+      const r = await fetch('__fs/library/pull', { method: 'POST' }).then((x) => x.json()).catch(() => null);
+      if (!r?.ok) return r?.error || 'Could not pull.';
+      library = await loadLibrary();
+      await load(true);
+      return true;
+    } });
+  }
   function paintEmpty() {
-    if (ctx.static && !data.source) {
+    if (ctx.static && !data?.source) {
       main.replaceChildren(h('div', { class: 'tk-empty' }, h('h2', null, 'Open the project to view components'),
         h('p', null, 'The live Flowstage workspace can load Storybook or an app gallery.')));
       return;
     }
-    const task = ctx.comments.all().findLast((c) => c.context?.kind === 'components' && c.context.request === 'gallery' &&
-      c.anchor.page === pageId() && !c.resolved);
-    const canAsk = !ctx.static && !ctx.guest && !data.source;
-    main.replaceChildren(h('div', { class: 'tk-empty' },
-      h('h2', null, data.source ? 'No components found' : 'Connect a component source'),
-      h('p', null, data.source === 'gallery' ? 'List the components to show in components.names.'
-        : data.source === 'storybook' ? 'Add stories to your Storybook and reload this page.'
-        : 'Set components.storybook in flowstage.json, or ask your agent to add a gallery route.'),
-      canAsk && (task ? h('button', { class: 'btn ghost cp-task', 'data-cm-thread': task.id, onclick: (e) => ctx.comments.openThread(task.id, e.currentTarget) },
-        task.task?.status === 'done' ? 'Gallery task complete' : h('span', { class: 'tk-tray-wait' }, 'Waiting for the agent'))
-        : h('button', { class: 'btn primary', disabled: sending, onclick: addGalleryTask }, 'Add a components gallery route'))));
+    const task = galleryTask(), fromScreens = screensTask(), canAsk = canRequestGallery();
+    const screens = projectScreens(), sources = data?.sources || [], src = data?.source;
+    const openTask = (c) => (e) => ctx.comments.openThread(c.id, e.currentTarget);
+    const actions = [
+      screens.length
+        ? { icon: SOURCE_ICONS.screens, primary: !fromScreens, pending: !!fromScreens,
+          label: fromScreens ? 'Waiting for the agent' : 'Make components from the screens',
+          detail: fromScreens ? 'The task is in your Comments panel.' : `Extract the repeated UI on ${screens.length} screen${screens.length === 1 ? '' : 's'} into components and a gallery.`,
+          onclick: fromScreens ? openTask(fromScreens) : addFromScreensTask }
+        : null,
+      canAsk
+        ? (task ? { icon: SOURCE_ICONS.gallery, pending: true, label: task.task?.status === 'done' ? 'Gallery task complete' : 'Waiting for the agent', detail: 'The gallery task is in your Comments panel.', onclick: openTask(task) }
+          : { icon: SOURCE_ICONS.gallery, label: 'Add a components gallery route', detail: 'A route where each component opens by name.', onclick: addGalleryTask })
+        : null,
+      { icon: SOURCE_ICONS.storybook, label: 'Storybook', detail: src === 'storybook' ? 'No stories found in the Storybook index.' : 'Set components.storybook in flowstage.json to a build folder or URL.', disabled: src !== 'storybook' },
+      { icon: SOURCE_ICONS.library, label: sources.length ? 'External sources' : 'External Storybooks', detail: sources.length ? `${sources.length} connected. Add more with components.sources.` : 'Add components.sources in flowstage.json.', disabled: !sources.length },
+      library?.connected
+        ? { icon: SOURCE_ICONS.library, label: `From ${library.system?.name || 'your library'}`, detail: library.error || library.missing || (library.upToDate ? 'Up to date.' : 'Pull the Storybook build and docs.'), onclick: pullComponents, disabled: !!(library.error || library.missing || library.upToDate) }
+        : { icon: SOURCE_ICONS.library, label: 'Design system library', detail: 'Connect one in Flowstage Home to copy its Storybook in.', disabled: true },
+    ];
+    main.replaceChildren(emptyState({
+      tag: 'Components',
+      title: src ? 'No components found' : 'Connect a component source',
+      copy: src === 'gallery' ? 'List the components the gallery route can render in components.names.'
+        : src === 'storybook' ? 'Add stories to your Storybook, or bring components in from another source.'
+          : 'Import components from a source you already have, or make them from the screens in this project.',
+      actions,
+      footer: screens.length ? null : h('div', { class: 'tk-empty-foot' }, h('p', { class: 'muted' }, 'Components can also come from an app-owned gallery. See docs/manifest.md#components.')),
+    }));
   }
 
   async function addGalleryTask() {
+    if (!canRequestGallery() || sending || galleryTask()) return;
     const author = ctx.comments.author() || null, at = new Date().toISOString();
     const c = { id: newId(), anchor: { view: 'components', page: pageId() }, author, created: at,
       context: { kind: 'components', request: 'gallery' }, task: { to: 'agent' },
@@ -365,23 +420,31 @@ export function createComponentsView(ctx, { pageId }) {
   function focus(id) {
     const card = lookup(id);
     if (!card) return;
-    card.el.scrollIntoView({ block: 'nearest' });
+    layout.reveal(card.el);
     setSelection(card);
   }
 
   async function load(refresh = false, restart = false) {
     const id = ++generation;
-    release();
-    data = null;
-    ctx.tweaksPanel?.refresh();
+    const previous = selected?.screen.id;
     status.textContent = 'Loading components…';
-    help.hidden = true;
-    nav.hidden = true;
+    notice.hidden = false;
+    notice.textContent = cards.length ? 'Refreshing components…' : 'Loading components…';
     if (restart) await fetch('__fs/components/retry', { method: 'POST' }).catch(() => {});
     if (!active || id !== generation) return;
     const result = await catalog.load(refresh);
     if (!active || id !== generation) return;
+    if (result.error && cards.length) {
+      status.textContent = 'Showing the previous catalog';
+      notice.replaceChildren(result.error + ' ', h('button', { class: 'btn', onclick: () => load(true, result.restartable && !ctx.guest && !ctx.static) }, 'Retry'));
+      return;
+    }
+    notice.hidden = true;
+    release();
     data = result;
+    ctx.tweaksPanel?.refresh();
+    help.hidden = true;
+    nav.hidden = true;
     if (data.error) {
       status.textContent = '';
       main.replaceChildren(h('div', { class: 'tk-empty' }, h('h2', null, 'Could not load components'),
@@ -392,7 +455,10 @@ export function createComponentsView(ctx, { pageId }) {
     status.textContent = data.stories.length ? `${data.stories.length} ${data.source === 'storybook' ? (data.stories.length === 1 ? 'story' : 'stories') : (data.stories.length === 1 ? 'component' : 'components')}` : '';
     help.hidden = data.source !== 'storybook' || !data.stories.length;
     const sources = data.sources || [];
-    if (!data.stories.length && !sources.length) return paintEmpty();
+    if (!data.stories.length && !sources.length) {
+      library = ctx.static || !ctx.manifest?.library ? null : await loadLibrary();
+      return paintEmpty();
+    }
     nav.hidden = false;
     function renderGroup(parent, title, stories, heading = 'h2') {
       const group = h('section', { class: 'tk-section', id: 'cp-' + String(title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') }, h(heading, null, title));
@@ -403,17 +469,19 @@ export function createComponentsView(ctx, { pageId }) {
       group.append(h('div', { class: 'cp-grid' }, ...entries.map((card) => card.el)));
       parent.append(group);
     }
-    if (data.ownError) main.append(h('p', { class: 'muted' }, data.ownError));
+    if (data.ownError) main.append(h('p', { class: 'muted' }, data.ownError, ' ',
+      h('button', { class: 'btn', onclick: () => load(true) }, 'Retry')));
     const projectStories = data.stories.filter((story) => !story.external);
-    if (sources.length && projectStories.length) main.append(h('h2', null, 'Project Storybook'));
+    if (sources.length && projectStories.length) main.append(h('h2', null, data.source === 'gallery' ? 'App gallery' : 'Project Storybook'));
     for (const [title, stories] of groupStories(projectStories)) renderGroup(main, title, stories, sources.length ? 'h3' : 'h2');
     for (const source of sources) {
-      const section = h('section', { class: 'cp-source' },
+      const section = h('section', { class: 'cp-source tk-section', id: 'source-' + source.id },
         h('header', null, h('h2', null, source.name), h('span', { class: 'tk-badge cp-source-chip' }, 'External')));
       main.append(section);
       if (source.message) {
         const detail = h('p', { class: 'muted', role: 'status' }, source.message);
         section.append(detail);
+        if (source.action && (ctx.guest || ctx.static)) continue;
         const command = source.command && h('pre', null, source.command);
         if (command) section.append(command);
         if (!source.action) {
@@ -447,8 +515,8 @@ export function createComponentsView(ctx, { pageId }) {
       onLoad(card) { card.frame.iframe.title = card.screen.title; paintBridge(card); },
     });
     resize.observe(main);
-    setSelection(lookup(focusId) || cards[0]);
-    focus(focusId);
+    setSelection(lookup(previous || focusId) || cards[0]);
+    if (previous || focusId) requestAnimationFrame(() => layout.reveal(selected?.el));
     scheduler.schedule();
     usageUnsub = ctx.whereUsed?.subscribe(paintUsage) || null;
     paintUsage();
@@ -460,8 +528,9 @@ export function createComponentsView(ctx, { pageId }) {
 
   main.addEventListener('scroll', () => { scheduler?.schedule(); ctx.comments.rescale(); ctx.design.rescale(); }, { passive: true });
   return {
-    el, onComments,
+    el, onComments, selectedStory: () => selected,
     open(params) {
+      if (el.dataset.layout !== layout.mode()) layout.sync();
       if (params) focusId = params.get('focus');
       if (active && currentPage === pageId()) { if (params) focus(focusId); return; }
       if (!active) addEventListener('message', onMessage);

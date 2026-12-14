@@ -24,9 +24,9 @@ export function openFindScreens(ctx) {
   const flows = h('div', { class: 'fs-found-flows' });
   const add = h('button', { class: 'btn primary', disabled: true }, 'Add');
   const images = new Set();
-  const dialog = h('dialog', { class: 'cv-page-dialog fs-find-screens', 'aria-label': 'Find screens',
+  const dialog = h('dialog', { class: 'cv-page-dialog fs-find-screens', 'aria-label': 'Find screens in the app',
     onclose: () => { for (const url of images) URL.revokeObjectURL(url); dialog.remove(); },
-  }, h('h2', null, 'Find screens'), status, list, flows,
+  }, h('h2', null, 'Find screens in the app'), status, list, flows,
   h('div', { class: 'cv-page-dialog-actions' }, h('button', { class: 'btn', onclick: () => dialog.close() }, 'Cancel'), add));
   document.body.append(dialog);
   dialog.showModal();

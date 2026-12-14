@@ -3,6 +3,9 @@
 import { renderMarkdown } from './docs-core.js';
 import { h } from './util.js';
 import { contextMenu } from './context-menu.js';
+import { newId } from './comments-core.js';
+import { SOURCE_ICONS, emptyState } from './empty-state.js';
+import { loadLibrary, openPullDialog } from './library-view.js';
 import { pageLayout } from './page-layout.js';
 import { pageComments } from './page-comments.js';
 import { DOC, pageTree } from './page-tree.js';
@@ -19,8 +22,9 @@ export function createDocsView(ctx, { pageId }) {
       h('div', { class: 'tk-title' }, h('h1', null, 'Docs'), status),
       ctx.static ? null : h('div', { class: 'tk-tools' }, refreshBtn)),
     h('div', { class: 'tk-body' }, nav, main));
-  const layout = pageLayout(ctx, el); // Board | List (the pageBoard tweak)
-  el.querySelector('.tk-head').append(layout.el);
+  const layout = pageLayout(ctx, el, { capture: readingPlace, change: findPlace });
+  const warning = h('div', { class: 'pgl-notice', role: 'status', hidden: true });
+  el.append(warning);
   const treeOpen = new Set(['root']);
   pageComments(ctx, el, { view: 'docs', pageId }); // the comment cursor works on this page
   el.addEventListener('contextmenu', (e) => {
@@ -31,7 +35,40 @@ export function createDocsView(ctx, { pageId }) {
     ] });
   });
 
-  let active = false, generation = 0, currentPage, docs = [], focusPath = null, cards = new Map();
+  let active = false, generation = 0, currentPage, docs = [], focusPath = null, cards = new Map(), library = null;
+
+  let currentDoc;
+  const expanded = new Set();
+  function remember(card) {
+    currentDoc = card.dataset.doc;
+    for (const c of cards.values()) c.classList.toggle('on', c === card);
+    for (const button of nav.querySelectorAll('[data-path]')) button.setAttribute('aria-current', String(button.dataset.path === currentDoc));
+  }
+
+  // Anchor to the visible paragraph, even when an edit inserts lines above it.
+  function readingPlace() {
+    const box = el.querySelector('.tk-body').getBoundingClientRect();
+    const middle = (box.top + box.bottom) / 2;
+    const visible = [...cards.values()].filter((card) => {
+      const r = card.getBoundingClientRect();
+      return r.bottom > box.top && r.top < box.bottom && r.right > box.left && r.left < box.right;
+    });
+    const card = visible.find((c) => c.dataset.doc === currentDoc) || visible[0] || cards.get(currentDoc);
+    if (!card) return null;
+    const blocks = [...card.querySelectorAll('.dc-doc > *')];
+    const index = card.classList.contains('open') ? blocks.findIndex((b) => b.getBoundingClientRect().bottom >= middle) : -1;
+    const offset = blocks[index]?.getBoundingClientRect().top - box.top;
+    return { path: card.dataset.doc, offset, index, text: blocks[index]?.textContent, order: [...cards.values()].indexOf(card) };
+  }
+  function findPlace(place) {
+    if (!place || !cards.size) return null;
+    const card = cards.get(place.path) || [...cards.values()][Math.min(place.order, cards.size - 1)];
+    remember(card);
+    if (card.dataset.doc !== place.path || place.index < 0) return card.querySelector('.dc-card-head');
+    const blocks = [...card.querySelectorAll('.dc-doc > *')];
+    return blocks[place.index]?.textContent === place.text ? blocks[place.index]
+      : blocks.find((b) => b.textContent === place.text) || blocks[place.index] || card;
+  }
 
   const copy = async (text, what) => {
     try { await navigator.clipboard.writeText(text); ctx.toast(`Copied ${what}`, 'info', 1600); } catch { ctx.toast('Could not copy.', 'error'); }
@@ -59,15 +96,79 @@ export function createDocsView(ctx, { pageId }) {
       retry ? h('button', { class: 'btn', onclick: () => load(true) }, 'Retry') : null));
   }
 
+  const screensTask = () => ctx.comments?.all?.().findLast((c) => c.context?.kind === 'docs' && c.context.request === 'from-screens' && c.anchor.page === pageId() && !c.resolved);
+  const projectScreens = () => (ctx.manifest.screens || []).filter((s) => !s.external);
+  /** One task: write docs from the screens and the code they are built with. */
+  async function addFromScreensTask() {
+    if (!ctx.comments || ctx.static || ctx.guest || screensTask()) return;
+    const author = ctx.comments.author() || null, at = new Date().toISOString();
+    const c = { id: newId(), anchor: { view: 'docs', page: pageId() }, author, created: at,
+      context: { kind: 'docs', request: 'from-screens' }, task: { to: 'agent' },
+      text: 'Write design-system docs from the screens already in this project. Add short Markdown files under docs/ covering the app’s tokens, components and the patterns the screens share, based on the real screens and code. Keep them accurate and easy to scan, then run flowstage check.' };
+    const ok = await ctx.comments.apply([{ op: 'add', comment: c }, { op: 'send', id: c.id, to: 'agent', by: author, at }]);
+    if (!ok) { ctx.toast('Could not send the docs task.', 'error'); return; }
+    ctx.comments.sentToast?.(1, 'Docs task sent', ctx.mp?.listening?.() || []);
+    if (active) paintDocsEmpty();
+  }
+  /** Pull the library's docs, then read them again. */
+  function pullDocs() {
+    if (!library?.diff || ctx.static || ctx.guest) return;
+    openPullDialog(library, { onPull: async () => {
+      const r = await fetch('__fs/library/pull', { method: 'POST' }).then((x) => x.json()).catch(() => null);
+      if (!r?.ok) return r?.error || 'Could not pull.';
+      library = await loadLibrary();
+      await load();
+      return true;
+    } });
+  }
+  function paintDocsEmpty() {
+    status.textContent = '';
+    nav.hidden = true;
+    const screens = projectScreens(), task = screensTask();
+    const openTask = (e) => ctx.comments?.openThread?.(task.id, e.currentTarget);
+    const actions = [
+      { icon: SOURCE_ICONS.files, label: 'Markdown files', detail: 'Add .md files under docs/. Each file becomes a card.' },
+      library?.connected
+        ? { icon: SOURCE_ICONS.library, label: `From ${library.system?.name || 'your library'}`, detail: library.error || library.missing || (library.upToDate ? 'Up to date.' : 'Pull the docs that ship with the connected design system.'), onclick: pullDocs, disabled: !!(library.error || library.missing || library.upToDate) }
+        : { icon: SOURCE_ICONS.library, label: 'Design system library', detail: 'Connect one in Flowstage Home to copy its docs in.', disabled: true },
+      screens.length
+        ? { icon: SOURCE_ICONS.screens, primary: !task, pending: !!task, label: task ? 'Waiting for the agent' : 'Write them from the screens', detail: task ? 'The task is in your Comments panel.' : `Describe the tokens, components and patterns on ${screens.length} screen${screens.length === 1 ? '' : 's'}.`, onclick: task ? openTask : addFromScreensTask }
+        : null,
+    ];
+    main.replaceChildren(emptyState({
+      tag: 'Docs', title: 'No docs yet',
+      copy: 'Import docs from a source you already have, or write them from the screens in this project.',
+      actions,
+      footer: h('div', { class: 'tk-empty-foot' }, h('p', { class: 'muted' }, 'Flowstage renders every Markdown file under docs/, one card each.')),
+    }));
+  }
+
   function cardOf(doc, index) {
     const body = h('div', { class: 'dc-doc', html: renderMarkdown(doc.markdown, { skipTitle: true }) });
+    const base = 'https://project.invalid/docs/' + doc.path.split('/').map(encodeURIComponent).join('/');
     // A picture written as a path ("../icons/logo.svg") is a file of the project: the dev server serves images from it.
     if (!ctx.static) for (const img of body.querySelectorAll('img')) {
       const src = img.getAttribute('src') || '';
       if (!src || /^([a-z][a-z0-9+.-]*:|\/\/|#)/i.test(src)) continue;
-      const at = new URL(src, 'http://project.invalid/docs/' + doc.path.split('/').slice(0, -1).join('/') + (doc.path.includes('/') ? '/' : ''));
-      const rel = decodeURIComponent(at.pathname.slice(1));
+      let rel;
+      try { rel = decodeURIComponent(new URL(src, base).pathname.slice(1)); } catch { continue; }
       if (rel && !rel.split('/').includes('..')) img.setAttribute('src', '__fs/project-image/' + rel.split('/').map(encodeURIComponent).join('/'));
+    }
+    for (const link of body.querySelectorAll('a[href]')) {
+      const href = link.getAttribute('href');
+      if (!/^[^?#]+\.md(?:[?#]|$)/i.test(href) || /^(?:[a-z]+:|\/\/)/i.test(href)) continue;
+      link.addEventListener('click', (event) => {
+        event.preventDefault();
+        let path;
+        try {
+          const url = new URL(href, base);
+          if (url.pathname.startsWith('/docs/')) path = decodeURIComponent(url.pathname.slice(6));
+        } catch {}
+        const target = cards.get(path);
+        if (!target) return ctx.toast('Document missing. Check the Markdown path in docs/' + doc.path, 'error');
+        remember(target);
+        layout.focus(target.querySelector('.dc-card-head'));
+      });
     }
     const more = h('button', { class: 'dc-more', type: 'button', hidden: true, 'aria-expanded': 'false' }, 'Show full document');
     const article = h('article', { class: 'dc-card', 'data-doc': doc.path, id: 'dc-' + slug(doc.path) + '-' + index },
@@ -76,64 +177,97 @@ export function createDocsView(ctx, { pageId }) {
         h('span', { class: 'dc-path', title: doc.path }, doc.path)),
       h('div', { class: 'dc-card-body' }, body),
       more);
-    more.addEventListener('click', () => {
-      const open = article.classList.toggle('open');
+    article.addEventListener('pointerdown', () => remember(article));
+    article.addEventListener('focusin', () => remember(article));
+    function show(open) {
+      article.classList.toggle('open', open);
       more.textContent = open ? 'Show less' : 'Show full document';
-      more.setAttribute('aria-expanded', open ? 'true' : 'false');
-      if (!open) article.scrollIntoView({ block: 'nearest' });
+      more.setAttribute('aria-expanded', String(open));
+      more.hidden = !open && body.scrollHeight <= body.clientHeight + 4;
+    }
+    more.addEventListener('click', () => {
+      if (expanded.has(doc.path)) expanded.delete(doc.path);
+      else expanded.add(doc.path);
+      show(expanded.has(doc.path));
+      if (!expanded.has(doc.path)) layout.reveal(article.querySelector('.dc-card-head'));
     });
-    // The fade and the button exist only when the document is taller than its card.
-    requestAnimationFrame(() => {
-      if (body.scrollHeight > body.clientHeight + 4) more.hidden = false;
-    });
+    const measure = () => show(expanded.has(doc.path));
+    requestAnimationFrame(measure);
+    for (const img of body.querySelectorAll('img')) img.addEventListener('load', measure);
     article.addEventListener('contextmenu', (e) => docMenu(doc, e));
     cards.set(doc.path, article);
     return article;
   }
 
-  function paint() {
+  function paint(place) {
+    cards = new Map();
+    for (const path of expanded) if (!docs.some((d) => d.path === path)) expanded.delete(path);
     status.textContent = docs.length ? `${docs.length} ${docs.length === 1 ? 'document' : 'documents'} from docs/` : '';
     nav.hidden = !docs.length;
-    if (!docs.length) return paintEmpty('No docs yet', 'Add Markdown files under docs/. Each file becomes a card here.');
+    if (!docs.length) return paintDocsEmpty();
     nav.replaceChildren(h('div', { class: 'tk-nav-title' }, docs.length === 1 ? 'Document' : 'Documents'));
     main.replaceChildren();
-    cards = new Map();
     for (const [index, doc] of docs.entries()) {
       const card = cardOf(doc, index);
       const navItem = h('button', { class: 'tk-nav-item dc-nav-item', type: 'button', title: doc.path,
-        onclick: () => card.scrollIntoView({ block: 'start', behavior: 'smooth' }) }, doc.title);
+        'data-path': doc.path, onclick: () => {
+          remember(card);
+          card.scrollIntoView({ block: 'start' });
+        } }, doc.title, docs.some((other) => other !== doc && other.title === doc.title) ? h('small', null, doc.path) : null);
       navItem.addEventListener('contextmenu', (e) => docMenu(doc, e));
       nav.append(navItem);
       main.append(card);
     }
-    if (focusPath) {
-      cards.get(focusPath)?.scrollIntoView({ block: 'start' });
-      focusPath = null;
-    }
+    const target = cards.get(focusPath);
+    focusPath = null;
+    if (target) remember(target);
+    requestAnimationFrame(() => {
+      if (target) layout.focus(target.querySelector('.dc-card-head'));
+      else {
+        const block = findPlace(place);
+        if (layout.mode() === 'list' && block && Number.isFinite(place.offset) && block.closest('.dc-doc')) {
+          main.scrollTop += block.getBoundingClientRect().top - main.getBoundingClientRect().top - place.offset;
+        } else layout.reveal(block);
+      }
+    });
   }
 
   async function load() {
     const id = ++generation;
     status.textContent = 'Loading docs…';
+    if (!docs.length) { warning.textContent = status.textContent; warning.hidden = false; }
     refreshBtn.disabled = true;
     const url = ctx.static ? '__fs/docs.json' : '__fs/docs';
     const result = await fetch(url, { cache: 'no-store' })
       .then((response) => (response.ok ? response.json() : null))
       .catch(() => null);
-    refreshBtn.disabled = false;
     if (!active || id !== generation) return;
+    refreshBtn.disabled = false;
+    warning.hidden = true;
     if (!result || !Array.isArray(result.docs)) {
+      if (docs.length) {
+        status.textContent = 'Showing the last loaded documents';
+        warning.hidden = false;
+        warning.replaceChildren('Docs could not refresh. ', h('button', { class: 'btn', onclick: load }, 'Retry'));
+        return;
+      }
       if (ctx.static) return paintEmpty('Open the project to view docs', 'A static copy made by flowstage export includes them.');
       return paintEmpty('Could not load docs', 'The project’s docs/ folder could not be read.', true);
     }
+    const place = readingPlace();
     docs = result.docs;
-    if (result.problems?.length) status.title = result.problems.join('\n');
-    paint();
+    library = docs.length || ctx.static || !ctx.manifest?.library ? null : await loadLibrary();
+    if (result.problems?.length) {
+      warning.hidden = false;
+      warning.textContent = result.problems.join(' · ');
+    }
+    paint(place);
   }
 
   return {
     el,
     open(params) {
+      if (el.dataset.layout !== layout.mode()) layout.sync();
       if (params?.has('focus')) focusPath = params.get('focus');
       if (active && currentPage === pageId()) return;
       active = true;
@@ -163,7 +297,7 @@ export function createDocsView(ctx, { pageId }) {
         byFolder.get(folder).push({ id: c.dataset.doc, title: c.querySelector('h2')?.textContent || c.dataset.doc, el: c });
       }
       const groups = [...byFolder].filter(([, leaves]) => leaves.length).map(([folder, leaves]) => ({ id: 'f:' + folder, title: folder == null ? null : folder.split('/').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' / '), leaves }));
-      return pageTree(ctx, treeOpen, { title: 'Docs', leafIcon: DOC, groups, focus: (target) => layout.focus(target, { maxZoom: 0.9 }), fit: () => layout.fit(), tools: layout.viewToggle() });
+      return pageTree(ctx, treeOpen, { title: 'Docs', leafIcon: DOC, groups, focus: (target) => { if (target?.dataset.doc) remember(target); layout.focus(target, { maxZoom: 0.9 }); }, fit: () => layout.fit(), tools: layout.viewToggle() });
     },
     reload: load,
     onDocs: () => { if (active) void load(); },

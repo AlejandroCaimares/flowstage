@@ -1,6 +1,4 @@
-import { insertStarterKit, STARTER_KITS } from './starter-kit-core.js';
 import { downloadBoardImage, imageExportActions } from './export-image.js';
-import { openFindScreens } from './find-screens.js';
 import { h } from './util.js';
 import { contextMenu } from './context-menu.js';
 import { confirmVariationCancellation } from './variations.js';
@@ -357,22 +355,6 @@ export function createPages(ctx, opts) {
     return row;
   }
 
-  function chooseKit() {
-    const pageId = opts.active();
-    const selection = h('select', { 'aria-label': 'Starter kit', 'data-fs': 'board-starter-kit' },
-      ...STARTER_KITS.map(({ id, name }) => h('option', { value: id }, name)));
-    dialog = branchDialog('Starter kit', [selection], 'Insert kit', async () => {
-      try {
-        const response = await fetch('__fs/starter-kit', { method: 'POST', body: JSON.stringify({ name: selection.value }) });
-        const { items, error } = await response.json();
-        if (!response.ok) return error || 'Could not load the starter kit.';
-        if (!editable() || opts.active() !== pageId) return 'Open the destination board page and try again.';
-        const before = opts.model();
-        commit(before, insertStarterKit(before, pageId, items, opts.centre()));
-      } catch (error) { return error.message; }
-    });
-  }
-
   function paint() {
     const board = opts.model();
     if (!board || editing) return;
@@ -392,10 +374,7 @@ export function createPages(ctx, opts) {
         ...[['tokens', 'Tokens page'], ['components', 'Components page'], ['docs', 'Docs page'], ['code', 'Code page']]
           .filter(([kind]) => !hasKind(board, kind))
           .map(([kind, text]) => ({ value: kind, label: kindLabel(kind, text), action: true })),
-        ...(!ctx.guest && (board.pages.find((p) => p.id === active)?.kind ?? 'board') === 'board'
-          ? [{ value: 'kit', label: 'Starter kit…', action: true }] : []),
       ], onPick: (kind) => {
-        if (kind === 'kit') { chooseKit(); return; }
         const before = opts.model();
         const next = addPage(before, kind);
         commit(before, next.board);
@@ -414,11 +393,7 @@ export function createPages(ctx, opts) {
       list.append(row(board, page));
     }
     const top = panel.querySelector('.cv-page-list')?.scrollTop || 0;
-    const find = !ctx.static && !ctx.guest && !ctx.present && !ctx.manifest.type && h('button', {
-      class: 'btn', onclick: () => openFindScreens(ctx),
-    }, 'Find screens');
-    panel.replaceChildren(h('header', null, h('b', null, 'Pages'), h('div', { class: 'grow' }), add), list,
-      find && h('div', { class: 'fs-find-action' }, find) || document.createDocumentFragment());
+    panel.replaceChildren(h('header', null, h('b', null, 'Pages'), h('div', { class: 'grow' }), add), list);
     list.scrollTop = top;
     const pick = menu({ title: 'Switch page', class: 'cv-page-switcher', value: active,
       items: pages.map((p) => ({ value: p.id, label: p.name, group: p.archived ? 'Archive' : undefined, detail: STATUS[p.iteration?.status] })),

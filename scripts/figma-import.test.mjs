@@ -93,6 +93,8 @@ test('a token-free file link without selected nodes creates a discovery task', a
   assert.equal(comments.length, 1);
   assert.match(comments[0].text, /get_metadata.*--frames.*--stack react/);
   assert.deepEqual((await read('flowstage.json')).screens, []);
+  await assert.rejects(run(process.execPath, ['bin/flowstage.mjs', 'figma', 'import', url, '--into', dir], { env }), /already pending/);
+  assert.deepEqual((await read('comments.json')).comments, comments);
 });
 
 test('stack: a new project gets React + Vite recommended but open; an existing app decides', async () => {

@@ -303,17 +303,36 @@ async function paintDialog() {
       el.innerHTML = dlg(`<h3>Add a project</h3>
         <button class="choice" data-go="#/init"><span class="icon-badge acc">${I.plus}</span><span><b>New project</b><span class="muted">Start one from a template (HTML or React) in a folder you pick.</span></span></button>
         <button class="choice" data-act="addfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Open a folder…</b><span class="muted">A folder with a <code>flowstage.json</code>. It gets the next free port and keeps it.</span></span></button>
-        <button class="choice" data-act="importfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Import a folder…</b><span class="muted">Set up Flowstage for an existing app.</span></span></button>
-        <button class="choice" data-go="#/import-figma" data-fs="new-from-figma"><span class="icon-badge acc">${I.plus}</span><span><b>New from Figma…</b><span class="muted">Choose frames to build with the agent.</span></span></button>
+        <button class="choice" data-act="importfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Import a folder…</b><span class="muted">Open an app export in place. For a single HTML file, copy it into a new folder as <code>index.html</code>.</span></span></button>
+        <button class="choice" data-go="#/import-system" data-fs="import-system"><span class="icon-badge acc">${I.grid}</span><span><b>Import a design system…</b><span class="muted">Review tokens, Markdown docs and Storybook in a local folder.</span></span></button>
+        <button class="choice" data-go="#/import-figma" data-fs="new-from-figma"><span class="icon-badge acc">${I.plus}</span><span><b>New from Figma…</b><span class="muted">Build frames with the agent. For exported variables, use Import a design system.</span></span></button>
         <button class="choice" data-go="#/import-git"><span class="icon-badge acc">${I.globe}</span><span><b>Import from Git…</b><span class="muted">Clone a repository and add it to Flowstage.</span></span></button>
         <button class="choice" data-go="#/addloc"><span class="icon-badge acc">${I.search}</span><span><b>Find projects in a folder</b><span class="muted">Every <code>flowstage.json</code> under it shows up, under its real folders.</span></span></button>
+        <details class="muted small"><summary>Have a hosted link, ZIP or loose files?</summary>Export a hosted app as files or import its Git repository. Unzip archives first. For loose JS or JSX, build the app in its original tool and import the output folder containing index.html.</details>
         <div class="acts"><button class="btn ghost" data-close>Cancel</button></div>`);
+      return;
+    }
+    case 'import-system': {
+      if ($('#system-path', el)) return;
+      el.innerHTML = dlg(`<h3>Import a design system</h3>
+        <p>Choose the folder that contains <code>tokens/</code>, <code>docs/</code> or <code>storybook-static/</code>. Flowstage reads those files in place.</p>
+        <details class="muted small"><summary>Starting with Figma variables?</summary>Place exported <code>Collection.Mode.tokens.json</code> files in <code>tokens/</code>. For raw Variables API JSON, set <code>figma.tokens.file</code> in an existing project’s <code>flowstage.json</code> to the file path.</details>
+        <label class="field"><span>Project folder</span><input id="system-path" placeholder="Folder path" autofocus><button class="btn" data-act="picksystem">Choose folder…</button></label>
+        <div id="system-review"></div><p class="err" id="system-error" role="alert"></p>
+        <div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="reviewsystem" data-fs="review-system">Review sources</button></div>`);
+      $('#system-path').oninput = () => {
+        $('#system-review').replaceChildren();
+        delete $('#system-review').dataset.path;
+        $('#system-error').textContent = '';
+        $('[data-act="reviewsystem"]').textContent = 'Review sources';
+      };
       return;
     }
     case 'import-figma': {
       if ($('#figma-url', el)) return;
       const parent = folderOf() || S.locations[0] || '';
       el.innerHTML = dlg(`<h3>New from Figma</h3>
+        <p class="muted small">Without Figma access, a file link queues frame discovery. Include frame IDs to queue the build tasks directly.</p>
         <label class="field"><span>Figma link</span><textarea id="figma-url" rows="3" placeholder="Paste a Figma design or frame link" autofocus></textarea></label>
         <label class="field"><span>Frame IDs (optional)</span><input id="figma-frames" placeholder="12:34, 12:35"></label>
         <label class="field"><span>Project name</span><input id="figma-name" value="Figma project"></label>
@@ -740,6 +759,45 @@ async function act(a, el) {
       try { const o = await api('init', { parent: $('#i-parent').value, name: $('#i-name').value, stack, designSystem: $('#i-ds')?.value || undefined }); await refresh(); return go(`#/open/${o.id}`); }
       catch (e) { el.disabled = false; return errIn('#i-err', e); }
     }
+    case 'picksystem': {
+      const input = $('#system-path');
+      try {
+        const { path } = await api('pick-folder', { prompt: 'Choose a design system folder' });
+        if (path && input.isConnected) { input.value = path; input.oninput(); }
+      } catch (error) { if (input.isConnected) errIn('#system-error', error); }
+      return;
+    }
+    case 'reviewsystem': {
+      const input = $('#system-path'), review = $('#system-review');
+      const dryRun = review.dataset.path !== input.value.trim();
+      const path = input.value.trim();
+      el.disabled = true;
+      input.disabled = !dryRun;
+      el.textContent = dryRun ? 'Reading sources…' : 'Creating board…';
+      $('#system-error').textContent = '';
+      try {
+        const result = await api('import-folder', { path, designSystem: true, dryRun });
+        if (!dryRun) {
+          await refresh();
+          return go(`#/open/${result.project.id}`);
+        }
+        if (!input.isConnected || input.value.trim() !== path) return;
+        const { tokens, files, docs, storybook, problems } = result.sources;
+        review.dataset.path = path;
+        review.innerHTML = `<h4>Canvas pages</h4>
+          <div><b>Tokens</b>${tokens ? `<details><summary>${files.length} token file${files.length === 1 ? '' : 's'}</summary>${files.map(esc).join('<br>')}</details>` : 'Add token files under tokens/'}</div>
+          <div><b>Docs</b>${docs ? docs + ' Markdown document' + (docs === 1 ? '' : 's') + ' in docs/' : 'Add a Markdown file under docs/'}</div>
+          <div><b>Components</b>${storybook ? 'Storybook index in storybook-static/' : 'Set components.storybook in flowstage.json to a build folder or URL'}</div>
+          ${problems.length ? '<p class="err">' + esc(problems[0]) + '</p>' : ''}
+          <p class="muted small">Adds flowstage.json and flowstage.board.json here. No source files are copied or replaced.</p>`;
+      } catch (error) {
+        if (input.isConnected && input.value.trim() === path) errIn('#system-error', error);
+      } finally {
+        input.disabled = el.disabled = false;
+        el.textContent = review.dataset.path ? 'Create and open board' : 'Review sources';
+      }
+      return;
+    }
     case 'importfigma': {
       el.disabled = true;
       $('#figma-progress').textContent = 'Reading the design…';
@@ -767,7 +825,7 @@ async function act(a, el) {
         if (!result.project) return;
         await refresh();
         return close();
-      } catch (error) { errIn('#git-error', error); }
+      } catch (error) { errIn('#git-error', new Error(error.message + ' Check the clone URL, branch and local Git access, then retry.')); }
       finally { el.disabled = false; const status = $('#git-progress'); if (status) status.textContent = ''; }
       return;
     }
@@ -780,8 +838,9 @@ async function act(a, el) {
           dialogState.importFolder = { path, apps: result.apps };
           return go('#/import-app');
         }
-        toast(`Imported ${result.project.name}`);
+        toast(`Imported ${result.project.name} · Open Prototype for the preview`);
         await refresh();
+        if (result.manifest.app.serve) return go(`#/open/${result.project.id}`);
         return close();
       } catch (e) { return toast(e.message, true); }
     }
@@ -866,4 +925,4 @@ await refresh();
 }
 paintDialog();
 // Status comes from the projects' own files: poll it (cheap), but not while a form is being filled in.
-setInterval(() => { const r = route().name; if (!['init', 'newfolder', 'move', 'addloc', 'systems'].includes(r) && !document.hidden) refresh(); }, 3000);
+setInterval(() => { const r = route().name; if (!['init', 'newfolder', 'move', 'addloc', 'systems', 'import-system'].includes(r) && !document.hidden) refresh(); }, 3000);

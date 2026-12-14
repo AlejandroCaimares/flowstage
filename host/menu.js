@@ -7,14 +7,14 @@ let open = null; // the one menu showing: { close }
 
 export function closeMenu() { open && open.close(); }
 
-export function menu({ items, value, onPick, title, class: cls = '', align = 'left' }) {
+export function menu({ items, value, onPick, title, class: cls = '', menuClass = '', align = 'left' }) {
   const cur = items.find((i) => i.value === value && !i.action);
   const btn = h('button', { type: 'button', class: `fs-menu-btn fs-select ${cls}`, title, 'aria-haspopup': 'listbox', 'aria-expanded': 'false' },
     h('span', { class: 'fs-menu-cur' }, cur ? cur.label : ''),
     h('span', { class: 'fs-menu-chev', 'aria-hidden': 'true' }));
   const show = () => {
     closeMenu();
-    const list = h('div', { class: 'fs-menu', role: 'listbox', tabindex: '-1' });
+    const list = h('div', { class: 'fs-menu' + (menuClass ? ' ' + menuClass : ''), role: 'listbox', tabindex: '-1' });
     const opts = [];
     let lastGroup, sawAction = false;
     for (const it of items) {
@@ -22,8 +22,9 @@ export function menu({ items, value, onPick, title, class: cls = '', align = 'le
       else if (!it.action && it.group && it.group !== lastGroup) list.append(h('div', { class: 'fs-menu-group' }, it.group));
       if (!it.action) lastGroup = it.group;
       const picked = !it.action && it.value === value;
-      const row = h('div', { class: 'fs-menu-opt' + (picked ? ' on' : '') + (it.action ? ' act' : ''), role: 'option', 'aria-selected': String(picked), 'data-i': String(opts.length) },
+      const row = h('div', { class: 'fs-menu-opt' + (picked ? ' on' : '') + (it.action ? ' act' : '') + (it.icon ? ' has-ico' : ''), role: 'option', 'aria-selected': String(picked), 'data-i': String(opts.length) },
         it.action ? null : h('span', { class: 'fs-menu-tick' }, picked ? '✓' : ''),
+        it.icon ? h('span', { class: 'fs-menu-ico', 'aria-hidden': 'true', html: it.icon }) : null,
         h('span', { class: 'fs-menu-lab' }, it.label),
         it.detail ? h('span', { class: 'fs-menu-det' }, it.detail) : null);
       row.addEventListener('pointermove', () => hot(opts.indexOf(row)));
