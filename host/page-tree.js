@@ -32,11 +32,16 @@ export function pageTree(ctx, open, { title, leafIcon, groups, focus, fit, selec
   if (!total) return null;
   open.add('root');
   const rows = [treeRow(ctx, open, { id: 'root', depth: 0, text: title, count: total, icon: FOLDER, kids: true, pick: fit })];
-  const leaf = (l, depth) => treeRow(ctx, open, { id: l.id, depth, text: l.title, icon: leafIcon, selected: selectedId === l.id, pick: () => focus(l.el, l) });
+  // A leaf can have `kids` of its own (a document's headings): one more level, opened with the leaf's chevron.
+  const leaf = (l, depth) => {
+    const out = [treeRow(ctx, open, { id: l.id, depth, text: l.title, icon: leafIcon, selected: selectedId === l.id, kids: !!l.kids?.length, pick: () => focus(l.el, l) })];
+    if (l.kids?.length && open.has(l.id)) l.kids.forEach((k, i) => out.push(treeRow(ctx, open, { id: `${l.id}#${i}`, depth: depth + 1, text: k.title, icon: '<span class="lt-hash">#</span>', pick: () => focus(k.el, k) })));
+    return out;
+  };
   if (open.has('root')) for (const g of groups) {
-    if (g.title == null) { for (const l of g.leaves) rows.push(leaf(l, 1)); continue; }
+    if (g.title == null) { for (const l of g.leaves) rows.push(...leaf(l, 1)); continue; }
     rows.push(treeRow(ctx, open, { id: g.id, depth: 1, text: g.title, count: g.leaves.length, icon: FOLDER, kids: true, pick: () => g.el && focus(g.el, g) }));
-    if (open.has(g.id)) for (const l of g.leaves) rows.push(leaf(l, 2));
+    if (open.has(g.id)) for (const l of g.leaves) rows.push(...leaf(l, 2));
   }
   return { title, tools, el: h('div', { class: 'lt-tree', role: 'tree', 'aria-label': title }, ...rows) };
 }

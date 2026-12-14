@@ -15,21 +15,18 @@ const slug = (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '-').
 
 export function createDocsView(ctx, { pageId }) {
   const status = h('p', { class: 'dc-status', role: 'status' });
-  const refreshBtn = h('button', { class: 'btn ghost', onclick: () => load(true) }, 'Refresh');
-  const nav = h('nav', { class: 'tk-nav dc-nav', 'aria-label': 'Documents' });
   const main = h('div', { class: 'tk-main dc-main' });
   const el = h('div', { class: 'tk-view dc-view', hidden: true, role: 'region', 'aria-label': 'Documentation' },
     h('header', { class: 'tk-head' },
-      h('div', { class: 'tk-title' }, h('h1', null, 'Docs'), status),
-      ctx.static ? null : h('div', { class: 'tk-tools' }, refreshBtn)),
-    h('div', { class: 'tk-body' }, nav, main));
+      h('div', { class: 'tk-title' }, h('h1', null, 'Docs'), status)),
+    h('div', { class: 'tk-body' }, main));
   const layout = pageLayout(ctx, el, { capture: readingPlace, change: findPlace });
   const warning = h('div', { class: 'pgl-notice', role: 'status', hidden: true });
   el.append(warning);
   const treeOpen = new Set(['root']);
   pageComments(ctx, el, { view: 'docs', pageId }); // the comment cursor works on this page
   el.addEventListener('contextmenu', (e) => {
-    if (e.target.closest('.dc-card, .dc-nav-item, input, textarea, select, button, a, .fs-menu')) return;
+    if (e.target.closest('.dc-card, input, textarea, select, button, a, .fs-menu')) return;
     e.preventDefault();
     contextMenu({ x: e.clientX, y: e.clientY, label: 'Docs page', items: [
       { label: 'Refresh docs', hint: 'R', run: () => void load(true) },
@@ -43,7 +40,7 @@ export function createDocsView(ctx, { pageId }) {
   function remember(card) {
     currentDoc = card.dataset.doc;
     for (const c of cards.values()) c.classList.toggle('on', c === card);
-    for (const button of nav.querySelectorAll('[data-path]')) button.setAttribute('aria-current', String(button.dataset.path === currentDoc));
+    ctx.refreshLayers?.(); // the Layers panel marks the document you are on
   }
 
   // Anchor to the visible paragraph, even when an edit inserts lines above it.
@@ -91,7 +88,6 @@ export function createDocsView(ctx, { pageId }) {
 
   function paintEmpty(title, copy, retry = false) {
     status.textContent = '';
-    nav.hidden = true;
     main.replaceChildren(h('div', { class: 'tk-empty' },
       h('h2', null, title), h('p', null, copy),
       retry ? h('button', { class: 'btn', onclick: () => load(true) }, 'Retry') : null));
@@ -137,7 +133,6 @@ export function createDocsView(ctx, { pageId }) {
   }
   function paintDocsEmpty() {
     status.textContent = '';
-    nav.hidden = true;
     const screens = projectScreens(), task = screensTask();
     const openTask = (e) => ctx.comments?.openThread?.(task.id, e.currentTarget);
     const actions = [
@@ -217,19 +212,10 @@ export function createDocsView(ctx, { pageId }) {
     cards = new Map();
     for (const path of expanded) if (!docs.some((d) => d.path === path)) expanded.delete(path);
     status.textContent = docs.length ? `${docs.length} ${docs.length === 1 ? 'document' : 'documents'} from docs/` : '';
-    nav.hidden = !docs.length;
     if (!docs.length) return paintDocsEmpty();
-    nav.replaceChildren(h('div', { class: 'tk-nav-title' }, docs.length === 1 ? 'Document' : 'Documents'));
     main.replaceChildren();
     for (const [index, doc] of docs.entries()) {
       const card = cardOf(doc, index);
-      const navItem = h('button', { class: 'tk-nav-item dc-nav-item', type: 'button', title: doc.path,
-        'data-path': doc.path, onclick: () => {
-          remember(card);
-          card.scrollIntoView({ block: 'start' });
-        } }, doc.title, docs.some((other) => other !== doc && other.title === doc.title) ? h('small', null, doc.path) : null);
-      navItem.addEventListener('contextmenu', (e) => docMenu(doc, e));
-      nav.append(navItem);
       main.append(card);
     }
     const target = cards.get(focusPath);
@@ -250,13 +236,11 @@ export function createDocsView(ctx, { pageId }) {
     const id = ++generation;
     status.textContent = 'Loading docs…';
     if (!docs.length) { warning.textContent = status.textContent; warning.hidden = false; }
-    refreshBtn.disabled = true;
     const url = ctx.static ? '__fs/docs.json' : '__fs/docs';
     const result = await fetch(url, { cache: 'no-store' })
       .then((response) => (response.ok ? response.json() : null))
       .catch(() => null);
     if (!active || id !== generation) return;
-    refreshBtn.disabled = false;
     warning.hidden = true;
     if (!result || !Array.isArray(result.docs)) {
       if (docs.length) {
@@ -276,6 +260,7 @@ export function createDocsView(ctx, { pageId }) {
       warning.textContent = result.problems.join(' · ');
     }
     paint(place);
+    ctx.refreshLayers?.(); // the documents are in the tree now
   }
 
   return {
@@ -295,7 +280,6 @@ export function createDocsView(ctx, { pageId }) {
       el.hidden = true;
       generation++;
       focusPath = null;
-      nav.replaceChildren();
       main.replaceChildren();
       docs = [];
       cards = new Map();
@@ -308,10 +292,17 @@ export function createDocsView(ctx, { pageId }) {
       for (const c of main.querySelectorAll(':scope > .dc-card')) {
         const parts = (c.dataset.doc || '').split('/'), folder = parts.length > 1 ? parts.slice(0, -1).join('/') : null;
         if (!byFolder.has(folder)) byFolder.set(folder, []);
-        byFolder.get(folder).push({ id: c.dataset.doc, title: c.querySelector('h2')?.textContent || c.dataset.doc, el: c });
+        const kids = [...c.querySelectorAll('.dc-doc h1, .dc-doc h2, .dc-doc h3')].map((hd) => ({ title: hd.textContent.trim(), el: hd })).filter((k) => k.title);
+        byFolder.get(folder).push({ id: c.dataset.doc, title: c.querySelector('h2')?.textContent || c.dataset.doc, el: c, kids });
       }
       const groups = [...byFolder].filter(([, leaves]) => leaves.length).map(([folder, leaves]) => ({ id: 'f:' + folder, title: folder == null ? null : folder.split('/').map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(' / '), leaves }));
-      return pageTree(ctx, treeOpen, { title: 'Docs', leafIcon: DOC, groups, focus: (target) => { if (target?.dataset.doc) remember(target); layout.focus(target, { maxZoom: 0.9 }); }, fit: () => layout.fit(), tools: layout.viewToggle() });
+      return pageTree(ctx, treeOpen, { title: 'Docs', leafIcon: DOC, groups, selectedId: currentDoc, focus: (target) => {
+        const card = target?.closest?.('.dc-card');
+        if (card) remember(card);
+        // A heading further down a clamped card: open the card first.
+        if (card && target !== card && !card.classList.contains('open')) card.querySelector('.dc-more')?.click();
+        requestAnimationFrame(() => layout.focus(target, { maxZoom: 0.9 }));
+      }, fit: () => layout.fit(), tools: layout.viewToggle() });
     },
     reload: load,
     onDocs: () => { if (active) void load(); },

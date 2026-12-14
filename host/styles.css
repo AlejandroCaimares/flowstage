@@ -2646,3 +2646,6 @@ html[data-app-theme="dark"] #lint { --bg: #26262c; --bg2: #323239; --line: #3a3a
 .tk-view[data-layout="list"] .tk-body { grid-template-columns: minmax(0, 1fr); }
 .tk-view[data-layout="list"].tk-has-detail .tk-body { grid-template-columns: minmax(0, 1fr) 340px; }
 .tk-view[data-layout="list"].tk-has-detail.tk-editing-wide .tk-body { grid-template-columns: minmax(0, 1fr) 430px; }
+
+/* docs: the Layers panel lists the documents and their headings, so the page has no sidebar of its own */
+.dc-view .tk-body { grid-template-columns: minmax(0, 1fr); }
