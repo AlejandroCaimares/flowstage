@@ -44,6 +44,7 @@ const FIGMA_ICO = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" s
 const MD_ICO = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="3.2" width="12.4" height="9.6" rx="1.4"/><path d="M4.3 10.4V5.9l1.8 1.9 1.8-1.9v4.5M9.8 5.9v4.5M8.6 9l1.2 1.5L11 9"/></svg>';
 const TOKENS_ICO = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 2.2h4.2L12.5 7v6.8H3.5z"/><path d="M7.6 2.2V7h4.9M5.4 9.2h4M5.4 11.3h4"/></svg>';
 const CSS_ICO = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.4 2.8 4.1 13.2M11.9 2.8l-1.3 10.4M2.6 6h11M2.4 10h11"/></svg>';
+const IMPORT_ICO = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10V2.8M5.2 5.6 8 2.8l2.8 2.8M3 12.6h10"/></svg>';
 const EXPORT_ICO = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.6v7.2M5.2 7.2 8 10l2.8-2.8M3 12.6h10"/></svg>';
 
 const label = (seg) => String(seg).replace(/[-_]/g, ' ');
@@ -739,7 +740,13 @@ export function createTokensView(ctx, opts) {
     const scan = !opts.screens()?.length ? null : state.scanning
       ? h('span', { class: 'tk-scan muted', role: 'status' }, `Looking at screens… ${state.scanning.done}/${state.scanning.total}`)
       : h('button', { class: 'btn ghost', title: 'Load each screen once and see which tokens it uses', onclick: scanUsage, disabled: !state.tokens.some((t) => t.css) }, state.usage ? 'Rescan usage' : 'Find where tokens are used');
-    return { search, seg, scan };
+    // On the board the chips would crowd the floating bar: the same filters, as one dropdown.
+    const filterMenu = menu({ title: 'Show', class: 'tk-filter-menu', value: state.filter, align: 'right',
+      items: FILTERS.filter(([k]) => k === 'all' || k === state.filter || counts[k]).map(([k, text]) => ({ value: k, label: text, detail: k === 'all' ? String(counts.all) : String(counts[k]) })),
+      onPick: (k) => { state.filter = k; paint(); filtered(); } });
+    filterMenu.querySelector('.fs-menu-cur').textContent = state.filter === 'all' ? 'Filter' : FILTERS.find(([k]) => k === state.filter)?.[1] || 'Filter';
+    filterMenu.classList.toggle('on', state.filter !== 'all');
+    return { search, seg, scan, filterMenu };
   }
 
   /** Developer handoff (#33): download the tokens on screen as DTCG or CSS. */
@@ -830,18 +837,32 @@ export function createTokensView(ctx, opts) {
         { value: 'design-md', icon: MD_ICO, label: 'DESIGN.md', detail: dmd?.exists ? 'Rewrite the token part; your text stays' : 'Write the project’s token doc' },
         { value: 'dtcg', icon: TOKENS_ICO, group: 'Download', label: 'Design tokens', detail: 'W3C DTCG · .tokens.json' },
         { value: 'css', icon: CSS_ICO, label: 'CSS variables', detail: 'Custom properties, one block per theme' });
-      if (edit && dmd?.exists) items.push({ value: 'import-design-md', action: true, label: 'Import from DESIGN.md', detail: 'Review and bring its tokens in' });
       if (!items.length) return null;
       const m = menu({ title: 'Export the design system', class: 'tk-export', menuClass: 'tk-export-menu', value: null, align: 'right', items, onPick: (v) => {
         if (v === 'figma') exportToFigma();
         else if (v === 'design-md') designMdExport();
         else if (v === 'dtcg' || v === 'css') downloadTokens(v);
-        else if (v === 'import-design-md') designMdImport();
       } });
       m.querySelector('.fs-menu-cur').innerHTML = EXPORT_ICO + '<span>Export</span>';
       return m;
     }
-    const actions = h('div', { class: 'tk-actions' }, scan, sendDriftBtn, exportMenu(),
+    // Bringing tokens in: DESIGN.md, and Figma when it is connected.
+    function importMenu() {
+      if (!canEdit()) return null;
+      const dmd = state.designMd;
+      const items = [{ value: 'design-md', icon: MD_ICO, group: 'From', label: 'DESIGN.md', detail: dmd?.exists ? (dmd.edited ? `${dmd.diff.changed.length + dmd.diff.added.length} changes waiting` : dmd.inSync ? 'In sync' : 'Differs') : 'No file yet' }];
+      if (figmaConfigured) items.push(
+        { value: 'refresh', icon: FIGMA_ICO, label: state.figmaBusy ? 'Figma · refreshing…' : 'Figma · refresh', detail: 'Read the file again now' },
+        { value: 'sync', icon: FIGMA_ICO, label: state.syncTask ? 'Figma · sync task sent' : 'Figma · sync via agent', detail: 'The agent writes the token file' });
+      const m = menu({ title: 'Import tokens', class: 'tk-export', menuClass: 'tk-export-menu', value: null, align: 'right', items, onPick: (v) => {
+        if (v === 'design-md') designMdImport();
+        else if (v === 'refresh') { if (!state.figmaBusy) refreshFigma(); }
+        else if (v === 'sync') { if (!state.syncTask) syncFromFigma(); }
+      } });
+      m.querySelector('.fs-menu-cur').innerHTML = IMPORT_ICO + '<span>Import</span>';
+      return m;
+    }
+    const actions = h('div', { class: 'tk-actions' }, scan, sendDriftBtn, importMenu(), exportMenu(),
       canEdit() ? h('button', { class: 'btn primary tk-new', onclick: () => { state.editing = 'new'; paintDetail(true); } }, h('span', { html: PLUS, 'aria-hidden': 'true' }), 'New token') : null);
     head.replaceChildren(
       h('div', { class: 'tk-title' }, h('div', { class: 'tk-title-row' }, h('h1', null, 'Tokens'),
@@ -1311,8 +1332,8 @@ export function createTokensView(ctx, opts) {
     searchBar.hidden = !state.searchOpen || layout.mode() !== 'board';
     if (searchBar.hidden) return;
     const typing = searchBar.contains(document.activeElement) && document.activeElement.classList.contains('tk-search');
-    const { search, seg, scan } = controls();
-    searchBar.replaceChildren(h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), seg, scan,
+    const { search, filterMenu, scan } = controls();
+    searchBar.replaceChildren(h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), filterMenu, scan,
       h('button', { type: 'button', class: 'tk-copy', title: 'Close (Esc)', 'aria-label': 'Close search', html: CLOSE, onclick: () => toggleSearch(false) }));
     if (typing || state.focusSearch) { search.focus(); state.focusSearch = false; }
   }

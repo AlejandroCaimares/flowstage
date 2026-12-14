@@ -2631,3 +2631,8 @@ html[data-app-theme="dark"] #lint { --bg: #26262c; --bg2: #323239; --line: #3a3a
 /* Properties | Design: one right panel, switched like States | Layers */
 .rt-tabs { padding-right: 16px; }
 #dock.swap > *, #dock.swap ~ * { transition: none !important; }
+/* board search bar: the filters as one dropdown */
+.tk-filter-menu { height: 28px; padding: 0 10px; font-size: 12.5px; border: 1px solid var(--line2); border-radius: 8px; background: var(--bg); }
+.tk-filter-menu.on { border-color: var(--accent); color: var(--accent); background: var(--accent-bg); }
+/* header actions hug the right edge: Import, Export, New token */
+.tk-actions { margin-left: auto; justify-content: flex-end; }
