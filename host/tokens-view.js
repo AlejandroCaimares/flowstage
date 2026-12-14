@@ -38,7 +38,6 @@ const SECTION_ICON = {
   icon: ico('<path d="M8 2.2l1.7 3.6 3.8.5-2.8 2.6.7 3.8L8 10.9l-3.4 1.8.7-3.8-2.8-2.6 3.8-.5z"/>'),
   other: ico('<circle cx="4" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12" cy="8" r="1"/>'),
 };
-const FILTERS = [['all', 'All'], ['suggested', 'Suggested'], ['differs', 'Differs'], ['drift', 'Drift'], ['code', 'Only in code'], ['files', 'Only in files']];
 const PLUS = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>';
 const FIGMA_ICO = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.1 1.9h1.9v4.2H6.1a2.1 2.1 0 1 1 0-4.2zM8 1.9h1.9a2.1 2.1 0 1 1 0 4.2H8zM6.1 6.1h1.9v4.2H6.1a2.1 2.1 0 1 1 0-4.2zM8 6.1h1.9a2.1 2.1 0 1 1-1.9 2.1zM6.1 10.3h1.9v2.1a2.1 2.1 0 1 1-1.9-2.1z"/></svg>';
 const MD_ICO = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="3.2" width="12.4" height="9.6" rx="1.4"/><path d="M4.3 10.4V5.9l1.8 1.9 1.8-1.9v4.5M9.8 5.9v4.5M8.6 9l1.2 1.5L11 9"/></svg>';
@@ -725,27 +724,13 @@ export function createTokensView(ctx, opts) {
     ctx.renderTopbar?.();
     requestAnimationFrame(() => requestAnimationFrame(() => layout.fit()));
   }
-  /** The search box, the filter chips and the usage scan: in the header (list) and in the floating search bar (board). */
+  /** The search box and the usage scan progress: in the header (list) and in the floating search bar (board). */
   function controls() {
-    const all = shown();
-    const counts = Object.fromEntries(FILTERS.map(([k]) => [k, k === 'all' ? all.length
-      : k === 'suggested' ? all.filter((t) => t.edit).length
-      : k === 'drift' ? all.filter((t) => driftOf(t)).length
-      : all.filter((t) => statusOf(t) === k).length]));
     const search = h('input', { class: 'tk-search', type: 'search', placeholder: 'Search tokens', 'aria-label': 'Search tokens', value: state.query,
       oninput: (e) => { state.query = e.target.value; paintMain(); filtered(); } });
-    const seg = h('div', { class: 'seg tk-filters', role: 'group', 'aria-label': 'Show' }, ...FILTERS.map(([k, text]) => h('button', {
-      class: state.filter === k ? 'on' : '', 'aria-pressed': String(state.filter === k), disabled: k !== 'all' && !counts[k],
-      onclick: () => { state.filter = k; paint(); filtered(); } }, text, counts[k] && k !== 'all' ? h('span', { class: 'tk-count' }, counts[k]) : null)));
     // The scan itself starts from a token's detail or its menu; the header only reports progress.
     const scan = state.scanning ? h('span', { class: 'tk-scan muted', role: 'status' }, `Looking at screens… ${state.scanning.done}/${state.scanning.total}`) : null;
-    // On the board the chips would crowd the floating bar: the same filters, as one dropdown.
-    const filterMenu = menu({ title: 'Show', class: 'tk-filter-menu', value: state.filter, align: 'right',
-      items: FILTERS.filter(([k]) => k === 'all' || k === state.filter || counts[k]).map(([k, text]) => ({ value: k, label: text, detail: k === 'all' ? String(counts.all) : String(counts[k]) })),
-      onPick: (k) => { state.filter = k; paint(); filtered(); } });
-    filterMenu.querySelector('.fs-menu-cur').textContent = state.filter === 'all' ? 'Filter' : FILTERS.find(([k]) => k === state.filter)?.[1] || 'Filter';
-    filterMenu.classList.toggle('on', state.filter !== 'all');
-    return { search, seg, scan, filterMenu };
+    return { search, scan };
   }
 
   /** Developer handoff (#33): download the tokens on screen as DTCG or CSS. */
@@ -808,7 +793,7 @@ export function createTokensView(ctx, opts) {
 
   function paintHead() {
     const sources = [...state.files, ...(state.figma ? ['Figma'] : []), ...(state.tokens.some((t) => t.origin === 'code') || state.match?.matched.length ? ['app CSS'] : [])];
-    const { search, seg, scan } = controls();
+    const { search, scan } = controls();
     const brandSwitch = state.brands.length > 1 ? (state.brands.length <= 4
       ? h('div', { class: 'seg tk-brands', role: 'group', 'aria-label': 'Brand' }, ...state.brands.map((b) => h('button', { class: b === state.brand ? 'on' : '', 'aria-pressed': String(b === state.brand), onclick: () => setBrand(b) }, b)))
       : h('label', { class: 'tk-brand-pick' }, h('span', { class: 'muted' }, 'Brand'), h('select', { class: 'fs-input', 'aria-label': 'Brand', onchange: (e) => setBrand(e.target.value) }, ...state.brands.map((b) => h('option', { value: b, selected: b === state.brand }, b))))) : null;
@@ -863,7 +848,7 @@ export function createTokensView(ctx, opts) {
         libraryChip(state.library, { editable: canEdit(), onPull: pullLibrary }), brandSwitch),
         h('p', { class: 'muted', title: sources.join('\n') }, state.loading ? 'Reading tokens…'
           : `${state.tokens.length} tokens${state.brands.length > 1 ? ` · ${state.brands.length} brands` : ''}${state.modes.length ? ` · ${state.modes.length > 2 ? state.modes.length + ' themes' : state.modes.join(' / ')}` : ''} · ${summary(sources)}${!state.liveRead ? ' · reading the app’s CSS…' : ''}`)),
-      h('div', { class: 'tk-tools' }, h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), seg, actions));
+      h('div', { class: 'tk-tools' }, h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), actions));
     if (document.activeElement?.classList?.contains('tk-search')) { const s = head.querySelector('.tk-search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
   }
 
@@ -893,6 +878,7 @@ export function createTokensView(ctx, opts) {
     const selKey = sel?.startsWith('icon:') ? 'icon' : sel ? tokenSection(shown().find((t) => t.path === sel) || { path: sel }) : null;
     if (sel && selKey !== key && !state.editing) { state.selected = null; paintDetail(); }
     paintMain();
+    ctx.refreshLayers?.(); // the Layers panel marks the page you are on
   }
 
   function navLink(text, count, id, cls = 'tk-nav-sub', extra = null) {
@@ -1330,8 +1316,8 @@ export function createTokensView(ctx, opts) {
     searchBar.hidden = !state.searchOpen || layout.mode() !== 'board';
     if (searchBar.hidden) return;
     const typing = searchBar.contains(document.activeElement) && document.activeElement.classList.contains('tk-search');
-    const { search, filterMenu, scan } = controls();
-    searchBar.replaceChildren(h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), filterMenu, scan,
+    const { search, scan } = controls();
+    searchBar.replaceChildren(h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), scan,
       h('button', { type: 'button', class: 'tk-copy', title: 'Close (Esc)', 'aria-label': 'Close search', html: CLOSE, onclick: () => toggleSearch(false) }));
     if (typing || state.focusSearch) { search.focus(); state.focusSearch = false; }
   }
@@ -1391,7 +1377,7 @@ export function createTokensView(ctx, opts) {
       icon: tokenSection(t) === 'color' ? swatch(valueIn(t, mode0)) : h('i', { class: 'lt-dot' }), selected: state.selected === t.path, pick: () => pickToken(t.path) });
     if (treeOpen.has('root')) for (const [key, title, ts] of secs) {
       const sid = 's:' + key;
-      rows.push(treeRow({ id: sid, depth: 1, text: title, count: ts.length + (key === 'icon' ? iconsShown().length : 0), icon: SECTION_ICON[key] || SECTION_ICON.other, kids: true, pick: () => focusOn('#tk-sec-' + key, key) }));
+      rows.push(treeRow({ id: sid, depth: 1, text: title, count: ts.length + (key === 'icon' ? iconsShown().length : 0), icon: SECTION_ICON[key] || SECTION_ICON.other, kids: true, selected: layout.mode() !== 'board' && !across() && key === currentSection(secs), pick: () => focusOn('#tk-sec-' + key, key) }));
       if (!treeOpen.has(sid)) continue;
       if (key === 'icon') {
         for (const i of iconsShown()) rows.push(treeRow({ id: 'icon:' + i.file, depth: 2, text: i.name, icon: h('i', { class: 'lt-dot' }), selected: state.selected === 'icon:' + i.file, pick: () => select('icon:' + i.file, true) }));

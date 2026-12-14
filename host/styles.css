@@ -2640,3 +2640,9 @@ html[data-app-theme="dark"] #lint { --bg: #26262c; --bg2: #323239; --line: #3a3a
 .tk-actions { margin-left: auto; justify-content: flex-end; }
 /* list and grid: the tools row spans the header, so Import, Export and New token hug the right edge */
 .tk-view:not([data-layout="board"]) .tk-tools { flex: 1 1 100%; }
+
+/* list layout: the Layers panel is the navigation, so the page has no section sidebar of its own */
+.tk-view[data-layout="list"] .tk-nav { display: none; }
+.tk-view[data-layout="list"] .tk-body { grid-template-columns: minmax(0, 1fr); }
+.tk-view[data-layout="list"].tk-has-detail .tk-body { grid-template-columns: minmax(0, 1fr) 340px; }
+.tk-view[data-layout="list"].tk-has-detail.tk-editing-wide .tk-body { grid-template-columns: minmax(0, 1fr) 430px; }
