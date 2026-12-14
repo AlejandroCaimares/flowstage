@@ -2544,7 +2544,8 @@ html[data-app-theme="dark"] .tb-btn.tb-primary:hover { background: #ffffff; }
 .tk-view[data-layout="board"] > .pgl-switch { left: auto; right: calc(var(--dock-w, 0px) + var(--gap) + 18px); top: 76px; padding: 4px; border-radius: 11px; background: var(--bg); box-shadow: var(--float-shadow); }
 /* A token detail panel opens below the switch instead of under it. */
 .tk-view[data-layout="board"]:has(> .pgl-switch:not([hidden])) .tk-detail { top: 128px; }
-.tk-view:has(> .pgl-switch:not([hidden]))[data-layout="list"] .tk-head { padding-right: 196px; min-height: 64px; }
+.tk-view:has(> .pgl-switch:not([hidden]))[data-layout="list"] .tk-head { min-height: 64px; }
+.tk-view:has(> .pgl-switch:not([hidden]))[data-layout="list"] .tk-title { padding-right: 172px; }
 .pgl-seg button { gap: 5px; height: 28px; }
 .pgl-seg { height: 32px; }
 .pgl-seg span { display: flex; }
@@ -2561,7 +2562,7 @@ html[data-app-theme="dark"] .tb-btn.tb-primary:hover { background: #ffffff; }
 @media (max-width: 900px) {
   .tk-view[data-layout="list"] .tk-body { grid-template-columns: minmax(0, 1fr); }
   .tk-view[data-layout="list"] .tk-head { padding-left: 14px; padding-top: 58px; gap: 8px; }
-  .tk-view:has(> .pgl-switch:not([hidden]))[data-layout="list"] .tk-head { padding-right: 14px; }
+  .tk-view:has(> .pgl-switch:not([hidden]))[data-layout="list"] .tk-title { padding-right: 0; }
   .tk-view[data-layout="list"] .tk-main { padding-inline: 14px; }
   .tk-filters { max-width: 100%; overflow: auto; flex-shrink: 0; }
   .tk-filters button { white-space: nowrap; }
@@ -2636,3 +2637,5 @@ html[data-app-theme="dark"] #lint { --bg: #26262c; --bg2: #323239; --line: #3a3a
 .tk-filter-menu.on { border-color: var(--accent); color: var(--accent); background: var(--accent-bg); }
 /* header actions hug the right edge: Import, Export, New token */
 .tk-actions { margin-left: auto; justify-content: flex-end; }
+/* list and grid: the tools row spans the header, so Import, Export and New token hug the right edge */
+.tk-view:not([data-layout="board"]) .tk-tools { flex: 1 1 100%; }
