@@ -1421,6 +1421,7 @@ export function createTokensView(ctx, opts) {
   function toolbarItems() {
     if (layout.mode() !== 'board') return [];
     return [
+      canEdit() ? { label: 'New token', primary: true, icon: TB_NEW, onclick: () => { state.editing = 'new'; paintDetail(true); } } : null,
       { label: 'Search tokens', key: '/', icon: TB_SEARCH, pressed: state.searchOpen, dot: !!(state.query.trim() || state.filter !== 'all'), onclick: () => toggleSearch() },
     ].filter(Boolean);
   }

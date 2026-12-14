@@ -1696,7 +1696,8 @@ html[data-app-theme="dark"] .tk-view { --bg: #26262c; --bg2: #323239; --line: #3
 .tk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .tk-searchbox { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 9px; background: var(--bg); color: var(--sub); width: 220px; }
 .tk-searchbox:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg); }
-.tk-search { flex: 1; border: 0; outline: 0; background: none; color: var(--text); font-size: 13px; min-width: 0; }
+.tk-searchbox > span { display: inline-flex; align-items: center; flex: none; line-height: 0; }
+.tk-search { line-height: 1.2; height: 100%; flex: 1; border: 0; outline: 0; background: none; color: var(--text); font-size: 13px; min-width: 0; }
 .tk-filters button { display: inline-flex; align-items: center; gap: 6px; }
 .tk-filters button:disabled { opacity: .45; cursor: default; }
 .tk-count { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--sub); background: var(--bg2); border-radius: 999px; padding: 0 6px; line-height: 17px; }
@@ -2468,10 +2469,7 @@ html.commenting .pgl-grip, html.commenting .pgl-move { pointer-events: none; }
 .tk-ex-viewport small { color: var(--sub); font: 11px var(--tk-mono); }
 
 /* ---------- a clean board: no header, controls in a vertical icon dock, search from the toolbar, the page tree in Layers ---------- */
-/* board: only the actions float, under the Board | List switch, hugging the right edge */
-.tk-view[data-layout="board"] .tk-head { top: 124px; justify-content: flex-end; }
-.tk-view[data-layout="board"] .tk-head .tk-title, .tk-view[data-layout="board"] .tk-head .tk-searchbox, .tk-view[data-layout="board"] .tk-head .tk-filters, .tk-view[data-layout="board"] .tk-head .tk-scanbtn, .tk-view[data-layout="board"] .tk-head .tk-scan { display: none; }
-.tk-view[data-layout="board"] .tk-tools { padding: 6px 8px; }
+.tk-view[data-layout="board"] .tk-head { display: none; }
 .tk-main.pgl-easing { transition: transform .38s cubic-bezier(.2, .8, .2, 1); }
 .tk-body:has(.tk-main.pgl-easing) { transition: background-position .38s cubic-bezier(.2, .8, .2, 1), background-size .38s cubic-bezier(.2, .8, .2, 1); }
 .tk-searchbar { position: absolute; z-index: 7; top: 72px; left: 0; right: 0; margin: 0 auto; width: max-content; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; max-width: calc(100% - 32px); padding: 8px 10px; border-radius: 12px; background: var(--bg); box-shadow: var(--float-shadow); }
@@ -2546,7 +2544,7 @@ html[data-app-theme="dark"] .tb-btn.tb-primary:hover { background: #ffffff; }
 /* The switch stays in the same screen spot in both layouts: top right, clear of the right dock. */
 .tk-view[data-layout="board"] > .pgl-switch { left: auto; right: calc(var(--dock-w, 0px) + var(--gap) + 18px); top: 76px; padding: 4px; border-radius: 11px; background: var(--bg); box-shadow: var(--float-shadow); }
 /* A token detail panel opens below the switch instead of under it. */
-.tk-view[data-layout="board"]:has(> .pgl-switch:not([hidden])) .tk-detail { top: 176px; }
+.tk-view[data-layout="board"]:has(> .pgl-switch:not([hidden])) .tk-detail { top: 128px; }
 .tk-view:has(> .pgl-switch:not([hidden]))[data-layout="list"] .tk-head { min-height: 64px; }
 .tk-view:has(> .pgl-switch:not([hidden]))[data-layout="list"] .tk-title { padding-right: 172px; }
 .pgl-seg button { gap: 5px; height: 28px; }
