@@ -739,7 +739,7 @@ export function createTokensView(ctx, opts) {
       onclick: () => { state.filter = k; paint(); filtered(); } }, text, counts[k] && k !== 'all' ? h('span', { class: 'tk-count' }, counts[k]) : null)));
     const scan = !opts.screens()?.length ? null : state.scanning
       ? h('span', { class: 'tk-scan muted', role: 'status' }, `Looking at screens… ${state.scanning.done}/${state.scanning.total}`)
-      : h('button', { class: 'btn ghost', title: 'Load each screen once and see which tokens it uses', onclick: scanUsage, disabled: !state.tokens.some((t) => t.css) }, state.usage ? 'Rescan usage' : 'Find where tokens are used');
+      : h('button', { class: 'btn ghost tk-scanbtn', title: 'Load each screen once and see which tokens it uses', onclick: scanUsage, disabled: !state.tokens.some((t) => t.css) }, state.usage ? 'Rescan usage' : 'Find where tokens are used');
     // On the board the chips would crowd the floating bar: the same filters, as one dropdown.
     const filterMenu = menu({ title: 'Show', class: 'tk-filter-menu', value: state.filter, align: 'right',
       items: FILTERS.filter(([k]) => k === 'all' || k === state.filter || counts[k]).map(([k, text]) => ({ value: k, label: text, detail: k === 'all' ? String(counts.all) : String(counts[k]) })),
@@ -849,16 +849,10 @@ export function createTokensView(ctx, opts) {
     // Bringing tokens in: DESIGN.md, and Figma when it is connected.
     function importMenu() {
       if (!canEdit()) return null;
-      const dmd = state.designMd;
-      const items = [{ value: 'design-md', icon: MD_ICO, group: 'From', label: 'DESIGN.md', detail: dmd?.exists ? (dmd.edited ? `${dmd.diff.changed.length + dmd.diff.added.length} changes waiting` : dmd.inSync ? 'In sync' : 'Differs') : 'No file yet' }];
-      if (figmaConfigured) items.push(
-        { value: 'refresh', icon: FIGMA_ICO, label: state.figmaBusy ? 'Figma · refreshing…' : 'Figma · refresh', detail: 'Read the file again now' },
-        { value: 'sync', icon: FIGMA_ICO, label: state.syncTask ? 'Figma · sync task sent' : 'Figma · sync via agent', detail: 'The agent writes the token file' });
-      const m = menu({ title: 'Import tokens', class: 'tk-export', menuClass: 'tk-export-menu', value: null, align: 'right', items, onPick: (v) => {
-        if (v === 'design-md') designMdImport();
-        else if (v === 'refresh') { if (!state.figmaBusy) refreshFigma(); }
-        else if (v === 'sync') { if (!state.syncTask) syncFromFigma(); }
-      } });
+      const sources = importSources().actions;
+      const m = menu({ title: 'Import tokens', class: 'tk-export', menuClass: 'tk-export-menu', value: null, align: 'right',
+        items: sources.map((a, i) => ({ value: i, icon: a.icon, label: a.label, detail: a.detail })),
+        onPick: (i, it) => { const a = sources[i]; if (a && !a.disabled && !a.pending) a.onclick({ currentTarget: m }); else if (a?.pending) a.onclick?.({ currentTarget: m }); } });
       m.querySelector('.fs-menu-cur').innerHTML = IMPORT_ICO + '<span>Import</span>';
       return m;
     }
@@ -1011,7 +1005,8 @@ export function createTokensView(ctx, opts) {
     ctx.comments.sentToast?.(1, 'Token task sent', ctx.mp?.listening?.() || []);
     paint();
   }
-  function tokenEmptyState() {
+  /** Every way to bring tokens in: the empty state shows them as cards, the Import menu as a list. */
+  function importSources() {
     const screens = opts.screens?.() || [];
     const task = fromScreensTask(), conv = convertTask(), dmd = state.designMd, lib = state.library;
     const figma = !!state.figmaInfo?.configured;
@@ -1061,6 +1056,10 @@ export function createTokensView(ctx, opts) {
         ? { icon: SOURCE_ICONS.screens, primary: !task, pending: !!task, label: task ? 'Waiting for the agent' : 'Make them from the screens', detail: task ? 'The task is in your Comments panel.' : `Read the app’s CSS and ${screens.length} screen${screens.length === 1 ? '' : 's'} to write a token file.`, onclick: task ? openTask : makeTokensFromScreens }
         : null,
     ];
+    return { actions: actions.filter(Boolean), screens };
+  }
+  function tokenEmptyState() {
+    const { actions, screens } = importSources();
     const cssNote = screens.length && state.liveRead && !state.live
       ? h('p', { class: 'muted' }, 'No CSS custom properties found on :root. Check the app and its Flowstage bridge to read live CSS.') : null;
     return emptyState({
@@ -1422,7 +1421,6 @@ export function createTokensView(ctx, opts) {
   function toolbarItems() {
     if (layout.mode() !== 'board') return [];
     return [
-      canEdit() ? { label: 'New token', primary: true, icon: TB_NEW, onclick: () => { state.editing = 'new'; paintDetail(true); } } : null,
       { label: 'Search tokens', key: '/', icon: TB_SEARCH, pressed: state.searchOpen, dot: !!(state.query.trim() || state.filter !== 'all'), onclick: () => toggleSearch() },
     ].filter(Boolean);
   }
