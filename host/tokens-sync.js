@@ -87,3 +87,46 @@ export function openSyncDialog({ rows, picks, route, file, value, sent = new Set
   dialog.showModal();
   return dialog;
 }
+
+/**
+ * Export to Figma: pick an existing file or "create a new file", see how collections and themes map, send one task.
+ * opts: { tokens, modes, route, file (default URL), name, onSend({ file } | { create: true, name }) → Promise<boolean> }.
+ */
+export function openExportDialog({ tokens, modes, route, file = '', name = '', onSend }) {
+  const collections = new Map();
+  for (const t of tokens) collections.set(t.collection || 'Tokens', (collections.get(t.collection || 'Tokens') || 0) + 1);
+  let create = !file;
+  const url = h('input', { class: 'fs-input tk-export-url', type: 'url', placeholder: 'https://www.figma.com/design/…', value: file, 'aria-label': 'Figma file URL' });
+  const title = h('input', { class: 'fs-input tk-export-url', type: 'text', value: name ? `${name} tokens` : 'Design tokens', 'aria-label': 'New file name' });
+  const send = h('button', { class: 'btn primary', type: 'button' }, 'Send to agent');
+  const error = h('p', { class: 'tk-sync-warn', role: 'alert', hidden: true });
+  const choice = (value, label, input) => h('label', { class: 'tk-export-choice' },
+    h('input', { type: 'radio', name: 'tk-export-target', checked: create === value, onchange: () => { create = value; paint(); } }), h('span', null, label), input);
+  const targets = h('div', { class: 'tk-export-targets' });
+  function paint() {
+    url.disabled = create;
+    title.disabled = !create;
+    targets.replaceChildren(choice(false, 'An existing Figma file', url), choice(true, 'Create a new file', title));
+    send.disabled = !create && !/figma\.com\//.test(url.value);
+  }
+  url.addEventListener('input', paint);
+  const dialog = h('dialog', { class: 'tk-sync tk-export-dialog', 'aria-labelledby': 'tk-export-title', onclose: () => dialog.remove(), onkeydown: (e) => e.stopPropagation() },
+    h('header', { class: 'tk-sync-head' },
+      h('div', null, h('h2', { id: 'tk-export-title' }, 'Export to Figma'),
+        h('p', { class: 'muted' }, `${tokens.length} tokens · ${[...collections].map(([n, c]) => `${n} ${c}`).join(' · ')}${modes.length ? ` · modes ${modes.join(', ')}` : ''}. Code is the source: every token is added to Figma.`)),
+      h('button', { class: 'tk-copy', type: 'button', 'aria-label': 'Close', html: CLOSE, onclick: () => dialog.close() })),
+    routeNote(route),
+    h('p', { class: 'muted' }, 'Each collection becomes a Figma variable collection and each theme a mode. Aliases stay aliases.'),
+    targets, error,
+    h('footer', { class: 'tk-sync-foot' }, h('span', { class: 'tk-sync-spacer' }), h('button', { class: 'btn', type: 'button', onclick: () => dialog.close() }, 'Close'), send));
+  send.onclick = async () => {
+    send.disabled = true;
+    error.hidden = true;
+    const ok = await onSend(create ? { create: true, name: title.value.trim() } : { file: url.value.trim() });
+    if (ok) dialog.close(); else { error.textContent = 'Could not send the task to the agent.'; error.hidden = false; paint(); }
+  };
+  paint();
+  document.body.append(dialog);
+  dialog.showModal();
+  return dialog;
+}

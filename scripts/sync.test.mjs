@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { mcpKind, mcpServersIn, mcpServersInToml, mcpRoutes, checkMcpConfig, driftRowId, driftAction, syncTaskText } from '../host/sync-core.js';
+import { mcpKind, mcpServersIn, mcpServersInToml, mcpRoutes, checkMcpConfig, driftRowId, driftAction, syncTaskText, exportRows, exportTaskText } from '../host/sync-core.js';
 import { detectMcpServers } from '../bin/mcp.mjs';
 
 test('mcpKind tells Figma Console from Figma and Storybook, by name, command or args', () => {
@@ -109,4 +109,28 @@ test('syncTaskText maps themes to Figma modes and asks for the export file to fo
   assert.match(t, /write the same values into that file/);
   const rest = syncTaskText(rows, { [driftRowId(rows[1])]: 'figma' }, { file: 'abc', source: 'rest', modes: { Dark: 'dark' } });
   assert.ok(!/Themes are Figma modes|export/.test(rest), 'code-side picks need neither');
+});
+
+test('Export to Figma: every token and mode is one add-to-Figma row; aliases stay aliases; the target and MCP are named', () => {
+  const tokens = [
+    { path: 'color.gray.0', type: 'color', value: '#ffffff', collection: 'Primitives', modes: { light: '#ffffff', dark: '#ffffff' } },
+    { path: 'color.surface', type: 'color', value: '#ffffff', collection: 'Semantic', aliasOf: ['color.gray.0'],
+      modes: { light: '#ffffff', dark: '#26262c' }, modeAliasOf: { light: ['color.gray.0'], dark: ['color.gray.800'] } },
+  ];
+  const rows = exportRows(tokens, ['light', 'dark']);
+  assert.equal(rows.length, 4);
+  assert.ok(rows.every((r) => r.status === 'code-only'));
+  assert.equal(rows.find((r) => r.path === 'color.surface' && r.mode === 'dark').code, '{color.gray.800}');
+  assert.equal(exportRows(tokens, []).length, 2);
+  const route = { kind: 'figma-console', server: 'figma-console' };
+  const text = exportTaskText(tokens, { modes: ['light', 'dark'], target: { create: true, name: 'Acme tokens' }, route, project: 'Acme' });
+  assert.match(text, /create a new Figma file named "Acme tokens"/);
+  assert.match(text, /Primitives \(1 tokens\), Semantic \(1 tokens\)/);
+  assert.match(text, /Modes: light, dark/);
+  assert.match(text, /\[Semantic\] color\.surface: Add to Figma \(dark\): \{color\.gray\.800\}/);
+  assert.match(text, /Figma Console MCP \(server "figma-console"\)/);
+  const existing = exportTaskText(tokens, { target: { file: 'https://www.figma.com/design/abc/x' }, route: null });
+  assert.match(existing, /existing Figma file https:\/\/www\.figma\.com\/design\/abc\/x/);
+  assert.match(existing, /No Figma MCP was detected/);
+  assert.equal(exportTaskText([], {}), null);
 });

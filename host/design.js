@@ -16,6 +16,7 @@
 //   props: { 'css-property' | 'text': { from, to } }   // to may be "var(--token)"
 // }
 import { h, debounce } from './util.js';
+import { zoomControls } from './zoom-controls.js';
 import { onAnyReady, onAnyEvent } from './frame.js';
 import { newId, placeOf, hashOf } from './comments-core.js';
 import { I } from './design-icons.js';
@@ -1082,14 +1083,10 @@ export function createDesign(ctx) {
   // Pinch or ⌘-scroll zooms at the pointer, − / + / Fit in the corner, - = 0 on the keyboard. Scrolling over a screen
   // still scrolls the app; scrolling beside it, or dragging the empty stage, pans. Always on, Design mode or not.
   const zm = { z: 1, tx: 0, ty: 0, row: null };
-  const zoomLabel = h('span', { class: 'zl', title: 'Fit (0)' });
-  // The same control as Canvas's zoom (class cv-tools), so it looks identical on all three tabs.
-  const zoomEl = h('div', { class: 'ds-zoom cv-tools', hidden: true },
-    h('button', { class: 'btn icon ghost', title: 'Zoom out (-)', onclick: () => zoomBy(1 / 1.25) }, '−'),
-    zoomLabel,
-    h('button', { class: 'btn icon ghost', title: 'Zoom in (+)', onclick: () => zoomBy(1.25) }, '+'),
-    h('button', { class: 'btn ghost', title: 'Fit (0)', onclick: () => zoomReset() }, 'Fit'));
-  zoomLabel.addEventListener('click', () => zoomReset());
+  // The same control as Canvas's zoom (zoom-controls.js, in a cv-tools bar), so it looks identical on every tab.
+  const zc = zoomControls({ out: () => zoomBy(1 / 1.25), inn: () => zoomBy(1.25), fit: () => zoomReset(), fitKey: '0' });
+  const zoomLabel = zc.label;
+  const zoomEl = h('div', { class: 'ds-zoom cv-tools', hidden: true }, ...zc.els);
   const stageEl = () => (ctx.route?.name === 'canvas' ? null : document.querySelector('#view .stage') || document.querySelector('.stage'));
   function zoomRow() {
     const st = stageEl();

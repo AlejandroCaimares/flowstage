@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { addAnnotations, addSection, boardHistory, checkBoard, moveSelection, removeItems, serializeBoard, setSection, unplacedScreens } from '../host/board-core.js';
-import { addPage, canvasPageHash, deletePage, duplicatePage, renamePage, reorderPage, setIterationStatus } from '../host/pages-core.js';
+import { addPage, canvasPageHash, dedupeKindPages, hasKind, deletePage, duplicatePage, renamePage, reorderPage, setIterationStatus } from '../host/pages-core.js';
 import { iterationItems as pickIterationItems } from '../host/pages-core.js';
 import { checkVariants, cleanVariants, createIteration, nextVariant, promoteTaskText, promotionKey, promotionPlan, variantId, variantNumbers } from '../host/variants-core.js';
 import { saveVariants } from '../bin/variants.mjs';
@@ -210,4 +210,23 @@ test('an iteration of selected screens copies only the sections they are in, and
   assert.deepEqual(ids(['s-loose']), ['s-loose']);
   assert.deepEqual(ids(['s-menu', 's-cart']), ['sec-a', 'sec-b', 's-menu', 's-cart', 'st-in-a', 'st-in-b', 'c-keep', 'c-drop']);
   assert.equal(pickIterationItems(page, null), page.items, 'no selection copies the whole page');
+});
+
+test('a project keeps one Tokens, Components and Docs page: add is a no-op, load archives extras', () => {
+  const one = addPage(board, 'tokens');
+  assert.equal(hasKind(one.board, 'tokens'), true);
+  const again = addPage(one.board, 'tokens');
+  assert.equal(again.board, one.board);
+  assert.equal(again.page.id, one.page.id);
+  const crowded = { version: 1, pages: [source,
+    { id: 't1', name: 'Tokens', kind: 'tokens', items: [] }, { id: 't2', name: 'Tokens 2', kind: 'tokens', items: [] },
+    { id: 'd1', name: 'Docs', kind: 'docs', items: [] }, { id: 'c1', name: 'Components', kind: 'components', archived: true, items: [] },
+    { id: 'c2', name: 'Components 2', kind: 'components', items: [] }, { id: 't3', name: 'Tokens 3', kind: 'tokens', items: [] }] };
+  const fixed = dedupeKindPages(crowded);
+  assert.deepEqual(fixed.archived.map((p) => p.id), ['t2', 't3']);
+  assert.equal(fixed.board.pages.find((p) => p.id === 't1').archived, undefined);
+  assert.equal(fixed.board.pages.find((p) => p.id === 't2').archived, true);
+  assert.equal(fixed.board.pages.find((p) => p.id === 'c2').archived, undefined);
+  assert.equal(dedupeKindPages(fixed.board).board, fixed.board);
+  assert.deepEqual(checkBoard(fixed.board, ['menu', 'cart']).errs, []);
 });

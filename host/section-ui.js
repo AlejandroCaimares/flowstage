@@ -15,7 +15,7 @@ export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () =>
     return h('button', { type: 'button', class: 'cv-section-swatch', 'data-tone': color,
       'aria-label': name, title: name, 'data-fs': 'board-color-' + color, onclick: () => onColor(color) });
   });
-  const fit = h('button', { type: 'button', class: 'btn ghost', onclick: onFit }, 'Fit to contents');
+  const fit = h('button', { type: 'button', class: 'btn ghost', title: 'Fit to contents', 'aria-label': 'Fit section to contents', onclick: onFit }, 'Fit');
   const sizes = TEXT_SIZES.map((size) => h('button', { type: 'button', class: 'btn ghost cv-text-size',
     'aria-label': `Text size ${size.toUpperCase()}`, 'data-fs': 'board-text-size-' + size, onclick: () => onSize(size) }, size.toUpperCase()));
   const kinds = Object.entries(SHAPE_KINDS).map(([kind, name]) => h('button', { type: 'button', class: 'btn ghost cv-shape-kind',
@@ -54,7 +54,7 @@ export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () =>
       overlay.dataset.type = item.type;
       for (const handle of handles) handle.hidden = isText && !['e', 'w'].includes(handle.dataset.edge);
       const tone = isShape ? item.fill : item.color || (item.type === 'section' ? 'gray' : item.type === 'sticky' ? 'yellow' : '');
-      for (const swatch of swatches) swatch.setAttribute('aria-pressed', String(swatch.dataset.tone === tone));
+      for (const swatch of swatches) { swatch.hidden = item.type === 'image'; swatch.setAttribute('aria-pressed', String(swatch.dataset.tone === tone)); }
       for (const kind of kinds) { kind.hidden = !isShape; kind.setAttribute('aria-pressed', String(kind.dataset.kind === item.shape)); }
       noFill.hidden = !isShape;
       noFill.setAttribute('aria-pressed', String(isShape && (item.fill || 'none') === 'none'));

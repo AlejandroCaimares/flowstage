@@ -156,7 +156,7 @@ export function syncTaskText(rows, picks, { file = null, route = null, source = 
   const tokens = new Set(chosen.map((x) => x.row.path)).size;
   const out = [`Sync ${tokens} design ${tokens === 1 ? 'token' : 'tokens'} between code and Figma${file ? ` (${file})` : ''}. The owner chose the direction for each one; follow it exactly.`];
   if (toFigma.length) {
-    out.push('', `Update Figma to match code (${toFigma.length}):`, ...toFigma.map((x) => `- ${x.row.path}: ${driftAction(x.row, 'code')}`), figmaToolText(route));
+    out.push('', `Update Figma to match code (${toFigma.length}):`, ...toFigma.map((x) => `- ${x.row.exportCollection ? `[${x.row.exportCollection}] ` : ''}${x.row.path}: ${driftAction(x.row, 'code')}`), figmaToolText(route));
     const pairs = isObj(modes) ? Object.entries(modes).filter(([, theme]) => typeof theme === 'string' && toFigma.some((x) => x.row.mode === theme)) : [];
     if (pairs.length) out.push(`Themes are Figma modes: ${pairs.map(([fig, theme]) => `${theme} = "${fig}"`).join(', ')}.`);
     if (source === 'file' && file) out.push(`Flowstage reads Figma from the export ${file}: after changing Figma, write the same values into that file (or export it again) so the drift clears.`);
@@ -184,4 +184,43 @@ export function pickSummary(rows, picks) {
     if (d === 'code') toFigma++; else if (d === 'figma') toCode++;
   }
   return { toFigma, toCode, total: toFigma + toCode, text: [toFigma && `${toFigma} to Figma`, toCode && `${toCode} to code`].filter(Boolean).join(' · ') || 'Nothing picked' };
+}
+
+// ---------- Export to Figma: every token goes to Figma, in one task ----------
+
+/** One code-only drift row per token and mode (or one per token without modes). Aliases stay aliases: code is "{path}". */
+export function exportRows(tokens, modes = []) {
+  const rows = [];
+  for (const t of tokens) {
+    const base = { path: t.path, type: t.type, status: 'code-only', exportCollection: t.collection || 'Tokens' };
+    const ref = (chain) => (chain?.length ? `{${chain[0]}}` : null);
+    if (modes.length) for (const mode of modes) rows.push({ ...base, mode, code: ref(t.modeAliasOf?.[mode]) ?? t.modes?.[mode] ?? t.value, figma: undefined });
+    else rows.push({ ...base, code: ref(t.aliasOf) ?? t.value, figma: undefined });
+  }
+  return rows;
+}
+
+/**
+ * The Export to Figma task: the sync task with every row set to code → Figma, plus the target file and how the
+ * project's collections and themes map to Figma collections and modes. `target`: { file: url } or { create: true, name }.
+ */
+export function exportTaskText(tokens, { modes = [], target = {}, route = null, project = '' } = {}) {
+  const rows = exportRows(tokens, modes);
+  if (!rows.length) return null;
+  const picks = new Map(rows.map((r) => [driftRowId(r), 'code']));
+  const body = syncTaskText(rows, picks, { file: target.file || null, route });
+  const collections = new Map();
+  for (const t of tokens) collections.set(t.collection || 'Tokens', (collections.get(t.collection || 'Tokens') || 0) + 1);
+  const head = [
+    `EXPORT TO FIGMA${project ? ` — ${project}` : ''}: send this project's whole token set to Figma as variables.`,
+    target.create
+      ? `Target: create a new Figma file${target.name ? ` named "${target.name}"` : ''} first (the Figma MCP's create_new_file), then put every variable in it. Report its URL when done.`
+      : `Target: the existing Figma file ${target.file}. Add or update variables there; do not delete variables that are not listed.`,
+    `Collections: ${[...collections].map(([n, c]) => `${n} (${c} tokens)`).join(', ')}. Each becomes one Figma variable collection with the same name; the "[Name]" in front of each line says which.`,
+    modes.length ? `Modes: ${modes.join(', ')}. Each theme becomes a mode in every collection that has values for it, named the same.` : 'No themes: every collection has one mode.',
+    'A value in braces, like {color.gray.0}, is an alias: create a Figma variable alias to that variable, not a copy of its value. Create primitives before the aliases that point at them.',
+    'Every line below is "add to Figma"; the owner chose code as the source for all of them.',
+    '',
+  ].join('\n');
+  return head + '\n' + body;
 }

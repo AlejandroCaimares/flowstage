@@ -1,6 +1,7 @@
 // State grid: one screen across the values of one or two tweaks (or the theme), to catch edge cases side by side.
 // #/grid?screen=<id>&x=<key>&y=<key>[&xv=a,b][&yv=a,b]. Pans and zooms like the canvas; double-click a cell to open it.
 import { h, debounce } from './util.js';
+import { zoomControls } from './zoom-controls.js';
 import { createFrame } from './frame.js';
 import { menu } from './menu.js';
 import { axisChoices, gridCells, gridHash, MAX_CELLS, parseValues } from './grid-core.js';
@@ -31,13 +32,11 @@ export function mountGrid(root, ctx, route) {
   const board = h('div', { class: 'gr-board' });
   viewport.append(board);
   const bar = h('div', { class: 'float gr-bar' });
-  const zoomLabel = h('span', { class: 'zl', title: 'Fit (F)' });
+  const zc = zoomControls({ out: () => zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2), inn: () => zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2), fit: () => fit() });
+  const zoomLabel = zc.label;
   root.append(viewport, bar,
     h('div', { class: 'cv-tools' },
-      h('button', { class: 'btn icon ghost', title: 'Zoom out (-)', onclick: () => zoomAt(z / 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '−'),
-      zoomLabel,
-      h('button', { class: 'btn icon ghost', title: 'Zoom in (+)', onclick: () => zoomAt(z * 1.25, viewport.clientWidth / 2, viewport.clientHeight / 2) }, '+'),
-      h('button', { class: 'btn ghost', title: 'Fit (F)', onclick: () => fit() }, 'Fit'),
+      ...zc.els,
       h('span', { class: 'sep' }),
       h('span', { class: 'muted cv-hint' }, component ? 'Double-click a cell to use its args' : 'Double-click a cell to open it')));
 
@@ -64,7 +63,7 @@ export function mountGrid(root, ctx, route) {
       h('label', null, 'Across'),
       menu({ items: axisItems(false), value: g.x, onPick: (v) => { g.x = v; g.xv = ''; if (g.y === v) g.y = ''; go(); }, class: 'gr-menu' }),
       valuesField('xv', 'x'),
-      h('label', null, 'Down'),
+      h('label', null, 'Rows'),
       menu({ items: axisItems(true), value: g.y, onPick: (v) => { g.y = v; g.yv = ''; go(); }, class: 'gr-menu' }),
       g.y ? valuesField('yv', 'y') : null,
       saved.length ? menu({ items: saved.map((s, i) => ({ value: String(i), label: s.title || `${s.screen}: ${s.x}${s.y ? ' × ' + s.y : ''}` })), value: null, onPick: (i) => openSaved(saved[Number(i)]), class: 'gr-saved', title: 'Grids saved in flowstage.json' }) : null,
@@ -107,7 +106,7 @@ export function mountGrid(root, ctx, route) {
     board.style.gridTemplateColumns = `${grid.y ? 'auto ' : ''}repeat(${grid.cols}, max-content)`;
     // Header row: the axis across, one label per value.
     if (grid.y) board.append(h('div', { class: 'gr-corner' }, h('span', null, `${grid.y.label} ↓`), h('span', null, `${grid.x.label} →`)));
-    grid.x.values.forEach((v) => board.append(h('div', { class: 'gr-col' }, h('span', { class: 'gr-axis' }, grid.x.label), h('b', null, v.label))));
+    grid.x.values.forEach((v) => board.append(h('div', { class: 'gr-col' }, grid.y ? h('span', { class: 'gr-axis' }, grid.x.label) : null, h('b', null, v.label))));
     for (let r = 0; r < grid.rows; r++) {
       if (grid.y) board.append(h('div', { class: 'gr-row' }, h('span', { class: 'gr-axis' }, grid.y.label), h('b', null, grid.y.values[r].label)));
       for (let c = 0; c < grid.cols; c++) board.append(cellEl(grid.cells[r * grid.cols + c], sc, d));
@@ -170,7 +169,6 @@ export function mountGrid(root, ctx, route) {
     z = Math.min(1, (W - 80) / bw, (H - top - 70) / bh);
     tx = (W - bw * z) / 2; ty = top + Math.max(0, (H - top - 70 - bh * z) / 2); fitted = true; apply();
   }
-  zoomLabel.addEventListener('click', fit);
   viewport.addEventListener('wheel', (e) => {
     e.preventDefault();
     const r = viewport.getBoundingClientRect();

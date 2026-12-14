@@ -2,16 +2,25 @@ import { insertStarterKit, STARTER_KITS } from './starter-kit-core.js';
 import { downloadBoardImage, imageExportActions } from './export-image.js';
 import { openFindScreens } from './find-screens.js';
 import { h } from './util.js';
+import { contextMenu } from './context-menu.js';
 import { confirmVariationCancellation } from './variations.js';
 import { pendingVariation } from './variations-core.js';
 import { closeMenu, menu } from './menu.js';
 import { updateBoardItems } from './board-core.js';
 import { newId } from './comments-core.js';
-import { addPage, deletePage, duplicatePage, renamePage, reorderPage, setIterationStatus } from './pages-core.js';
+import { addPage, deletePage, hasKind, duplicatePage, renamePage, reorderPage, setIterationStatus } from './pages-core.js';
 import { promoteTaskText, promotionKey, promotionPlan } from './variants-core.js';
 
 const PLUS = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M7 3v8M3 7h8"/></svg>';
 const MORE = '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="11" cy="7" r="1"/></svg>';
+const KIND_ICONS = {
+  code: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/></svg>',
+  board: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25"><rect x="2.5" y="3.5" width="11" height="9" rx="1.6"/><path d="M2.5 6h11" stroke-linecap="round"/></svg>',
+  tokens: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M8 2.2 13.8 8 8 13.8 2.2 8z"/><path d="M8 5.4 10.6 8 8 10.6 5.4 8z"/></svg>',
+  components: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25"><rect x="2.3" y="2.3" width="4.6" height="4.6" rx="1"/><rect x="9.1" y="2.3" width="4.6" height="4.6" rx="1"/><rect x="2.3" y="9.1" width="4.6" height="4.6" rx="1"/><path d="M11.4 9.1v4.6M9.1 11.4h4.6" stroke-linecap="round"/></svg>',
+  docs: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M4 2.5h5.2L12 5.3V13a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5z"/><path d="M9 2.5v3h3M5.8 8h4.4M5.8 10.4h4.4" stroke-linecap="round"/></svg>',
+};
+const kindLabel = (kind, text) => h('span', { class: 'fs-kind' }, h('span', { class: 'fs-kind-ico', html: KIND_ICONS[kind] }), text);
 const STATUS = { exploring: 'Exploring', final: 'Final', dropped: 'Dropped' };
 const BRANCH = () => h('span', { class: 'cv-branch-ico', 'aria-hidden': 'true', html: '<svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="4" cy="3.5" r="1.8"/><circle cx="4" cy="12.5" r="1.8"/><circle cx="12" cy="5.5" r="1.8"/><path d="M4 5.3v5.4M12 7.3c0 3-5 2.4-7.4 4"/></svg>' });
 
@@ -326,8 +335,17 @@ export function createPages(ctx, opts) {
     const branchChip = page.branch ? h('span', { class: 'chip cv-branch-chip', title: b?.path ? `${b.branch} in ${b.path}` : `flowstage/${page.branch.slug}` },
       BRANCH(), b?.missing ? 'folder missing' : b?.app && b.app.state !== 'ready' && b.app.state !== 'stopped' ? b.app.state
         : `${b?.ahead ?? 0} ahead${b?.changed ? ` · ${b.changed} changed` : ''}`) : null;
-    const row = h('div', { class: 'cv-page-row' + (current ? ' on' : '') + (page.kind === 'tokens' ? ' tokens' : ''), 'data-page': page.id },
+    const kind = page.kind || 'board';
+    const row = h('div', { class: 'cv-page-row' + (current ? ' on' : '') + (kind !== 'board' ? ' kind-' + kind : ''), 'data-page': page.id },
+      kind !== 'board' ? h('span', { class: 'cv-page-kind', title: { tokens: 'Tokens page', components: 'Components page', docs: 'Docs page', code: 'Code page' }[kind], html: KIND_ICONS[kind] }) : null,
       button, branchChip, status ? h('span', { class: 'chip' }, status) : null);
+    row.addEventListener('contextmenu', (e) => {
+      if (!editable() || ctx.guest) return;
+      e.preventDefault();
+      e.stopPropagation();
+      contextMenu({ x: e.clientX, y: e.clientY, label: `Actions for ${page.name}`,
+        items: pageActions(board, page, button, row).map((action) => ({ label: action.label, run: action.run })) });
+    });
     if (editable() && !ctx.guest) {
       const more = menu({ title: `Actions for ${page.name}`, class: 'ds-ib cv-page-more', items: pageActions(board, page, button, row),
         onPick: (_, item) => { if (editable()) item.run(); } });
@@ -370,11 +388,10 @@ export function createPages(ctx, opts) {
     let add = null;
     if (editable() && !ctx.guest) {
       add = menu({ title: 'Add page', class: 'ds-ib cv-page-add', value: null, items: [
-        { value: 'board', label: 'Board page', action: true },
-        { value: 'tokens', label: 'Tokens page', action: true },
-        { value: 'components', label: 'Components page', action: true },
-        { value: 'docs', label: 'Docs page', action: true },
-        { value: 'code', label: 'Code page', action: true },
+        { value: 'board', label: kindLabel('board', 'Board page'), action: true },
+        ...[['tokens', 'Tokens page'], ['components', 'Components page'], ['docs', 'Docs page'], ['code', 'Code page']]
+          .filter(([kind]) => !hasKind(board, kind))
+          .map(([kind, text]) => ({ value: kind, label: kindLabel(kind, text), action: true })),
         ...(!ctx.guest && (board.pages.find((p) => p.id === active)?.kind ?? 'board') === 'board'
           ? [{ value: 'kit', label: 'Starter kit…', action: true }] : []),
       ], onPick: (kind) => {

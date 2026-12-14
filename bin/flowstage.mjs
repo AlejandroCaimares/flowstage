@@ -30,6 +30,8 @@ import { docsPayload } from './docs.mjs';
 import { attachFigma, checkFigmaConfig } from '../host/figma-core.js';
 import { createFigma, figmaCmd } from './figma.mjs';
 import { createMcp } from './mcp.mjs';
+import { libraryDiff, pullLibrary } from './design-systems.mjs';
+import { designMdFile, designMdStatus, exportDesignMd, importDesignMd } from './design-md.mjs';
 import { checkMcpConfig } from '../host/sync-core.js';
 import { shotName } from '../host/canvas-pictures.js';
 import { LIVE_FRAME_LIMIT } from '../host/live-frames-core.js';
@@ -336,7 +338,12 @@ async function dev(args) {
         if (!name || /(^|[\\/])(node_modules|\.git|\.flowstage)([\\/]|$)/.test(name)) return;
         if (!/(^|[\\/])(tokens|design-tokens|properties)[\\/]|\.tokens(\.json|\.css)?$|material-theme\.json$|\$(themes|metadata)\.json$/.test(name) &&
             !(manifest.tokens?.files || []).some((f) => name.split(path.sep).join('/').startsWith(f.split('*')[0]))) return;
-        clearTimeout(tokensWatch); tokensWatch = setTimeout(() => broadcast('tokens'), 150);
+        clearTimeout(tokensWatch);
+        tokensWatch = setTimeout(() => {
+          // Keep DESIGN.md current while nobody has edited it (an edited file waits for Import).
+          if (manifest.designMd !== false && fs.existsSync(designMdFile(dir, manifest))) { try { exportDesignMd(dir, manifest, { force: false }); } catch {} }
+          broadcast('tokens');
+        }, 150);
       }).on('error', watchError);
     } catch {}
   }
@@ -857,6 +864,41 @@ async function dev(args) {
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(payload));
       }
+      // DESIGN.md: status (a diff when it was edited), Export (tokens -> file) and Import (accepted changes -> token files).
+      if (p === '/__fs/design-md' || p === '/__fs/design-md/export' || p === '/__fs/design-md/import') {
+        const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+        try {
+          if (req.method === 'GET' && p === '/__fs/design-md') return json(200, designMdStatus(dir, manifest));
+          if (req.method === 'POST') {
+            if (!local) { res.writeHead(403); return res.end(); }
+            if (p.endsWith('/export')) { const r = exportDesignMd(dir, manifest); broadcast('tokens'); return json(200, r); }
+            const body = JSON.parse((await readBody(req)) || '{}');
+            const r = importDesignMd(dir, manifest, Array.isArray(body.keys) ? body.keys : []);
+            manifest = await readManifest(dir);
+            broadcast('tokens');
+            return json(200, r);
+          }
+        } catch (e) { return json(500, { error: e.message }); }
+      }
+      // Design-system library: what this project copied from a design system, and what a pull would change.
+      if (p === '/__fs/library' || p === '/__fs/library/pull') {
+        const json = (code, o) => { res.writeHead(code, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' }); res.end(JSON.stringify(o)); };
+        if (!manifest.library) return json(200, { connected: false });
+        try {
+          if (req.method === 'POST' && p === '/__fs/library/pull') {
+            if (!local) { res.writeHead(403); return res.end(); }
+            const r = await pullLibrary(dir);
+            if (r.error || r.missing) return json(409, { error: r.error || r.missing });
+            manifest = await readManifest(dir);
+            broadcast('tokens');
+            return json(200, { ok: true, touched: r.touched, skipped: r.skipped, diff: r.diff, library: manifest.library });
+          }
+          if (req.method === 'GET') {
+            const { src, ...r } = await libraryDiff(dir);
+            return json(200, r);
+          }
+        } catch (e) { return json(500, { error: e.message }); }
+      }
       // Figma (C6): Refresh re-reads the Variables API or the export file. Only this computer can ask for a fetch.
       if (req.method === 'POST' && p === '/__fs/figma/refresh') {
         if (!local) { res.writeHead(403); return res.end(); }
@@ -887,6 +929,17 @@ async function dev(args) {
       if (req.method === 'GET' && p === '/__fs/docs') {
         res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
         return res.end(JSON.stringify(await docsPayload(dir)));
+      }
+      // Pictures a Markdown doc points at ("../icons/logo.svg"): project files only, images only, nothing outside the project.
+      if (req.method === 'GET' && p.startsWith('/__fs/project-image/')) {
+        try {
+          const rel = decodeURIComponent(p.slice('/__fs/project-image/'.length));
+          if (!/\.(png|jpe?g|gif|webp|svg)$/i.test(rel) || rel.split(/[\\/]/).includes('..')) throw new Error('not an image in the project');
+          const real = await fsp.realpath(path.join(dir, rel)), root = await fsp.realpath(dir);
+          if (!real.startsWith(root + path.sep)) throw new Error('outside the project');
+          res.writeHead(200, { 'Content-Type': MIME[path.extname(real).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" });
+          return res.end(await fsp.readFile(real));
+        } catch { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('No such picture.'); }
       }
       // Branch-backed iterations (B5): status, create, diff, merge, drop. Nothing here pushes.
       if (req.method === 'GET' && p === '/__fs/branches') {

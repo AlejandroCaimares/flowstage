@@ -20,6 +20,7 @@ import { importFolder, importGit } from './import.mjs';
 import { installArgs, projectCommands, runCommand } from './git-import-core.mjs';
 import { MIME, readBody, lanAddresses } from './net.mjs';
 import { HOSTS, loginCmd, LOGIN_MARK } from './publish.mjs';
+import { addSystem, connectProject, readSystems, removeSystem } from './design-systems.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'bin', 'flowstage.mjs');
@@ -325,6 +326,7 @@ async function api(req, res, url, homePort, checkManifest) {
     return json(res, 404, { error: 'Unknown action.' });
   }
 
+  if (req.method === 'GET' && parts[0] === 'design-systems') return json(res, 200, await readSystems());
   if (req.method === 'GET' && parts[0] === 'discover') { const found = await discover(list, { skip: [ROOT] }); return json(res, 200, { found: found.map((f) => ({ ...f, display: tilde(f.path) })) }); }
   if (req.method !== 'POST') return json(res, 404, { error: 'Not found.' });
   switch (parts[0]) {
@@ -429,6 +431,12 @@ async function api(req, res, url, homePort, checkManifest) {
       }
       break;
     }
+    case 'design-systems': {
+      try {
+        if (parts[1] === 'remove') { await removeSystem(String(body.id || '')); return json(res, 200, { ok: true }); }
+        return json(res, 200, { ok: true, system: await addSystem({ name: body.name, kind: body.kind, ref: body.ref }) });
+      } catch (e) { return json(res, 400, { error: e.message }); }
+    }
     case 'init': {
       const parent = untilde(body.parent || ''), name = String(body.name || '').trim(), stack = body.stack === 'react' ? 'react' : 'html';
       if (!insideLocations(list, parent)) return json(res, 400, { error: 'New projects go inside one of your locations.' });
@@ -437,8 +445,15 @@ async function api(req, res, url, homePort, checkManifest) {
       if (fs.existsSync(dir)) return json(res, 409, { error: `${tilde(dir)} exists already.` });
       try { execFileSync(process.execPath, [CLI, 'init', dir, '--stack', stack, '--name', name], { stdio: 'ignore', timeout: 60000 }); }
       catch { return json(res, 500, { error: 'flowstage init failed.' }); }
+      let connected = null;
+      if (body.designSystem) {
+        const system = (await readSystems()).systems.find((x) => x.id === body.designSystem);
+        if (!system) return json(res, 400, { error: 'That design system is not in your list.' });
+        try { connected = await connectProject(dir, system); }
+        catch (e) { return json(res, 500, { error: `The project was created, but connecting ${system.name} failed: ${String(e.stderr || e.message).split('\n')[0]}` }); }
+      }
       const p = await addProject(dir);
-      return json(res, 200, { ok: true, id: p.id });
+      return json(res, 200, { ok: true, id: p.id, ...(connected && { copied: connected.copied.length }) });
     }
   }
   return json(res, 404, { error: 'Not found.' });

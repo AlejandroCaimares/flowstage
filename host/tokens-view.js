@@ -7,13 +7,19 @@
 // properties, read in a hidden frame through the bridge, in each theme. Properties no file claims become tokens too.
 import { h } from './util.js';
 import { menu } from './menu.js';
+import { contextMenu } from './context-menu.js';
 import { createFrame } from './frame.js';
 import { TOKEN_SECTIONS, toCSS, toDTCG, applyTokenEdits, blurCss, buildModel, collectionsOf, contrast, effectKind, groupEffects, groupTokens, shadowLayers, lengthPx, liveTokenFiles, matchLive, sameValue, shadowCss, tokenSection, tokenTaskText, typographyCss, upsertTokenEdit, describeTokenEdit } from './tokens-core.js';
 import { suggestionTray, tokenForm } from './tokens-edit.js';
+import { pageLayout } from './page-layout.js';
+import { pageComments } from './page-comments.js';
+import { exampleOf, otherPreview } from './token-visuals.js';
 import { newId } from './comments-core.js';
 import { FIGMA_DEFAULT_TOKEN_FILE, figmaSyncTaskText } from './figma-core.js';
-import { driftRowId, pickSummary, syncTaskText } from './sync-core.js';
-import { directionPicker, openSyncDialog } from './tokens-sync.js';
+import { driftRowId, exportTaskText, pickSummary, syncTaskText } from './sync-core.js';
+import { exportDesignMd, importDesignMd, loadDesignMd, openDesignMdImport } from './design-md-view.js';
+import { libraryChip, loadLibrary, openPullDialog } from './library-view.js';
+import { directionPicker, openExportDialog, openSyncDialog } from './tokens-sync.js';
 
 const COPY = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>';
 const CLOSE = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
@@ -72,11 +78,11 @@ function brief(t) {
 export function createTokensView(ctx, opts) {
   const state = {
     model: null, live: null, match: null, tokens: [], modes: [], files: [], problems: [], loading: true,
-    query: '', filter: 'all', selected: null, usage: null, scanning: null, error: null,
+    query: '', filter: 'all', searchOpen: false, reveal: null, selected: null, usage: null, scanning: null, error: null,
     edits: [], note: '', editing: null, trayOpen: false,
     data: null, brands: [], brand: null, collections: [], collectionsOn: false, icons: [], iconSize: 24,
     figma: null, figmaDrift: new Map(), figmaMessage: null, figmaInfo: null, figmaBusy: false, figmaTask: null, syncTask: null,
-    picks: new Map(), sent: new Set(), mcp: null,
+    picks: new Map(), sent: new Set(), mcp: null, library: null, designMd: null,
   };
   const brandKey = () => 'fs.tokens.brand:' + (ctx.manifest?.name || location.pathname);
   const sectionKey = () => 'fs.tokens.section:' + (ctx.manifest?.name || location.pathname);
@@ -93,6 +99,26 @@ export function createTokensView(ctx, opts) {
   const head = h('header', { class: 'tk-head' });
   const body = h('div', { class: 'tk-body' }, nav, main, detail);
   el.append(head, body, tray);
+  el.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('input, textarea, select, [data-token], button, a, .fs-menu')) return;
+    e.preventDefault();
+    const drift = !!state.figma?.drift?.length;
+    const items = [];
+    if (canEdit()) items.push({ label: 'New token', hint: '+', run: () => { state.editing = 'new'; paintDetail(true); } });
+    items.push({ label: state.usage ? 'Rescan where tokens are used' : 'Find where tokens are used', hint: state.scanning ? '…' : '', disabled: !!state.scanning || !state.tokens.some((t) => t.css), run: () => void scanUsage() });
+    if (drift) items.push({ sep: true }, { label: state.figmaTask ? 'Drift sent' : 'Send drift to agent', disabled: !!state.figmaTask, run: () => sendDrift() });
+    if (canEdit() && state.figmaInfo?.configured) items.push({ sep: true }, { label: state.figmaBusy ? 'Refreshing…' : 'Refresh Figma', disabled: state.figmaBusy, run: () => refreshFigma() });
+    if (items.length) contextMenu({ x: e.clientX, y: e.clientY, label: 'Tokens page', items });
+  });
+  detail.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('input, textarea, select, button, a, .fs-menu')) return;
+    const t = !state.selected?.startsWith('icon:') ? shown().find((x) => x.path === state.selected) : null;
+    if (t) tokenMenu(t, e);
+  });
+  const layout = pageLayout(ctx, el, () => paintMain()); // List | Grid | Board (the pageBoard tweak)
+  pageComments(ctx, el, { view: 'tokens', pageId: opts.pageId }); // the comment cursor works on this page
+  const searchBar = h('div', { class: 'tk-searchbar', role: 'search', hidden: true }); // the Board's search: opened from the toolbar
+  el.append(searchBar);
   const hidden = h('div', { class: 'tk-probe', 'aria-hidden': 'true' });
   el.append(hidden);
   let probe = null, alive = true;
@@ -192,6 +218,68 @@ export function createTokensView(ctx, opts) {
       sent: state.sent,
       onChange: () => { paintHead(); paintDetail(); },
       onSend: () => sendSync(rows),
+    });
+  }
+  /** DESIGN.md: Export writes it from the tokens; Import shows what an edited file changes and writes what is ticked. */
+  async function designMdExport() {
+    const r = await exportDesignMd();
+    if (!r?.ok) { ctx.toast(r?.error || 'Could not write DESIGN.md.', 'error'); return; }
+    state.designMd = await loadDesignMd();
+    paintHead();
+    ctx.toast(r.changed ? `Wrote ${r.file}: ${r.tokens} tokens.` : `${r.file} was already up to date.`);
+  }
+  function designMdImport() {
+    const st = state.designMd;
+    if (!st?.exists) { ctx.toast('There is no DESIGN.md yet. Export one first, or add it to the project folder.'); return; }
+    openDesignMdImport(st, { onImport: async (keys) => {
+      const r = await importDesignMd(keys);
+      if (!r?.ok) return r?.error || 'Could not import.';
+      state.data = await loadModel();
+      pickBrand(state.brand);
+      state.designMd = await loadDesignMd();
+      state.library = ctx.static || !ctx.manifest?.library ? null : await loadLibrary();
+      paint();
+      ctx.toast(`Imported ${r.changed + r.added} from DESIGN.md${r.skipped?.length ? `; skipped ${r.skipped.length}: ${r.skipped[0]}` : ''}`);
+      return true;
+    } });
+  }
+  /** Pull updates from the connected design system: a diff first, then the copy. */
+  function pullLibrary() {
+    const lib = state.library;
+    if (!lib?.diff || !canEdit()) return;
+    openPullDialog(lib, { onPull: async () => {
+      const r = await fetch('__fs/library/pull', { method: 'POST' }).then((x) => x.json()).catch(() => null);
+      if (!r?.ok) return r?.error || 'Could not pull.';
+      state.library = await loadLibrary();
+      state.data = await loadModel();
+      pickBrand(state.brand);
+      paint();
+      ctx.toast(`Pulled from ${lib.system?.name || 'the design system'}: ${r.touched} token change${r.touched === 1 ? '' : 's'}${r.skipped?.length ? `; kept your edits in ${r.skipped.join(', ')}` : ''}.`);
+      return true;
+    } });
+  }
+  /** Export to Figma: every token to a Figma file (existing, or a new one), one task for the agent. */
+  function exportToFigma() {
+    if (!canEdit() || !state.tokens.length || !ctx.comments) return;
+    const file = ctx.manifest?.figma?.file || '';
+    // Token files only: not the app's own CSS properties, and not suggestions that are not in the files yet.
+    const tokens = state.tokens.filter((t) => t.origin === 'files' && !t.edit);
+    if (!tokens.length) return;
+    openExportDialog({
+      tokens, modes: state.modes, route: state.mcp?.figma, file, name: ctx.manifest?.name || '',
+      onSend: async (target) => {
+        const text = exportTaskText(tokens, { modes: state.modes, target, route: state.mcp?.figma, project: ctx.manifest?.name || '' });
+        if (!text) return false;
+        const author = ctx.comments.author() || null, at = new Date().toISOString();
+        const c = {
+          id: newId(), anchor: { view: 'tokens', ...(opts.pageId?.() && { page: opts.pageId() }) }, author, created: at, text,
+          context: { kind: 'tokens', figmaExport: true, ...(target.file && { figmaFile: target.file }), ...(state.mcp?.figma && { mcp: state.mcp.figma.kind }) },
+          task: { to: 'agent' },
+        };
+        const ok = await ctx.comments.apply([{ op: 'add', comment: c }, { op: 'send', id: c.id, to: 'agent', by: author, at }]);
+        if (ok) ctx.comments.sentToast?.(1, `Export sent: ${tokens.length} tokens to ${target.create ? 'a new Figma file' : 'Figma'}`, ctx.mp?.listening?.() || []);
+        return ok;
+      },
     });
   }
   /** The agent route: it writes figma.tokens.file as DTCG through the Figma MCP. */
@@ -335,6 +423,8 @@ export function createTokensView(ctx, opts) {
     paint();
     await loadEdits();
     state.data = await loadModel();
+    state.library = ctx.static || !ctx.manifest?.library ? null : await loadLibrary();
+    state.designMd = ctx.static ? null : await loadDesignMd();
     pickBrand(store.get(brandKey()));
     state.loading = false;
     paint();
@@ -411,6 +501,7 @@ export function createTokensView(ctx, opts) {
       const why = drift.map((d) => `${d.mode || 'Value'}: code ${show(d.code)} · Figma ${show(d.figma)}`).join('\n');
       return h('span', { class: 'tk-badge tk-' + only, title: 'Figma compares per mode with the C3 colour tolerance\n' + why }, text);
     }
+    if (state.library?.diff?.overrides?.includes(t.path)) return h('span', { class: 'tk-override', title: `Changed in this project. A pull from ${state.library.system?.name || 'the design system'} keeps it.` }, 'Override');
     const s = statusOf(t);
     if (!s) return null;
     const text = { differs: 'Differs', code: 'Only in code', files: 'Only in files' }[s];
@@ -425,6 +516,25 @@ export function createTokensView(ctx, opts) {
     else sw.classList.add('none');
     return sw;
   };
+  /** The chain a token follows in a mode: its dark file can point at a different primitive than the base. */
+  const chainIn = (t, mode) => (mode && t.modeAliasOf?.[mode]) || t.aliasOf || null;
+  /** A token's path without the leading "color.", for the pill that names the primitive ("gray.0"). */
+  const shortPath = (p) => p.replace(/^color\./, '');
+  /** Every token that points at a token, in any mode: path → [paths]. Rebuilt with each paint. */
+  let usedBy = new Map();
+  function indexUsage() {
+    usedBy = new Map();
+    for (const t of shown()) {
+      const seen = new Set();
+      for (const chain of [t.aliasOf, ...Object.values(t.modeAliasOf || {})]) {
+        const p = chain?.[0];
+        if (!p || seen.has(p)) continue;
+        seen.add(p);
+        if (!usedBy.has(p)) usedBy.set(p, []);
+        usedBy.get(p).push(t.path);
+      }
+    }
+  }
   const valueIn = (t, mode) => (t.live && t.origin === 'code' ? t.live[mode] ?? t.modes?.[mode] ?? t.value : t.modes?.[mode] ?? t.value);
   const name = (t, group) => {
     const rest = group && t.path.startsWith(group + '.') ? t.path.slice(group.length + 1) : t.path;
@@ -439,13 +549,49 @@ export function createTokensView(ctx, opts) {
     const key = t ? tokenSection(t) : path?.startsWith('icon:') ? 'icon' : null;
     if (key && !across() && key !== currentSection(sectionsOf(visible()))) { state.section = key; store.set(sectionKey(), key); paintMain(); }
     for (const r of main.querySelectorAll('[data-token]')) r.classList.toggle('on', r.dataset.token === path);
+    state.reveal = path;
     paintDetail();
-    if (scroll) main.querySelector(`[data-token="${CSS.escape(path)}"]`)?.scrollIntoView({ block: 'center' });
+    ctx.refreshLayers?.();
+    if (scroll && layout.mode() !== 'board') main.querySelector(`[data-token="${CSS.escape(path)}"]`)?.scrollIntoView({ block: 'center' });
   }
+  const copyText = async (text, what) => {
+    try { await navigator.clipboard.writeText(text); ctx.toast(`Copied ${what || text}`, 'info', 1600); }
+    catch { ctx.toast('Could not copy.', 'error'); }
+  };
+  /** Right-click a token: the actions its detail panel offers, at the pointer. */
+  function tokenMenu(t, e) {
+    e.preventDefault();
+    e.stopPropagation();
+    select(t.path);
+    const drift = driftOf(t);
+    const sent = !!t.pending?.task;
+    const items = [
+      { label: 'Copy value', hint: show(t.value), run: () => copyText(show(t.value), 'the value') },
+      t.css ? { label: 'Copy CSS variable', hint: t.css, run: () => copyText(`var(${t.css})`, 'the CSS variable') } : null,
+      { label: 'Copy token path', hint: t.path, run: () => copyText(t.path, 'the path') },
+      { sep: true },
+    ];
+    if (canEdit() && t.edit !== 'delete' && !sent) items.push({ label: 'Edit token', run: () => { state.editing = t.path; paintDetail(true); } });
+    if (canEdit() && t.edit && !sent) items.push({ label: t.edit === 'delete' ? 'Keep it' : t.edit === 'create' ? 'Remove suggestion' : 'Undo changes', run: () => undo(t.pending.path) });
+    if (canEdit() && !t.edit && t.origin !== 'suggested') items.push({ label: 'Suggest removing', danger: true, run: () => suggest({ op: 'delete', path: t.path, from: { value: t.value, modes: t.modes } }) });
+    if (sent) items.push({ label: 'Sent to the agent', disabled: true });
+    if (drift) {
+      items.push({ sep: true });
+      items.push({ label: 'Show only drift', checked: state.filter === 'drift', run: () => { state.filter = 'drift'; paint(); } });
+      if (canEdit()) items.push({ label: state.figmaTask ? 'Drift sent' : 'Send drift to agent', disabled: !!state.figmaTask, run: () => sendDrift() });
+    }
+    if (t.css) items.push({ sep: true }, { label: state.usage ? 'Open where-used' : 'Find where it’s used', run: () => {
+      if (state.usage) { select(t.path); requestAnimationFrame(() => detail.querySelector('.tk-d-list')?.scrollIntoView({ block: 'nearest' })); }
+      else void scanUsage();
+    } });
+    contextMenu({ x: e.clientX, y: e.clientY, label: t.path, items });
+  }
+
   const rowAttrs = (t, cls) => ({
     class: cls + (state.selected === t.path ? ' on' : '') + (t.edit ? ' tk-e-' + t.edit : ''), 'data-token': t.path, role: 'button', tabindex: '0',
-    'aria-label': `${t.path} ${show(t.value)}`, onclick: () => select(t.path),
+    'aria-label': `${t.path} ${show(t.value)}`, onclick: () => select(t.path), ondblclick: (e) => layout.focus(e.currentTarget, { maxZoom: 1.1 }),
     onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(t.path); } },
+    oncontextmenu: (e) => tokenMenu(t, e),
   });
 
   /** One status for a whole group (shown once on its heading), or null when tokens differ. */
@@ -461,20 +607,29 @@ export function createTokensView(ctx, opts) {
         mode ? h('span', { class: 'tk-ramp-mode' }, mode) : null,
         h('div', { class: 'tk-ramp-strip' }, ...g.tokens.map((t) => {
           const v = valueIn(t, mode);
-          const cell = h('div', rowAttrs(t, 'tk-ramp-cell'), swatch(v, 'tall'), h('b', null, t.path.split('.').at(-1)), h('small', null, show(v)));
+          const uses = usedBy.get(t.path)?.length || 0;
+          const cell = h('div', { ...rowAttrs(t, 'tk-ramp-cell'), title: uses ? `${t.path}: used by ${uses} ${uses === 1 ? 'token' : 'tokens'}` : t.path },
+            swatch(v, 'tall'), h('b', null, t.path.split('.').at(-1), uses ? h('i', { class: 'tk-used', 'aria-label': `used by ${uses}` }, uses) : null), h('small', null, show(v)));
           const b = !shared && badge(t); if (b) cell.append(b);
           return cell;
         })))));
     }
     const shared = groupStatus(g);
+    // Each mode gets its own value: the swatch, the primitive it points at (click to open it) and the resulting colour.
+    const cell = (t, m) => {
+      const chain = chainIn(t, m);
+      return h('span', { class: 'tk-modecell' }, swatch(valueIn(t, m)),
+        h('span', { class: 'tk-modetext' },
+          chain ? h('button', { type: 'button', class: 'tk-aliaslink', title: 'Alias of ' + chain.join(' → '), onclick: (e) => { e.stopPropagation(); select(chain[0], true); } }, shortPath(chain[0])) : null,
+          h('code', null, show(valueIn(t, m)))));
+    };
     return h('div', { class: 'tk-table tk-colours', style: `--modes:${modes.length}` },
-      h('div', { class: 'tk-th' }, h('span', null, 'Name'), ...modes.map((m) => h('span', { class: 'tk-col' }, m || 'Value')), h('span', null, 'Value')),
-      ...g.tokens.map((t) => h('div', rowAttrs(t, 'tk-tr'), name(t, g.key),
-        ...modes.map((m) => h('span', { class: 'tk-col' }, swatch(valueIn(t, m)))),
-        h('span', { class: 'tk-val' }, was(t), h('code', null, show(t.value)), t.aliasOf ? h('span', { class: 'tk-alias', title: 'Alias of ' + t.aliasOf.join(' → ') }, '→ ' + t.aliasOf[0]) : null, shared ? null : badge(t)))));
+      h('div', { class: 'tk-th' }, h('span', null, 'Name'), ...modes.map((m) => h('span', { class: 'tk-col' }, m || 'Value'))),
+      ...g.tokens.map((t) => h('div', rowAttrs(t, 'tk-tr'), h('span', { class: 'tk-namecell' }, name(t, g.key), was(t), shared ? null : badge(t)),
+        ...modes.map((m) => cell(t, m)))));
   }
 
-  function previewOf(t, section) {
+  function previewOf(t, section, g) {
     const v = t.value;
     if (section === 'type') {
       const style = t.type === 'typography' ? typographyCss(v) : t.type === 'fontFamily' ? { fontFamily: v } : t.type === 'fontWeight' ? { fontWeight: v } : lengthPx(v) != null ? { fontSize: v } : {};
@@ -488,9 +643,10 @@ export function createTokensView(ctx, opts) {
     }
     if (section === 'radius') {
       const s = h('span', { class: 'tk-radius' });
-      s.style.borderRadius = String(v);
+      s.style.borderTopLeftRadius = String(v); // one corner is enough to read a radius, and a big one no longer fills the row
       return s;
     }
+    if (section === 'other') return otherPreview(t, g);
     if (section === 'effect') return effectPreview(t, v);
     if (section === 'border') {
       const s = h('span', { class: 'tk-border' });
@@ -520,26 +676,97 @@ export function createTokensView(ctx, opts) {
   function listGroup(g, section) {
     const shared = groupStatus(g);
     return h('div', { class: 'tk-table tk-list tk-sec-' + section },
+      h('div', { class: 'tk-th' }, h('span', null, 'Name'), h('span', null, 'Preview'), h('span', null, 'Value')),
       ...g.tokens.map((t) => h('div', rowAttrs(t, 'tk-tr'), name(t, g.key),
-        h('span', { class: 'tk-preview' }, previewOf(t, section)),
+        h('span', { class: 'tk-preview' }, previewOf(t, section, g)),
         h('span', { class: 'tk-val' }, was(t), h('code', { title: show(t.value) }, brief(t)), t.aliasOf ? h('span', { class: 'tk-alias' }, '→ ' + t.aliasOf[0]) : null, shared ? null : badge(t)))));
   }
 
-  function paintHead() {
+  /** The search or a filter changed: on the board, show what is left and update the toolbar's Search button. */
+  function filtered() {
+    if (layout.mode() !== 'board') return;
+    ctx.renderTopbar?.();
+    requestAnimationFrame(() => requestAnimationFrame(() => layout.fit()));
+  }
+  /** The search box, the filter chips and the usage scan: in the header (list) and in the floating search bar (board). */
+  function controls() {
     const all = shown();
     const counts = Object.fromEntries(FILTERS.map(([k]) => [k, k === 'all' ? all.length
       : k === 'suggested' ? all.filter((t) => t.edit).length
       : k === 'drift' ? all.filter((t) => driftOf(t)).length
       : all.filter((t) => statusOf(t) === k).length]));
-    const sources = [...state.files, ...(state.figma ? ['Figma'] : []), ...(state.tokens.some((t) => t.origin === 'code') || state.match?.matched.length ? ['app CSS'] : [])];
     const search = h('input', { class: 'tk-search', type: 'search', placeholder: 'Search tokens', 'aria-label': 'Search tokens', value: state.query,
-      oninput: (e) => { state.query = e.target.value; paintMain(); } });
+      oninput: (e) => { state.query = e.target.value; paintMain(); filtered(); } });
     const seg = h('div', { class: 'seg tk-filters', role: 'group', 'aria-label': 'Show' }, ...FILTERS.map(([k, text]) => h('button', {
       class: state.filter === k ? 'on' : '', 'aria-pressed': String(state.filter === k), disabled: k !== 'all' && !counts[k],
-      onclick: () => { state.filter = k; paint(); } }, text, counts[k] && k !== 'all' ? h('span', { class: 'tk-count' }, counts[k]) : null)));
+      onclick: () => { state.filter = k; paint(); filtered(); } }, text, counts[k] && k !== 'all' ? h('span', { class: 'tk-count' }, counts[k]) : null)));
     const scan = state.scanning
       ? h('span', { class: 'tk-scan muted', role: 'status' }, `Looking at screens… ${state.scanning.done}/${state.scanning.total}`)
       : h('button', { class: 'btn ghost', title: 'Load each screen once and see which tokens it uses', onclick: scanUsage, disabled: !state.tokens.some((t) => t.css) }, state.usage ? 'Rescan usage' : 'Find where tokens are used');
+    return { search, seg, scan };
+  }
+
+  /** Developer handoff (#33): download the tokens on screen as DTCG or CSS. */
+  function downloadTokens(v) {
+    const model = { modes: state.modes, tokens: new Map(state.tokens.map((t) => [t.path, { ...t, modes: t.modes || {} }])) };
+    const name = (ctx.manifest.name || 'tokens').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'tokens';
+    const brand = state.brands.length > 1 && state.brand ? '-' + state.brand.toLowerCase().replace(/[^a-z0-9]+/g, '-') : '';
+    const [text, file, type] = v === 'css'
+      ? [toCSS(model, { prefix: state.model?.cssPrefix || '' }), `${name}${brand}.css`, 'text/css']
+      : [JSON.stringify(toDTCG(model), null, 2) + '\n', `${name}${brand}.tokens.json`, 'application/json'];
+    const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: file });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    ctx.toast(`${state.tokens.length} tokens → ${file}`);
+  }
+
+  /**
+   * The Board has no header, so everything the header offers about the design system is one menu in the Layers panel:
+   * Figma (export, review, refresh, sync), DESIGN.md, downloads, the connected library, and the brand. The same handlers.
+   */
+  function designSystemMenu() {
+    const has = state.tokens.length > 0, edit = canEdit();
+    const dmd = state.designMd, lib = state.library, drift = (state.figma?.drift || []).filter((r) => !state.sent.has(driftRowId(r))).length;
+    const items = [];
+    if (edit && has) items.push({ value: 'export-figma', group: 'Figma', label: 'Export to Figma…', detail: 'Every token, as variables' });
+    if (edit && state.figma?.drift?.length) items.push({ value: 'review', group: 'Figma', label: 'Code ↔ Figma differences', detail: drift ? `${drift} to review` : 'sent' });
+    if (edit && state.figmaInfo?.configured) {
+      items.push({ value: 'refresh', group: 'Figma', label: state.figmaBusy ? 'Refreshing…' : 'Refresh from Figma', detail: 'Read the file again' });
+      items.push({ value: 'sync', group: 'Figma', label: state.syncTask ? 'Sync task sent' : 'Sync from Figma (via agent)', detail: 'The agent writes the token file' });
+    }
+    if (edit && has) {
+      items.push({ value: 'dmd-import', group: 'DESIGN.md', label: 'Import from DESIGN.md', detail: dmd?.exists ? (dmd.edited ? `${dmd.diff.changed.length + dmd.diff.added.length} changes waiting` : dmd.inSync ? 'In sync' : 'Differs') : 'No file yet' });
+      items.push({ value: 'dmd-export', group: 'DESIGN.md', label: 'Export to DESIGN.md', detail: dmd?.exists ? 'Rewrite the token part' : 'Write it from the tokens' });
+    }
+    if (has) {
+      items.push({ value: 'dtcg', group: 'Download', label: 'W3C design tokens (.tokens.json)' });
+      items.push({ value: 'css', group: 'Download', label: 'CSS custom properties (.css)' });
+    }
+    if (lib?.connected) {
+      const ok = !lib.error && !lib.missing;
+      items.push({ value: 'pull', group: 'Library', label: `Connected to ${lib.system?.name || 'design system'}`, detail: lib.error || lib.missing || (lib.upToDate ? 'Up to date' : edit ? 'Pull updates' : 'Updates available') });
+      if (!ok) items.at(-1).value = 'noop';
+    }
+    if (state.brands.length > 1) for (const b of state.brands) items.push({ value: 'brand:' + b, group: 'Brand', label: b, detail: b === state.brand ? 'current' : '' });
+    if (!items.length) return null;
+    const m = menu({ title: 'Design system: Figma, DESIGN.md, downloads, library', class: 'ly-dsmenu', value: null, items, align: 'right', onPick: (v) => {
+      if (v === 'export-figma') exportToFigma();
+      else if (v === 'review') reviewDrift();
+      else if (v === 'refresh') { if (!state.figmaBusy) refreshFigma(); }
+      else if (v === 'sync') { if (!state.syncTask) syncFromFigma(); }
+      else if (v === 'dmd-import') designMdImport();
+      else if (v === 'dmd-export') designMdExport();
+      else if (v === 'dtcg' || v === 'css') downloadTokens(v);
+      else if (v === 'pull') { if (edit && !state.library?.upToDate) pullLibrary(); }
+      else if (v?.startsWith('brand:')) setBrand(v.slice(6));
+    } });
+    m.querySelector('.fs-menu-cur').textContent = 'Design system';
+    return m;
+  }
+
+  function paintHead() {
+    const sources = [...state.files, ...(state.figma ? ['Figma'] : []), ...(state.tokens.some((t) => t.origin === 'code') || state.match?.matched.length ? ['app CSS'] : [])];
+    const { search, seg, scan } = controls();
     const brandSwitch = state.brands.length > 1 ? (state.brands.length <= 4
       ? h('div', { class: 'seg tk-brands', role: 'group', 'aria-label': 'Brand' }, ...state.brands.map((b) => h('button', { class: b === state.brand ? 'on' : '', 'aria-pressed': String(b === state.brand), onclick: () => setBrand(b) }, b)))
       : h('label', { class: 'tk-brand-pick' }, h('span', { class: 'muted' }, 'Brand'), h('select', { class: 'fs-input', 'aria-label': 'Brand', onchange: (e) => setBrand(e.target.value) }, ...state.brands.map((b) => h('option', { value: b, selected: b === state.brand }, b))))) : null;
@@ -564,30 +791,30 @@ export function createTokensView(ctx, opts) {
       const m = menu({ title: 'Export these tokens', class: 'tk-export', value: 'export', items: [
         { value: 'dtcg', label: 'W3C design tokens (.tokens.json)', detail: 'DTCG: Figma, Tokens Studio and Style Dictionary read it; themes kept' },
         { value: 'css', label: 'CSS custom properties (.css)', detail: ':root plus one block per theme' },
-      ], onPick: (v) => {
-        const model = { modes: state.modes, tokens: new Map(state.tokens.map((t) => [t.path, { ...t, modes: t.modes || {} }])) };
-        const name = (ctx.manifest.name || 'tokens').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'tokens';
-        const brand = state.brands.length > 1 && state.brand ? '-' + state.brand.toLowerCase().replace(/[^a-z0-9]+/g, '-') : '';
-        const [text, file, type] = v === 'css'
-          ? [toCSS(model, { prefix: state.model?.cssPrefix || '' }), `${name}${brand}.css`, 'text/css']
-          : [JSON.stringify(toDTCG(model), null, 2) + '\n', `${name}${brand}.tokens.json`, 'application/json'];
-        const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: file });
-        document.body.append(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-        ctx.toast(`${state.tokens.length} tokens → ${file}`);
-      } });
+      ], onPick: downloadTokens });
       m.querySelector('.fs-menu-cur').textContent = 'Export';
       return m;
     }
+    const exportFigmaBtn = canEdit() && state.tokens.length
+      ? h('button', { class: 'btn tk-export-figma', title: 'Send every token to Figma as variables (the agent does it through the Figma MCP)', onclick: exportToFigma }, 'Export to Figma') : null;
+    const dmd = state.designMd;
+    let designMenu = null;
+    if (canEdit() && state.tokens.length) {
+      designMenu = menu({ title: 'DESIGN.md', class: 'tk-designmd', value: 'dmd', items: [
+        { value: 'import', label: 'Import from DESIGN.md', detail: dmd?.exists ? (dmd.edited ? `${dmd.diff.changed.length + dmd.diff.added.length} changes waiting` : dmd.inSync ? 'In sync' : 'Differs from the tokens') : 'No DESIGN.md yet' },
+        { value: 'export', label: 'Export to DESIGN.md', detail: dmd?.exists ? 'Rewrite the token part; your text stays' : 'Write it from the tokens' },
+      ], onPick: (v) => (v === 'export' ? designMdExport() : designMdImport()) });
+      designMenu.querySelector('.fs-menu-cur').textContent = dmd?.edited ? `DESIGN.md · ${dmd.diff.changed.length + dmd.diff.added.length}` : 'DESIGN.md';
+    }
+    const actions = h('div', { class: 'tk-actions' }, scan, sendDriftBtn, exportFigmaBtn, designMenu, exportMenu(),
+      canEdit() ? h('button', { class: 'btn primary tk-new', onclick: () => { state.editing = 'new'; paintDetail(true); } }, h('span', { html: PLUS, 'aria-hidden': 'true' }), 'New token') : null);
     head.replaceChildren(
       h('div', { class: 'tk-title' }, h('div', { class: 'tk-title-row' }, h('h1', null, 'Tokens'),
         figmaMenu || (state.figma ? h('span', { class: 'tk-figma-chip', title: `Source: ${state.figma.file}${state.figma.stale ? ' (cached; Figma could not be reached)' : ''}` }, 'Figma') : null),
-        brandSwitch),
+        libraryChip(state.library, { editable: canEdit(), onPull: pullLibrary }), brandSwitch),
         h('p', { class: 'muted', title: sources.join('\n') }, state.loading ? 'Reading tokens…'
           : `${state.tokens.length} tokens${state.brands.length > 1 ? ` · ${state.brands.length} brands` : ''}${state.modes.length ? ` · ${state.modes.length > 2 ? state.modes.length + ' themes' : state.modes.join(' / ')}` : ''} · ${summary(sources)}${!state.liveRead ? ' · reading the app’s CSS…' : ''}`)),
-      h('div', { class: 'tk-tools' }, h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), seg, scan,
-        sendDriftBtn, exportMenu(),
-        canEdit() ? h('button', { class: 'btn primary tk-new', onclick: () => { state.editing = 'new'; paintDetail(true); } }, h('span', { html: PLUS, 'aria-hidden': 'true' }), 'New token') : null));
+      h('div', { class: 'tk-tools' }, h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), seg, layout.el, actions));
     if (document.activeElement?.classList?.contains('tk-search')) { const s = head.querySelector('.tk-search'); s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
   }
 
@@ -602,7 +829,7 @@ export function createTokensView(ctx, opts) {
   /** "Text / muted" for color.text.muted inside Colours: the path below the section's first segment. */
   const groupLabel = (g, key) => (key === 'effect' || !g.key ? g.title : g.key.split('.').slice(g.key.split('.').length > 1 ? 1 : 0).map((x) => label(x).replace(/^\w/, (c) => c.toUpperCase())).join(' / '));
   /** Search and the filters look across every category; otherwise the page shows one category. */
-  const across = () => !!state.query.trim() || state.filter !== 'all';
+  const across = () => !!state.query.trim() || state.filter !== 'all' || layout.all();
   const iconsShown = () => { const q = state.query.trim().toLowerCase(); return state.filter !== 'all' ? [] : (state.icons || []).filter((i) => !q || i.name.toLowerCase().includes(q) || i.file.toLowerCase().includes(q)); };
   function currentSection(secs) {
     if (!secs.length) return null;
@@ -653,19 +880,29 @@ export function createTokensView(ctx, opts) {
     }));
   }
 
+  // The Example chip on a section's title shows or hides a worked example under each of its groups (remembered per section).
+  const HAS_EXAMPLE = new Set(['spacing', 'effect', 'radius', 'border', 'other']);
+  const exampleOn = (key) => !!ctx.prefs.tokenExamples?.[key];
+  const exampleChip = (key) => (HAS_EXAMPLE.has(key) ? h('button', { type: 'button', class: 'tk-chip' + (exampleOn(key) ? ' on' : ''), 'aria-pressed': String(exampleOn(key)),
+    title: 'Show or hide a worked example for this section',
+    onclick: (e) => { e.stopPropagation(); ctx.prefs.tokenExamples = { ...(ctx.prefs.tokenExamples || {}), [key]: !exampleOn(key) }; ctx.savePrefs(); paintMain(); } }, 'Example') : null);
+
   /** The groups of one category within one collection (or the whole category). */
   function groupBlocks(key, ts, coll = '') {
     const groups = groupsOf(key, ts);
     return groups.map((g) => h('div', { class: 'tk-group', id: `tk-g-${key}-${slug(coll)}-${slug(g.key)}` },
       groups.length > 1 || g.key.includes('.') || groupStatus(g) || key === 'effect'
         ? h('h3', { class: 'tk-group-title' }, groupLabel(g, key), key === 'effect' ? null : h('small', null, g.key), groupStatus(g) ? badge(g.tokens[0]) : null) : null,
-      key === 'color' ? colourGroup(g) : listGroup(g, key)));
+      key === 'color' ? colourGroup(g) : listGroup(g, key),
+      exampleOn(key) ? exampleOf(key, g) : null));
   }
   /** One category: its collections (primitives first) and their groups. */
   function categoryBody(key, ts) {
     const out = [];
     if (key === 'icon') { if (ts.length) out.push(...groupBlocks(key, ts)); out.push(...iconBlocks()); return out; }
     if (!state.collectionsOn) return groupBlocks(key, ts);
+    // One collection in this category (Spacing is all "Foundations"): no frame around it.
+    if (new Set(ts.map((t) => t.collection || 'Tokens')).size < 2) return groupBlocks(key, ts);
     for (const c of state.collections) {
       const cts = ts.filter((t) => (t.collection || 'Tokens') === c.name);
       if (!cts.length) continue;
@@ -686,6 +923,7 @@ export function createTokensView(ctx, opts) {
   };
 
   function paintMain() {
+    indexUsage();
     const list = visible();
     const secs = sectionsOf(list);
     paintNav(list, secs);
@@ -713,7 +951,7 @@ export function createTokensView(ctx, opts) {
     if (!state.loading && (state.tokens.length || state.icons?.length) && !secs.length) blocks.push(h('p', { class: 'tk-none muted' }, 'No tokens match.'));
     if (across()) {
       for (const [key, title, ts] of secs) blocks.push(h('section', { class: 'tk-section', id: 'tk-sec-' + key },
-        h('h2', { class: 'tk-sec-title' }, h('span', { class: 'tk-nav-ico', html: SECTION_ICON[key] || SECTION_ICON.other, 'aria-hidden': 'true' }), title, h('span', { class: 'tk-count' }, ts.length + (key === 'icon' ? iconsShown().length : 0))),
+        h('h2', { class: 'tk-sec-title' }, h('span', { class: 'tk-nav-ico', html: SECTION_ICON[key] || SECTION_ICON.other, 'aria-hidden': 'true' }), title, h('span', { class: 'tk-count' }, ts.length + (key === 'icon' ? iconsShown().length : 0)), exampleChip(key)),
         ...categoryBody(key, ts)));
     } else {
       const key = currentSection(secs);
@@ -721,12 +959,13 @@ export function createTokensView(ctx, opts) {
       if (sec) {
         const [, title, ts] = sec;
         const n = ts.length + (key === 'icon' ? iconsShown().length : 0);
-        blocks.push(h('header', { class: 'tk-page-head' }, h('h2', null, title, h('span', { class: 'tk-count' }, n)), h('p', { class: 'muted' }, SECTION_ABOUT[key] || '')),
+        blocks.push(h('header', { class: 'tk-page-head' }, h('h2', null, title, h('span', { class: 'tk-count' }, n), exampleChip(key)), h('p', { class: 'muted' }, SECTION_ABOUT[key] || '')),
           ...categoryBody(key, ts));
       }
     }
     main.replaceChildren(...blocks);
     main.scrollTop = top;
+    ctx.refreshLayers?.();
   }
 
   // ---------- icons ----------
@@ -872,14 +1111,19 @@ export function createTokensView(ctx, opts) {
         if (r) rows.push(field(`Contrast on ${bg.path}`, h('span', null, `${r}:1`, h('span', { class: 'tk-badge ' + (r >= 4.5 ? 'tk-ok' : r >= 3 ? 'tk-files' : 'tk-differs') }, r >= 4.5 ? 'AA text' : r >= 3 ? 'AA large' : 'Low'))));
       }
     }
-    if (t.aliasOf) {
+    if (t.aliasOf || t.modeAliasOf) {
       rows.push(h('h3', null, 'Alias of'));
-      rows.push(h('div', { class: 'tk-d-chain' }, ...t.aliasOf.flatMap((p, i) => [i ? h('span', { class: 'muted' }, '→') : null, h('button', { class: 'chip', onclick: () => select(p, true) }, p)])));
+      for (const mode of modes) {
+        const chain = chainIn(t, mode);
+        if (!chain) continue;
+        rows.push(h('div', { class: 'tk-d-modechain' }, modes.length > 1 ? h('span', { class: 'muted' }, mode) : null,
+          h('div', { class: 'tk-d-chain' }, ...chain.flatMap((p, i) => [i ? h('span', { class: 'muted' }, '→') : null, h('button', { class: 'chip', onclick: () => select(p, true) }, p)]))));
+      }
     }
-    const usedBy = shown().filter((x) => x.aliasOf?.[0] === t.path);
-    if (usedBy.length) {
-      rows.push(h('h3', null, 'Referenced by'));
-      rows.push(h('div', { class: 'tk-d-chain' }, ...usedBy.map((x) => h('button', { class: 'chip', onclick: () => select(x.path, true) }, x.path))));
+    const refs = usedBy.get(t.path) || [];
+    if (refs.length) {
+      rows.push(h('h3', null, `Referenced by ${refs.length}`));
+      rows.push(h('div', { class: 'tk-d-chain' }, ...refs.map((p) => h('button', { class: 'chip', onclick: () => select(p, true) }, p))));
     }
     rows.push(h('h3', null, 'Sources'));
     const src = [...(t.source || []).filter((s) => s.kind === 'file').map((s) => s.file + (s.set ? ` · ${s.set}` : '')),
@@ -927,17 +1171,119 @@ export function createTokensView(ctx, opts) {
     el.classList.toggle('tk-has-tray', !!t);
   }
 
+  // ---------- search (Board): a floating bar from the toolbar ----------
+  function paintSearchBar() {
+    searchBar.hidden = !state.searchOpen || layout.mode() !== 'board';
+    if (searchBar.hidden) return;
+    const typing = searchBar.contains(document.activeElement) && document.activeElement.classList.contains('tk-search');
+    const { search, seg, scan } = controls();
+    searchBar.replaceChildren(h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), search), seg, scan,
+      h('button', { type: 'button', class: 'tk-copy', title: 'Close (Esc)', 'aria-label': 'Close search', html: CLOSE, onclick: () => toggleSearch(false) }));
+    if (typing || state.focusSearch) { search.focus(); state.focusSearch = false; }
+  }
+  function toggleSearch(on = !state.searchOpen) {
+    state.searchOpen = on; state.focusSearch = on;
+    paintSearchBar();
+    ctx.renderTopbar?.(); // the toolbar's Search button shows whether it is open
+  }
+  const TB_SEARCH = '<svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7" cy="7" r="4.25"/><path d="m10 10 3.5 3.5"/></svg>';
+  const TB_NEW = '<svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>';
+  el.addEventListener('fs-layout', () => { paintSearchBar(); ctx.renderTopbar?.(); ctx.refreshLayers?.(); });
+
+  // ---------- the Layers panel: this page as a tree (Tokens › sections › collections › groups › tokens) ----------
+  const treeOpen = new Set(['root']);
+  const CHEV = '<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2l3 3-3 3"/></svg>';
+  const ROOT_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 2.2 13.8 8 8 13.8 2.2 8z"/><path d="M8 5.4 10.6 8 8 10.6 5.4 8z"/></svg>';
+  function treeRow({ id, depth, text, count, icon, pick, selected, kids }) {
+    const open = treeOpen.has(id);
+    const toggle = (e) => { e.stopPropagation(); if (open) treeOpen.delete(id); else treeOpen.add(id); ctx.refreshLayers?.(); };
+    return h('div', { class: 'lt-row' + (selected ? ' on' : ''), role: 'treeitem', 'aria-level': String(depth + 1), 'aria-expanded': kids ? String(open) : null, 'aria-selected': String(!!selected), 'data-node': id,
+      style: `padding-left:${8 + depth * 14}px`, onclick: () => { if (kids && !open) treeOpen.add(id); pick?.(); ctx.refreshLayers?.(); } },
+    kids ? h('button', { type: 'button', class: 'lt-chev' + (open ? ' open' : ''), tabindex: '-1', 'aria-label': open ? 'Collapse' : 'Expand', html: CHEV, onclick: toggle }) : h('span', { class: 'lt-chev none' }),
+    icon ? (typeof icon === 'string' ? h('i', { class: 'lt-ico', html: icon }) : icon) : null,
+    h('span', { class: 'lt-name', title: text }, text),
+    count != null ? h('span', { class: 'lt-count' }, String(count)) : null);
+  }
+  /** Zoom the board to something on the page; in the list, go to its section and scroll to it. */
+  function focusOn(selector, sectionKey, opts2) {
+    if (layout.mode() !== 'board' && sectionKey && !across()) goSection(sectionKey);
+    requestAnimationFrame(() => { const t = main.querySelector(selector); if (t) layout.focus(t, opts2); });
+  }
+  function pickToken(path) {
+    select(path, true);
+    requestAnimationFrame(() => { const t = main.querySelector(`[data-token="${CSS.escape(path)}"]`); if (t && layout.mode() === 'board') layout.focus(t, { maxZoom: 1.1 }); });
+  }
+  /** Which tree rows hold a token, so selecting it on the page opens the way to it in the Layers panel. */
+  function openToToken(path) {
+    const t = shown().find((x) => x.path === path);
+    if (!t) return;
+    const key = tokenSection(t), ts = visible().filter((x) => tokenSection(x) === key);
+    treeOpen.add('root'); treeOpen.add('s:' + key);
+    const coll = (t.collection || 'Tokens');
+    const useColls = state.collectionsOn && new Set(ts.map((x) => x.collection || 'Tokens')).size > 1;
+    if (useColls) treeOpen.add(`c:${key}:${coll}`);
+    const g = groupsOf(key, useColls ? ts.filter((x) => (x.collection || 'Tokens') === coll) : ts).find((x) => x.tokens.some((y) => y.path === path));
+    if (g) treeOpen.add(`g:${key}:${useColls ? coll : ''}:${g.key}`);
+  }
+  function layerTree() {
+    if (!state.model) return null;
+    if (state.reveal) { openToToken(state.reveal); state.reveal = null; }
+    const list = visible(), secs = sectionsOf(list), rows = [];
+    const total = secs.reduce((n, [key, , ts]) => n + ts.length + (key === 'icon' ? iconsShown().length : 0), 0);
+    rows.push(treeRow({ id: 'root', depth: 0, text: 'Tokens', count: total, icon: ROOT_ICON, kids: true, pick: () => layout.fit() }));
+    const mode0 = state.modes[0] ?? null;
+    const tokenRow = (t, g, depth) => treeRow({ id: t.path, depth,
+      text: label(g && t.path.startsWith(g.key + '.') ? t.path.slice(g.key.length + 1) : t.path),
+      icon: tokenSection(t) === 'color' ? swatch(valueIn(t, mode0)) : h('i', { class: 'lt-dot' }), selected: state.selected === t.path, pick: () => pickToken(t.path) });
+    if (treeOpen.has('root')) for (const [key, title, ts] of secs) {
+      const sid = 's:' + key;
+      rows.push(treeRow({ id: sid, depth: 1, text: title, count: ts.length + (key === 'icon' ? iconsShown().length : 0), icon: SECTION_ICON[key] || SECTION_ICON.other, kids: true, pick: () => focusOn('#tk-sec-' + key, key) }));
+      if (!treeOpen.has(sid)) continue;
+      if (key === 'icon') {
+        for (const i of iconsShown()) rows.push(treeRow({ id: 'icon:' + i.file, depth: 2, text: i.name, icon: h('i', { class: 'lt-dot' }), selected: state.selected === 'icon:' + i.file, pick: () => select('icon:' + i.file, true) }));
+        continue;
+      }
+      const colls = state.collectionsOn ? state.collections.filter((c) => ts.some((t) => (t.collection || 'Tokens') === c.name)) : [];
+      const groupRows = (cts, coll, depth) => {
+        for (const g of groupsOf(key, cts)) {
+          const gid = `g:${key}:${coll}:${g.key}`;
+          rows.push(treeRow({ id: gid, depth, text: groupLabel(g, key), count: g.tokens.length, icon: '<span class="lt-hash">#</span>', kids: true, pick: () => focusOn(`#tk-g-${key}-${slug(coll)}-${slug(g.key)}`, key) }));
+          if (treeOpen.has(gid)) for (const t of g.tokens) rows.push(tokenRow(t, g, depth + 1));
+        }
+      };
+      if (colls.length > 1) {
+        for (const c of colls) {
+          const cid = `c:${key}:${c.name}`, cts = ts.filter((t) => (t.collection || 'Tokens') === c.name);
+          rows.push(treeRow({ id: cid, depth: 2, text: title2(c.name), count: cts.length, icon: h('i', { class: 'tk-kind-dot tk-kind-' + (c.kind || 'none') }), kids: true, pick: () => focusOn(`#tk-col-${key}-${slug(c.name)}`, key) }));
+          if (treeOpen.has(cid)) groupRows(cts, c.name, 3);
+        }
+      } else groupRows(ts, '', 2);
+    }
+    const ds = layout.mode() === 'board' ? designSystemMenu() : null;
+    return { title: 'Tokens', tools: h('div', { class: 'ly-toolrow' }, ds, layout.viewToggle()), el: h('div', { class: 'lt-tree', role: 'tree', 'aria-label': 'Tokens' }, ...rows) };
+  }
+  /** New token and Search live in the bottom toolbar while the page is a board. */
+  function toolbarItems() {
+    if (layout.mode() !== 'board') return [];
+    return [
+      canEdit() ? { label: 'New token', primary: true, icon: TB_NEW, onclick: () => { state.editing = 'new'; paintDetail(true); } } : null,
+      { label: 'Search tokens', key: '/', icon: TB_SEARCH, pressed: state.searchOpen, dot: !!(state.query.trim() || state.filter !== 'all'), onclick: () => toggleSearch() },
+    ].filter(Boolean);
+  }
+
   function paint() {
     if (!alive) return;
     paintHead();
+    paintSearchBar();
     paintMain();
     paintDetail();
     paintTray();
   }
 
   el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && state.searchOpen && e.target.closest('.tk-searchbar')) { e.stopPropagation(); toggleSearch(false); return; }
     if (e.key === 'Escape' && state.selected) { e.stopPropagation(); select(null); }
-    if (e.key === '/' && !e.target.closest('input, textarea')) { e.preventDefault(); head.querySelector('.tk-search')?.focus(); }
+    if (e.key === '/' && !e.target.closest('input, textarea')) { e.preventDefault(); if (layout.mode() === 'board') toggleSearch(true); else head.querySelector('.tk-search')?.focus(); }
   });
 
   return {
@@ -950,6 +1296,9 @@ export function createTokensView(ctx, opts) {
       else if (token) select(token, true);
     },
     refresh,
+    board: layout,
+    layerTree,
+    toolbarItems,
     tokens: () => state.tokens,
     /** Someone else (or another tab) changed the suggestions. */
     async editsChanged() { await loadEdits(); paint(); },

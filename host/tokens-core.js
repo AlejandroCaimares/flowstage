@@ -272,6 +272,8 @@ export function buildModel(files, { format = 'auto', brand = null, brandGroup = 
     for (const mode of modes) {
       const m = resolve(path, mode);
       token.modes[mode] = m.error ? null : m.value;
+      // Which token this one points at in this mode (a dark file can alias a different primitive than the base).
+      if (m.chain?.length) (token.modeAliasOf ||= {})[mode] = m.chain;
       const src = byMode.get(mode)?.get(path)?.source;
       if (src && !token.source.some((s) => s.file === src.file && s.set === src.set)) token.source.push(src);
     }
@@ -575,14 +577,15 @@ export function modeFilesFromDTCG(json) {
 
 /** CSS custom properties: :root for the base, [data-fs-theme="<mode>"] for each mode that differs. */
 export function toCSS(model, { prefix = '' } = {}) {
-  const val = (v) => (isObj(v) ? null : String(v));
+  // Shadows (one object, or a list of layers) become box-shadow lists; other composites (typography, border) have no single CSS value.
+  const val = (v, t) => (t?.type === 'shadow' && (isObj(v) || Array.isArray(v)) ? shadowCss(v) : isObj(v) || (Array.isArray(v) && v.some(isObj)) ? null : String(v));
   const lines = [':root {'];
-  for (const t of model.tokens.values()) if (val(t.value) != null) lines.push(`  ${(t.css || cssName(t.path, prefix))}: ${val(t.value)};`);
+  for (const t of model.tokens.values()) if (val(t.value, t) != null) lines.push(`  ${(t.css || cssName(t.path, prefix))}: ${val(t.value, t)};`);
   lines.push('}');
   for (const mode of model.modes) {
-    const diff = [...model.tokens.values()].filter((t) => t.modes[mode] != null && val(t.modes[mode]) != null && !sameValue(String(t.modes[mode]), String(t.value)));
+    const diff = [...model.tokens.values()].filter((t) => t.modes[mode] != null && val(t.modes[mode], t) != null && !sameValue(JSON.stringify(t.modes[mode]), JSON.stringify(t.value)));
     if (!diff.length) continue;
-    lines.push('', `[data-fs-theme="${mode}"] {`, ...diff.map((t) => `  ${(t.css || cssName(t.path, prefix))}: ${val(t.modes[mode])};`), '}');
+    lines.push('', `[data-fs-theme="${mode}"] {`, ...diff.map((t) => `  ${(t.css || cssName(t.path, prefix))}: ${val(t.modes[mode], t)};`), '}');
   }
   return lines.join('\n') + '\n';
 }
@@ -643,6 +646,7 @@ export function tokenSection(t) {
   if (/(^|\.)(radius|radii|rounded|corner|corners)(\.|$)/.test(p)) return 'radius';
   if (type === 'border' || type === 'strokeStyle' || /(^|\.)(border|stroke)(\.|$)/.test(p)) return 'border';
   if (['duration', 'cubicBezier', 'transition'].includes(type) || /(^|\.)(duration|easing|ease|motion|animation|transition)(\.|$)/.test(p)) return 'motion';
+  if (/(^|\.)(breakpoints?|screens?|viewports?)(\.|$)/.test(p)) return 'other';
   if (type === 'dimension' || /^-?\d*\.?\d+(px|rem|em|%)?$/.test(v.trim()) && /(^|\.)(space|spacing|gap|gutter|inset|padding|margin|size|sizing|width|height)(\.|$)/.test(p)) return 'spacing';
   return 'other';
 }

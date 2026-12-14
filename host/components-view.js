@@ -5,7 +5,11 @@ import { compareHash } from './compare-core.js';
 import { createFrame } from './frame.js';
 import { gridHash } from './grid-core.js';
 import { menu } from './menu.js';
+import { contextMenu } from './context-menu.js';
 import { h } from './util.js';
+import { pageLayout } from './page-layout.js';
+import { pageComments } from './page-comments.js';
+import { COMPONENT, pageTree } from './page-tree.js';
 
 export function createComponentsView(ctx, { pageId }) {
   const catalog = ctx.components;
@@ -20,6 +24,17 @@ export function createComponentsView(ctx, { pageId }) {
   const el = h('div', { class: 'tk-view cp-view', hidden: true },
     h('header', { class: 'tk-head' }, h('div', { class: 'tk-title' }, h('h1', null, 'Components'), status, usageNote), help),
     h('div', { class: 'tk-body' }, nav, main));
+  const layout = pageLayout(ctx, el); // Board | List (the pageBoard tweak)
+  el.querySelector('.tk-head').append(layout.el);
+  const treeOpen = new Set(['root']);
+  pageComments(ctx, el, { view: 'components', pageId }); // the comment cursor works on this page
+  el.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('.cp-card, input, textarea, select, button, a, .fs-menu')) return;
+    e.preventDefault();
+    const items = [{ label: 'Reload components', hint: 'R', run: () => load(true) }];
+    if (data && !data.source && !ctx.static && !ctx.guest) items.push({ sep: true }, { label: 'Add a components gallery route', run: () => void addGalleryTask() });
+    contextMenu({ x: e.clientX, y: e.clientY, label: 'Components page', items });
+  });
 
   let cards = [], selected = null, scheduler, generation = 0, active = false, currentPage;
   let focusId, data, sending = false, usageUnsub = null;
@@ -100,11 +115,35 @@ export function createComponentsView(ctx, { pageId }) {
     actions.querySelector('.fs-menu-cur').textContent = '⋯';
     actions.setAttribute('aria-label', 'Story actions');
     const sync = screen.storyId && !screen.external ? storySyncControls(screen) : null;
+    const external = screen.external ? h('span', { class: 'tk-badge cp-source-chip', title: 'External · Where-used and Figma links are available for project stories' }, 'External') : null;
+    const meta = h('div', { class: 'cp-card-meta' }, usage, external, openFigma, signoff);
     const cardEl = h('article', { class: 'cp-card', 'data-story': screen.id },
-      h('div', { class: 'cp-card-head' }, name, usage, screen.external && h('span', { class: 'tk-badge cp-source-chip', title: 'External · Where-used and Figma links are available for project stories' }, 'External'), openFigma, signoff, actions), body, sync?.el);
+      h('div', { class: 'cp-card-head' },
+        h('div', { class: 'cp-card-title' }, name, actions), meta), body, sync?.el);
     body.append(bridge);
     const card = { el: cardEl, name, usage, bridge, signoff, designLayer, screen, frame: f, pic, frameBox, figmaFig, figmaImg, sync };
     frameBox.addEventListener('pointerdown', () => setSelection(card), true);
+    cardEl.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setSelection(card);
+      const uses = ctx.whereUsed?.storyUses(screen);
+      const n = uses?.screens.length || 0;
+      const copy = async (text, what) => {
+        try { await navigator.clipboard.writeText(text); ctx.toast(`Copied ${what}`, 'info', 1600); } catch { ctx.toast('Could not copy.', 'error'); }
+      };
+      const items = [
+        { label: 'Open preview', hint: '↗', run: () => action('preview', card) },
+        ...(screen.storyId ? [{ label: 'Edit args', run: () => action('args', card) }, { label: 'State grid', run: () => action('grid', card) }] : []),
+        ...(screen.figma ? [{ label: 'Open in Figma', run: () => action('figma', card) }] : []),
+        ...(screen.figmaNodeId ? [{ label: 'Compare with Figma', run: () => action('figma-compare', card) }] : []),
+        ...(data.stories.length > 1 ? [{ label: 'Compare with…', run: () => action('compare', card) }] : []),
+        ...(n ? [{ sep: true }, { label: `Used on ${n} screen${n === 1 ? '' : 's'}`, run: () => openUsage(card) }] : []),
+        { sep: true },
+        { label: 'Copy story name', hint: screen.title, run: () => copy(screen.group ? `${screen.group} / ${screen.title}` : screen.title, 'the story name') },
+      ];
+      contextMenu({ x: e.clientX, y: e.clientY, label: screen.title, items });
+    });
     if (screen.figmaNodeId) void loadFigmaPicture(card);
     paintStorySync(card);
     return card;
@@ -229,7 +268,7 @@ export function createComponentsView(ctx, { pageId }) {
     const uses = ctx.whereUsed?.storyUses(card.screen);
     if (!uses?.screens.length) return;
     const picker = menu({ title: `Screens using ${uses.names.join(', ')}`,
-      items: uses.screens.map((screen) => ({ value: screen.id, label: screen.title })),
+      items: uses.screens.map((screen) => ({ value: screen.id, label: screen.title, group: 'Screens using this component' })),
       onPick: (id) => ctx.go('#/canvas?' + new URLSearchParams({ focus: id })) });
     card.usage.after(picker);
     picker.classList.add('cp-usage-picker');
@@ -356,7 +395,7 @@ export function createComponentsView(ctx, { pageId }) {
     if (!data.stories.length && !sources.length) return paintEmpty();
     nav.hidden = false;
     function renderGroup(parent, title, stories, heading = 'h2') {
-      const group = h('section', { class: 'tk-section' }, h(heading, null, title));
+      const group = h('section', { class: 'tk-section', id: 'cp-' + String(title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') }, h(heading, null, title));
       nav.append(h('button', { class: 'tk-nav-item', onclick: () => group.scrollIntoView({ block: 'start' }) },
         title, h('span', { class: 'tk-count' }, String(stories.length))));
       const entries = stories.map(cardOf);
@@ -440,6 +479,21 @@ export function createComponentsView(ctx, { pageId }) {
       removeEventListener('message', onMessage);
       release();
       ctx.tweaksPanel?.refresh();
+    },
+    board: layout,
+    /** The Layers panel: the groups, and the stories in each. Picking a story selects it (its controls open in Tweaks). */
+    layerTree() {
+      if (!active || !cards.length) return null;
+      const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      const byGroup = new Map();
+      for (const card of cards) {
+        const g = card.screen.group || 'Components';
+        if (!byGroup.has(g)) byGroup.set(g, []);
+        byGroup.get(g).push({ id: card.screen.id, title: card.screen.title, el: card.el, card });
+      }
+      const groups = [...byGroup].map(([g, leaves]) => ({ id: 'g:' + g, title: g, leaves, el: main.querySelector('#cp-' + slug(g)) }));
+      return pageTree(ctx, treeOpen, { title: 'Components', leafIcon: COMPONENT, groups, selectedId: selected?.screen.id,
+        focus: (target, node) => { if (node?.card) setSelection(node.card); layout.focus(target, { maxZoom: 1 }); }, fit: () => layout.fit(), tools: layout.viewToggle() });
     },
     reload() { focusId = selected?.screen.id || focusId; return load(true); },
     onTheme() { scheduler?.reload(cards); },

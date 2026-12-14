@@ -1,5 +1,6 @@
 import { boardChanges, itemVersion, replayBoardChanges } from './board-merge-core.js';
 import { BOARD_FILE, boardHistory, checkBoard } from './board-core.js';
+import { dedupeKindPages } from './pages-core.js';
 
 // The session lasts across view changes. An edit or drag holds the loaded base until
 // it's sent, so the server can reject a stale write even if the watch event arrives first.
@@ -21,6 +22,15 @@ export function createBoardStore(ctx) {
     if (!valid) ctx.toast(data.errs[0], 'error', 6000);
   }
 
+  // One Tokens, Components and Docs page per project: archive extras on load and say so.
+  function tidyKinds() {
+    if (!editable() || !current) return;
+    const { board, archived } = dedupeKindPages(current);
+    if (!archived.length) return;
+    schedule(board);
+    ctx.toast(`Archived ${archived.length} extra design-system page${archived.length > 1 ? 's' : ''}: ${archived.map((p) => p.name).join(', ')}. A project keeps one Tokens, Components and Docs page.`, 'info', 8000);
+  }
+
   async function refresh(initial = false) {
     if (!enabled()) return;
     if (held || dirty || saving || writingVariants) { refreshWanted = true; return; }
@@ -40,6 +50,7 @@ export function createBoardStore(ctx) {
       accept(data, { preserve: !initial });
       history.clear();
       changed('disk');
+      tidyKinds();
     } catch {
       ctx.toast('Could not load the saved board.', 'error');
     }

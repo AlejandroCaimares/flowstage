@@ -151,13 +151,15 @@ test('starter doc names the project and the three pages', () => {
   assert.match(doc, /\*\*Docs\*\*/);
 });
 
-test('adding a Docs page gives it a unique "Docs" name and the docs kind', () => {
+test('adding a Docs page gives the docs kind; the starter board already has one, so it is returned, not duplicated', () => {
   const board = starterBoard();
   const { board: next, page } = addPage(board, 'docs');
-  assert.equal(next.pages.length, 4);
-  assert.deepEqual([page.name, page.kind, page.items], ['Docs 2', 'docs', []]);
-  assert.equal(addPage(next, 'docs').page.name, 'Docs 3');
-  assert.deepEqual(checkBoard(next, []), { errs: [], warns: [] });
+  assert.equal(next, board);
+  assert.deepEqual([page.name, page.kind], ['Docs', 'docs']);
+  const without = { ...board, pages: board.pages.filter((p) => p.kind !== 'docs') };
+  const added = addPage(without, 'docs');
+  assert.deepEqual([added.page.name, added.page.kind, added.page.items], ['Docs', 'docs', []]);
+  assert.deepEqual(checkBoard(added.board, []), { errs: [], warns: [] });
 });
 
 // ---------- docs folder ----------

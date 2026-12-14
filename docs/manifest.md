@@ -554,3 +554,17 @@ When two people change different items, Flowstage keeps both edits. For changes 
 From Projects, choose **New from Figma…**, or run `flowstage figma import <file-url> [--frames ids] [--into dir] [--stack react|html|vue|next]`. For an existing web project, Flowstage adds a board page with the imported screens. You choose the stack for a new project: Flowstage recommends React with Vite and says why (Home preselects it; the CLI asks, or uses it with `--yes` or when not interactive). In an existing app the app decides, and a different `--stack` is refused. Its screens show **Waiting for the agent** until their source tasks are done.
 
 Flowstage maps prototype links to flows and, when variable reads are available, writes a DTCG token file. Each imported screen has `figmaNodeId`, `figmaFile` and `figmaImportTask`. **Compare with Figma** pairs the app screen with its reference render. The token stays with the existing server-side Figma credential store. Without a token, selected frame IDs produce Figma MCP tasks. A file link without frame IDs queues a discovery task first.
+
+## library
+
+Written by Flowstage when a project is made from a design system (Flowstage home → Design systems, then **New project → Design system**). The project holds a copy of the library's `tokens/`, Storybook build and `docs/`, and this link:
+
+```jsonc
+"library": { "id": "429869db22", "source": { "kind": "folder", "ref": "/path/to/design-system" }, "version": "d2184d5ad1", "syncedAt": "2026-12-13T23:05:49.842Z" }
+```
+
+Design systems are listed in `~/.flowstage/design-systems.json` (source kinds `folder`, `git`, `figma`, `storybook`, `design-md`). The Tokens page shows **Connected to <name>** with **Pull updates**: a diff of tokens added, changed and removed. Tokens the project changed are kept and marked **Override**. Pulls only read from the library; nothing is written back. `.flowstage-library/base.json` records the library as of the last sync; commit it.
+
+## designMd
+
+Optional. `"designMd": false` stops Flowstage refreshing `DESIGN.md`; `"designMd": { "file": "design/DESIGN.md" }` moves it. The Tokens page **DESIGN.md** menu has **Export** (token files → file; your Markdown and unknown front matter stay) and **Import** (a diff you accept; changes are written into the token files, new tokens into `tokens/design-md.tokens.json`). Token files stay canonical. While `DESIGN.md` is unedited it is refreshed whenever tokens change; once edited it waits for Import. Maps `colors`, `typography`, `rounded` and `spacing`; colour keys come from the path (`color.surface.default` → `surface-default`), aliases are written as their resolved value, one mode only.

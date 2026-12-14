@@ -11,7 +11,28 @@ function insertPage(board, name, fields, after) {
   return { board: { ...board, pages }, page };
 }
 
+/** Design-system page kinds: a project keeps one of each. */
+export const SINGLE_KINDS = ['tokens', 'components', 'docs'];
+export const hasKind = (board, kind) => board.pages.some((p) => p.kind === kind && !p.archived);
+
+/**
+ * One page per design-system kind. Keeps the first live page of each kind and archives the rest.
+ * Returns the same board when nothing needed fixing, plus the pages it archived so the owner can be told.
+ */
+export function dedupeKindPages(board) {
+  const seen = new Set();
+  const archived = [];
+  const pages = board.pages.map((page) => {
+    if (!SINGLE_KINDS.includes(page.kind) || page.archived) return page;
+    if (!seen.has(page.kind)) { seen.add(page.kind); return page; }
+    archived.push(page);
+    return { ...page, archived: true };
+  });
+  return archived.length ? { board: { ...board, pages }, archived } : { board, archived };
+}
+
 export function addPage(board, kind = 'board') {
+  if (SINGLE_KINDS.includes(kind) && hasKind(board, kind)) return { board, page: board.pages.find((p) => p.kind === kind && !p.archived) };
   const names = new Set(board.pages.map((p) => p.name));
   const base = { tokens: 'Tokens', components: 'Components', docs: 'Docs', code: 'Code' }[kind];
   if (base) {

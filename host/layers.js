@@ -110,6 +110,11 @@ export function createLayers(side, opts) {
     label,
     toggle('locked', LOCK, UNLOCK, item.locked ? 'Unlock' : 'Lock'),
     toggle('hidden', I.eyeOff, I.eye, item.hidden ? 'Show' : 'Hide'));
+    if (opts.context) el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      opts.context(item.id, e.clientX, e.clientY);
+    });
     el.addEventListener('dragstart', (e) => { dragging = { id: item.id, group }; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', item.id); });
     el.addEventListener('dragover', (e) => { if (dragging && dragging.group === group && dragging.id !== item.id) { e.preventDefault(); el.classList.add('drop'); } });
     el.addEventListener('dragleave', () => el.classList.remove('drop'));
@@ -185,13 +190,22 @@ export function createLayers(side, opts) {
     e.stopPropagation();
   });
 
-  const header = h('header', null, h('i', { class: 'ds-ico', html: I.layers }), h('b', null, 'Layers'), h('div', { class: 'grow' }),
+  const title = h('b', null, 'Layers');
+  const header = h('header', null, h('i', { class: 'ds-ico', html: I.layers }), title, h('div', { class: 'grow' }),
     h('button', { class: 'ds-ib', title: 'Close (L)', html: I.close, onclick: () => opts.close() }));
   const empty = h('p', { class: 'ds-empty' }, 'Nothing on this page yet.');
-  side.append(h('div', { class: 'ds-layers' }, opts.pages, header, empty, tree));
+  // A Tokens, Components or Docs page has no board items: it hands over its own tree ({ title, el }) and the panel is named after it.
+  const pageHost = h('div', { class: 'ds-tree ly-tree ly-page', hidden: true });
+  side.append(h('div', { class: 'ds-layers' }, opts.pages, header, empty, tree, pageHost));
 
   function paint() {
     if (renaming) return;
+    const pt = opts.pageTree?.();
+    title.textContent = pt ? pt.title : 'Layers';
+    header.querySelector('.ly-tools')?.remove();
+    if (pt?.tools) { pt.tools.classList.add('ly-tools'); header.insertBefore(pt.tools, header.lastElementChild); }
+    pageHost.hidden = !pt;
+    if (pt) { const keep = pageHost.scrollTop; pageHost.replaceChildren(pt.el); empty.hidden = true; tree.hidden = true; pageHost.scrollTop = keep; return; }
     const top = tree.scrollTop;
     const items = opts.page(opts.model())?.items || [];
     empty.hidden = !!items.length;

@@ -27,6 +27,8 @@ import { createRecorder } from './record.js';
 import { backgroundCss, backgroundTextColor, presentBackground } from './present-background-core.js';
 import { backgroundControl } from './present-background.js';
 import { createPalette, paletteShortcut } from './palette.js';
+import { createDockLayers } from './dock-layers.js';
+import { refreshPageLayouts } from './page-layout.js';
 
 const VIEWS = { prototype: mountPrototype, canvas: mountCanvas, flow: mountFlow, capture: mountCapture, grid: mountGrid, compare: mountCompare, device: mountDevice };
 const $ = (s) => document.querySelector(s);
@@ -113,6 +115,12 @@ function loadPrefs() {
     paletteRecent: saved.paletteRecent,
     canvasLayers: ctx.prefs.canvasLayers ?? saved.canvasLayers,
     canvasPage: ctx.prefs.canvasPage ?? saved.canvasPage,
+    dockMode: ctx.prefs.dockMode ?? saved.dockMode, // left dock: the tab's own panel or Layers (dock-layers.js)
+    pageLayout: ctx.prefs.pageLayout ?? saved.pageLayout, // Tokens / Components / Docs: list, grid or board (page-layout.js)
+    pageZoom: ctx.prefs.pageZoom ?? saved.pageZoom,
+    tokenExamples: ctx.prefs.tokenExamples ?? saved.tokenExamples, // which Tokens sections show their Example (tokens-view.js)
+    pageSnap: ctx.prefs.pageSnap ?? saved.pageSnap, // board frames snap to each other (page-layout.js); false = free placement
+    pageSizes: ctx.prefs.pageSizes ?? saved.pageSizes, // widths of stretched frames on the board, per page kind (page-layout.js)
   };
 }
 function defaultFor(t) {
@@ -140,6 +148,8 @@ ctx.setTweak = (key, value, { quiet } = {}) => {
   const t = (ctx.manifest.tweaks || []).find((x) => x.key === key);
   if (!quiet) tweaks?.refresh();
   if (key === 'brand' && ctx.present) { paintPresentBackground(); bgControl?.paint(); }
+  if (key === 'layersDock') { ctx.dockLayers?.refresh(); return Promise.resolve(); }
+  if (key === 'pageBoard' || key === 'tokenRows') { refreshPageLayouts(); return Promise.resolve(); }
   return ctx.view?.onTweak?.(key, value, t) ?? Promise.resolve();
 };
 
@@ -387,6 +397,8 @@ function mountView(r) {
   ctx.view = VIEWS[r.name](host, ctx, r);
   const side = host.querySelector(':scope > aside.side');
   if (side) $('#dock-left').append(side); // States / Flows float on the left; Tweaks on the right
+  // The "layersDock" tweak previews a Sidebar | Layers switch on the tabs that have a side panel (Canvas has its own Layers).
+  if (side && r.name !== 'canvas') ctx.dockLayers?.attach(side); else ctx.dockLayers?.detach();
   renderTopbar();
 }
 
@@ -438,6 +450,7 @@ const TB_ICONS = {
   hand: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 8.2V3.6a1 1 0 0 1 2 0v3.2"/><path d="M7.2 6.6V2.7a1 1 0 0 1 2 0v4"/><path d="M9.2 6.7V3.6a1 1 0 0 1 2 0v5"/><path d="M11.2 6.8a1 1 0 0 1 2 0v3.1A4.1 4.1 0 0 1 9.1 14H8.4a3.6 3.6 0 0 1-2.9-1.5L3 9.3a1 1 0 0 1 1.6-1.2l.6.7"/></svg>',
   tweaks: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 11.5h2M7.5 11.5h6"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="11.5" r="1.5"/></svg>',
 };
+const PROPS_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><rect x="1.5" y="2.5" width="13" height="11" rx="2.2"/><path d="M9.5 2.5v11M11 5.5h2M11 8h2M11 10.5h1.2"/></svg>';
 /** What is on, as a set: the Cursor is on whenever Design and the comment cursor are off, so it can sit beside an open panel. */
 /** The hand: dragging pans the board and the screens do not react to clicks. Not remembered between visits. */
 function setHand(v) {
@@ -450,7 +463,7 @@ function setHand(v) {
 function toolsOn() {
   const design = !!ctx.design?.isOpen(), pin = !!ctx.comments?.isPinning(), hand = !!ctx.hand;
   const annotation = ctx.view?.annotationToolOn?.();
-  return { sticky: annotation === 'sticky', text: annotation === 'text', shape: annotation === 'shape', connector: annotation === 'connector', cursor: !annotation && !design && !pin && !hand && !ctx.view?.sectionToolOn?.(), section: !!ctx.view?.sectionToolOn?.(), hand, design, comments: !!ctx.comments?.isOpen('people'), agent: !!ctx.comments?.isOpen('agent'), tweaks: tweaksOpen };
+  return { sticky: annotation === 'sticky', text: annotation === 'text', shape: annotation === 'shape', connector: annotation === 'connector', cursor: !annotation && !design && !pin && !hand && !ctx.view?.sectionToolOn?.(), section: !!ctx.view?.sectionToolOn?.(), hand, design, props: !!ctx.view?.propsOpen?.(), comments: !!ctx.comments?.isOpen('people'), agent: !!ctx.comments?.isOpen('agent'), tweaks: tweaksOpen };
 }
 function setTool(id) {
   if (id === 'design' && !ctx.design?.enabled()) return;
@@ -459,9 +472,10 @@ function setTool(id) {
   ctx.view?.setAnnotationTool?.(null);
   if (['cursor', 'section', 'sticky', 'text', 'shape', 'connector'].includes(id)) { setHand(false); ctx.design?.setOpen(false); ctx.comments?.setPinning(false); } // panels stay open
   else if (id === 'hand') { ctx.design?.setOpen(false); ctx.comments?.setPinning(false); setHand(true); }
-  else if (id === 'design') { setHand(false); ctx.design.setOpen(true); }
-  else if (id === 'comments' || id === 'agent') { setHand(false); ctx.design?.setOpen(false); setTweaksOpen(false); ctx.comments.setOpen(true, id === 'agent' ? 'agent' : 'people', true); }
-  else if (id === 'tweaks') { ctx.design?.setOpen(false); setTweaksOpen(true); }
+  else if (id === 'design') { setHand(false); ctx.view?.closeProps?.(); ctx.design.setOpen(true); }
+  else if (id === 'props') { setHand(false); ctx.design?.setOpen(false); setTweaksOpen(false); ctx.comments?.setOpen(false, 'people', false); ctx.view?.toggleProps?.(); }
+  else if (id === 'comments' || id === 'agent') { setHand(false); ctx.view?.closeProps?.(); ctx.design?.setOpen(false); setTweaksOpen(false); ctx.comments.setOpen(true, id === 'agent' ? 'agent' : 'people', true); }
+  else if (id === 'tweaks') { ctx.view?.closeProps?.(); ctx.design?.setOpen(false); setTweaksOpen(true); }
   if (id === 'section') ctx.view?.setSectionTool?.(true);
   if (['sticky', 'text', 'shape', 'connector'].includes(id)) ctx.view?.setAnnotationTool?.(id);
   renderToolbar();
@@ -471,6 +485,7 @@ function toggleTool(id) {
   ctx.view?.setSectionTool?.(false);
   ctx.view?.setAnnotationTool?.(null);
   if (id === 'hand') return setTool(toolsOn().hand ? 'cursor' : 'hand');
+  if (id === 'props') return setTool('props');
   if (id === 'comments' || id === 'agent') {
     ctx.design?.setOpen(false); setTweaksOpen(false);
     ctx.comments.toggle(id === 'agent' ? 'agent' : 'people'); // normal cursor → comment cursor → closed
@@ -497,12 +512,13 @@ function renderToolbar() {
   const items = [
     tool('cursor', 'Cursor', 'V', TB_ICONS.cursor),
     tool('hand', 'Hand', 'H', TB_ICONS.hand),
+    ctx.view?.propsSupported?.() ? tool('props', 'Properties', 'I', PROPS_ICON) : null,
     editableBoard ? tool('section', 'Draw section', '', SECTION_ICON) : null,
     editableBoard ? tool('sticky', 'Sticky note', 'N', STICKY_ICON) : null,
     editableBoard ? tool('text', 'Board text', '', TEXT_ICON) : null,
     editableBoard ? tool('shape', 'Shape', 'O', SHAPE_ICON) : null,
     editableBoard ? tool('connector', 'Connector', 'X', CONNECTOR_ICON) : null,
-    ctx.design?.enabled() ? tool('design', 'Design', 'D', ctx.design.icon, nDesign, `${nDesign} design ${nDesign === 1 ? 'change' : 'changes'} not in your code yet`) : null,
+    ctx.design?.enabled() && ctx.view?.designTool?.() !== false ? tool('design', 'Design', 'D', ctx.design.icon, nDesign, `${nDesign} design ${nDesign === 1 ? 'change' : 'changes'} not in your code yet`) : null,
     ctx.comments ? tool('comments', 'Comments', 'C', ctx.comments.icon, nComments, `${nComments} open ${nComments === 1 ? 'comment' : 'comments'}`) : null,
     ctx.comments && !ctx.static ? tool('agent', 'Ask agent', 'A', ctx.comments.agentIcon, nAgent, `${nAgent} open ${nAgent === 1 ? 'task' : 'tasks'} for the agent`) : null,
     hasTweaks() ? tool('tweaks', 'Tweaks', 'T', TB_ICONS.tweaks) : null,
@@ -511,8 +527,10 @@ function renderToolbar() {
   ].filter(Boolean);
   // Cursor + a lone eye is not a toolbar.
   if (items.length < 3) return;
-  const tools = editableBoard ? 7 : 2;
-  bar.append(...items.slice(0, tools), h('span', { class: 'tb-sep' }), ...items.slice(tools));
+  const tools = (editableBoard ? 7 : 2) + (ctx.view?.propsSupported?.() ? 1 : 0);
+  const extras = (ctx.view?.toolbarItems?.() || []).map((x) => h('button', { class: 'tb-btn' + (x.primary ? ' tb-primary' : '') + (x.pressed ? ' on' : ''), 'aria-pressed': String(!!x.pressed), 'aria-label': x.key ? `${x.label} (${x.key})` : x.label, 'data-tb': x.label, 'data-tbk': x.key || '', onclick: x.onclick,
+    html: `${x.icon}${x.dot ? '<span class="tb-dot"></span>' : ''}` }));
+  bar.append(...items.slice(0, tools), ...extras, h('span', { class: 'tb-sep' }), ...items.slice(tools));
 }
 
 /** The logo sits centered over the stage; when panels and avatars crowd the header it slides into the free gap, then drops its name, then hides. */
@@ -549,7 +567,7 @@ function notesOnly(a, b) {
 function updateDock() {
   const left = $('#dock-left > .side');
   const designing = !!ctx.design?.isOpen();
-  document.documentElement.style.setProperty('--dock-w', tweaksOpen || ctx.comments?.isOpen() || designing ? '352px' : '0px');
+  document.documentElement.style.setProperty('--dock-w', tweaksOpen || ctx.comments?.isOpen() || designing || ctx.view?.propsOpen?.() ? '352px' : '0px');
   // Designing, the Layers panel takes the left (States / Flows step aside).
   document.documentElement.style.setProperty('--dock-l', designing || (left && !left.classList.contains('gone')) ? (designing ? '292px' : '352px') : '0px');
 }
@@ -634,6 +652,7 @@ async function boot() {
   if (await welcomeOnce()) return;
   if (!(await loadManifest())) return;
   ctx.board = createBoardStore(ctx);
+  ctx.dockLayers = createDockLayers(ctx);
   await ctx.board.refresh(true);
   ctx.whereUsed = createWhereUsed(ctx);
   // A design system has no screens to show on Prototype: open on its pages instead.
@@ -738,6 +757,7 @@ async function boot() {
     else if ((e.key === 'c' || e.key === 'C') && e.shiftKey) ctx.comments.toggleHidden();
     else if (e.key === 'c' || e.key === 'C') toggleTool('comments');
     else if ((e.key === 'd' || e.key === 'D') && ctx.design?.enabled() && route().name !== 'capture') toggleTool('design');
+    else if ((e.key === 'i' || e.key === 'I') && ctx.view?.propsSupported?.()) toggleTool('props');
     else if (e.key === 'r' || e.key === 'R') ctx.view?.reload?.();
     else if (e.key === '1') ctx.go('#/prototype');
     else if (e.key === '2') ctx.go('#/canvas');

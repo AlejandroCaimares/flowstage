@@ -18,12 +18,12 @@ export function menu({ items, value, onPick, title, class: cls = '', align = 'le
     const opts = [];
     let lastGroup, sawAction = false;
     for (const it of items) {
-      if (it.action && !sawAction) { sawAction = true; list.append(h('div', { class: 'fs-menu-sep' })); }
+      if (it.action && !sawAction) { sawAction = true; if (list.childElementCount) list.append(h('div', { class: 'fs-menu-sep' })); }
       else if (!it.action && it.group && it.group !== lastGroup) list.append(h('div', { class: 'fs-menu-group' }, it.group));
       if (!it.action) lastGroup = it.group;
       const picked = !it.action && it.value === value;
       const row = h('div', { class: 'fs-menu-opt' + (picked ? ' on' : '') + (it.action ? ' act' : ''), role: 'option', 'aria-selected': String(picked), 'data-i': String(opts.length) },
-        h('span', { class: 'fs-menu-tick' }, picked ? '✓' : ''),
+        it.action ? null : h('span', { class: 'fs-menu-tick' }, picked ? '✓' : ''),
         h('span', { class: 'fs-menu-lab' }, it.label),
         it.detail ? h('span', { class: 'fs-menu-det' }, it.detail) : null);
       row.addEventListener('pointermove', () => hot(opts.indexOf(row)));

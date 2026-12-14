@@ -294,10 +294,13 @@ export function mountPrototype(root, ctx, route) {
     side.classList.toggle('gone', collapsed && !recording);
     if (recording) return paintRecorder();
     if (collapsed) return;
-    side.append(h('div', { class: 'side-head' }, h('b', null, 'States'),
-      h('div', { class: 'grow' }),
-      ctx.static || ctx.guest ? null : h('button', { class: 'btn rec', title: 'Click through the prototype; each tap becomes a flow step', onclick: startRec }, h('i'), 'Record'),
-      h('button', { class: 'btn icon ghost', title: 'Close (S)', onclick: () => setCollapsed(true), html: '&times;' })));
+    // With the Sidebar | Layers tabs on (dock-layers.js) the tab already says States and holds the close button,
+    // so this row is just a full-width Record button.
+    const tabbed = !!ctx.dockLayers?.enabled();
+    side.append(h('div', { class: 'side-head' + (tabbed ? ' tabbed' : '') }, tabbed ? null : h('b', null, 'States'),
+      tabbed ? null : h('div', { class: 'grow' }),
+      ctx.static || ctx.guest ? null : h('button', { class: 'btn rec' + (tabbed ? ' wide' : ''), title: 'Click through the prototype; each tap becomes a flow step', onclick: startRec }, h('i'), tabbed ? 'Record a state' : 'Record'),
+      tabbed ? null : h('button', { class: 'btn icon ghost', title: 'Close (S)', onclick: () => setCollapsed(true), html: '&times;' })));
     if (!screens.length) {
       side.append(h('p', { class: 'empty' }, 'No screens yet. Add "screens" to flowstage.json: each one is a state of the app the URL can open.'));
       return;
@@ -508,5 +511,6 @@ export function mountPrototype(root, ctx, route) {
     },
     sidebar: () => ({ name: 'States', open: !collapsed }),
     toggleSidebar: () => setCollapsed(!collapsed),
+    repaintSidebar: () => paintSide(),
   };
 }

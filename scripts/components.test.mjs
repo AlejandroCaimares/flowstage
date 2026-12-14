@@ -164,10 +164,11 @@ test('static storybook files must resolve inside the configured folder', async (
   assert.equal(await storybookFile(root, 'outside.html'), null);
 });
 
-test('component pages use their own kind and unique names', () => {
+test('component pages use their own kind; a project keeps one, so a second add returns it', () => {
   const first = addPage({ pages: [] }, 'components');
   const second = addPage(first.board, 'components');
   assert.equal(first.page.kind, 'components');
-  assert.equal(second.page.name, 'Components 2');
-  assert.notEqual(first.page.id, second.page.id);
+  assert.equal(first.page.name, 'Components');
+  assert.equal(second.page.id, first.page.id);
+  assert.equal(second.board, first.board);
 });

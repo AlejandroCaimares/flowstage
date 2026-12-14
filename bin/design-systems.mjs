@@ -1,0 +1,236 @@
+// Design systems on this computer, kept in ~/.flowstage/design-systems.json (FLOWSTAGE_HOME moves it), like projects.json.
+// A project connects by COPYING tokens/, the Storybook build and docs/ and keeping a link ("library" in flowstage.json),
+// so it can pull updates later. Pull-only: nothing here writes back to the library. Zero dependencies.
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { homeDir, MANIFEST, untilde } from './projects.mjs';
+import { projectTokens } from './tokens.mjs';
+import { dtcgLeaves, diffLibrary, mergeDtcg, signatures } from '../host/library-core.js';
+
+export const SOURCE_KINDS = ['folder', 'git', 'figma', 'storybook', 'design-md'];
+const file = () => path.join(homeDir(), 'design-systems.json');
+const cacheDir = (id) => path.join(homeDir(), 'design-systems', id);
+export const BASE_FILE = '.flowstage-library/base.json';
+const COPY_DIRS = ['tokens', 'docs'];
+
+const empty = () => ({ version: 1, systems: [] });
+export async function readSystems() {
+  try { const o = JSON.parse(await fsp.readFile(file(), 'utf8')); return { ...empty(), ...o, systems: o.systems || [] }; } catch { return empty(); }
+}
+let queue = Promise.resolve();
+export function updateSystems(fn) {
+  const run = queue.then(async () => {
+    const list = await readSystems();
+    const out = (await fn(list)) ?? list;
+    await fsp.mkdir(homeDir(), { recursive: true });
+    const tmp = `${file()}.${process.pid}.${Date.now()}.tmp`;
+    await fsp.writeFile(tmp, JSON.stringify(out, null, 2) + '\n');
+    await fsp.rename(tmp, file());
+    return out;
+  });
+  queue = run.catch(() => {});
+  return run;
+}
+
+const sha = (buf) => crypto.createHash('sha1').update(buf).digest('hex');
+function walk(dir, base = dir) {
+  const out = [];
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...walk(full, base));
+    else if (e.isFile()) out.push(path.relative(base, full).split(path.sep).join('/'));
+  }
+  return out.sort();
+}
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+
+/** Where the library's files are on disk: the folder itself, or a Git clone kept under ~/.flowstage. Null for sources with no files. */
+export function sourceDir(system, { fetch = false } = {}) {
+  const { kind, ref } = system.source;
+  if (kind === 'folder') return untilde(ref);
+  if (kind === 'git') {
+    const dir = cacheDir(system.id);
+    if (!fs.existsSync(path.join(dir, '.git'))) {
+      fs.mkdirSync(path.dirname(dir), { recursive: true });
+      execFileSync('git', ['clone', '--depth', '1', '--', ref, dir], { stdio: 'pipe', timeout: 120000 });
+    } else if (fetch) {
+      execFileSync('git', ['-C', dir, 'pull', '--ff-only'], { stdio: 'pipe', timeout: 120000 });
+    }
+    return dir;
+  }
+  return null;
+}
+
+/** Which Storybook folder the library ships (relative), if it is a local one. */
+function storybookOf(dir) {
+  const m = readJson(path.join(dir, MANIFEST));
+  const s = m?.components?.storybook;
+  const rel = typeof s === 'string' && !/^https?:/.test(s) ? s : 'storybook-static/';
+  return fs.existsSync(path.join(dir, rel)) ? rel.replace(/\/?$/, '/') : null;
+}
+
+/** A short fingerprint of what a project would copy. */
+export function versionOf(dir) {
+  const h = crypto.createHash('sha1');
+  const sb = storybookOf(dir);
+  for (const d of [...COPY_DIRS, ...(sb ? [sb.replace(/\/$/, '')] : [])]) {
+    const root = path.join(dir, d);
+    if (!fs.existsSync(root)) continue;
+    for (const f of walk(root)) { h.update(d + '/' + f + '\0'); h.update(d === sb?.replace(/\/$/, '') ? String(fs.statSync(path.join(root, f)).size) : fs.readFileSync(path.join(root, f))); }
+  }
+  return h.digest('hex').slice(0, 10);
+}
+
+/** Add a design system to the list. A folder or Git source is read now so its version is known. */
+export async function addSystem({ name, kind, ref }) {
+  if (!SOURCE_KINDS.includes(kind)) throw new Error(`Source must be one of ${SOURCE_KINDS.join(', ')}.`);
+  ref = String(ref || '').trim();
+  if (!ref) throw new Error('Say where the design system is.');
+  if (kind === 'folder') {
+    ref = untilde(ref);
+    if (!fs.statSync(ref, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`${ref} is not a folder.`);
+  } else if (kind === 'design-md') {
+    ref = /^https?:/.test(ref) ? ref : untilde(ref);
+    if (!/^https?:/.test(ref) && !fs.existsSync(ref)) throw new Error(`${ref} does not exist.`);
+  } else if (['figma', 'storybook'].includes(kind) || kind === 'git') {
+    if (!/^(https?:|git@|ssh:)/.test(ref)) throw new Error(`A ${kind} source needs a URL.`);
+    if (kind === 'figma' && !/figma\.com\//.test(ref)) throw new Error('That is not a Figma file URL.');
+  }
+  const id = crypto.createHash('sha1').update(kind + ref).digest('hex').slice(0, 10);
+  const system = { id, name: '', source: { kind, ref }, version: null, added: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  let dir = null;
+  try { dir = sourceDir(system); } catch (e) { throw new Error(`Could not read the Git repository: ${String(e.stderr || e.message).split('\n')[0]}`); }
+  if (dir) {
+    system.version = versionOf(dir);
+    system.name = readJson(path.join(dir, MANIFEST))?.name || '';
+  }
+  system.name = String(name || '').trim() || system.name || (kind === 'folder' || kind === 'design-md' ? path.basename(ref).replace(/\.md$/i, '') : new URL(ref.startsWith('git@') ? 'https://x/' : ref).pathname.split('/').filter(Boolean).pop()?.replace(/\.git$/, '') || 'Design system');
+  let out;
+  await updateSystems((list) => {
+    const at = list.systems.findIndex((s) => s.id === id);
+    if (at >= 0) { list.systems[at] = { ...list.systems[at], ...system, name: system.name, added: list.systems[at].added }; out = list.systems[at]; }
+    else { list.systems.push(system); out = system; }
+    return list;
+  });
+  return out;
+}
+
+export async function removeSystem(id) {
+  let gone = null;
+  await updateSystems((list) => { gone = list.systems.find((s) => s.id === id) || null; list.systems = list.systems.filter((s) => s.id !== id); return list; });
+  return gone;
+}
+
+const copyFile = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); };
+function copyTree(from, to) { for (const f of walk(from)) copyFile(path.join(from, f), path.join(to, f)); }
+
+const tokenMap = (dir) => signatures([...projectTokens(dir, readJson(path.join(dir, MANIFEST)) || {}).tokens.values()]);
+const baseOf = (project) => readJson(path.join(project, BASE_FILE)) || { tokens: {}, files: {} };
+function fileHashes(dir) {
+  const out = {};
+  for (const d of COPY_DIRS) if (fs.existsSync(path.join(dir, d))) for (const f of walk(path.join(dir, d))) out[`${d}/${f}`] = sha(fs.readFileSync(path.join(dir, d, f)));
+  return out;
+}
+function writeBase(project, tokens, files) {
+  const f = path.join(project, BASE_FILE);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, JSON.stringify({ tokens: Object.fromEntries(tokens), files }, null, 2) + '\n');
+}
+function writeManifest(project, patch) {
+  const f = path.join(project, MANIFEST);
+  const m = readJson(f) || {};
+  fs.writeFileSync(f, JSON.stringify(patch(m), null, 2) + '\n');
+}
+
+/**
+ * Connect a project to a design system: copy its tokens/, docs/ and Storybook build in (never over a file the project
+ * already has), carry over the token and theme settings the project lacks, and record the link in flowstage.json.
+ */
+export async function connectProject(project, system) {
+  const src = sourceDir(system, { fetch: true });
+  const copied = [];
+  const manifestPatch = {};
+  if (src) {
+    for (const d of COPY_DIRS) {
+      const from = path.join(src, d);
+      if (!fs.existsSync(from)) continue;
+      for (const f of walk(from)) {
+        const to = path.join(project, d, f);
+        if (fs.existsSync(to)) continue;
+        copyFile(path.join(from, f), to);
+        copied.push(`${d}/${f}`);
+      }
+    }
+    const sb = storybookOf(src);
+    if (sb) { copyTree(path.join(src, sb), path.join(project, sb)); copied.push(sb); }
+    const sm = readJson(path.join(src, MANIFEST)) || {};
+    for (const key of ['tokens', 'themes']) if (sm[key]) manifestPatch[key] = sm[key];
+    if (sb) manifestPatch.components = { storybook: sb };
+    writeBase(project, tokenMap(src), fileHashes(src));
+  } else if (system.source.kind === 'storybook') manifestPatch.components = { storybook: system.source.ref };
+  else if (system.source.kind === 'figma') manifestPatch.figma = { file: system.source.ref };
+  else if (system.source.kind === 'design-md') {
+    const ref = system.source.ref;
+    const text = /^https?:/.test(ref) ? null : fs.readFileSync(ref, 'utf8');
+    if (text != null) { fs.mkdirSync(path.join(project, 'docs'), { recursive: true }); fs.writeFileSync(path.join(project, 'docs', 'DESIGN.md'), text); copied.push('docs/DESIGN.md'); }
+  }
+  const syncedAt = new Date().toISOString();
+  writeManifest(project, (m) => {
+    for (const [k, v] of Object.entries(manifestPatch)) if (m[k] === undefined || (k === 'components' && !m.components?.storybook)) m[k] = k === 'components' ? { ...m.components, ...v } : v;
+    return { ...m, library: { id: system.id, source: system.source, version: system.version, syncedAt } };
+  });
+  return { copied, library: { id: system.id, source: system.source, version: system.version, syncedAt } };
+}
+
+/** What a pull would change: tokens added, changed, removed, and the ones the project overrides. */
+export async function libraryDiff(project) {
+  const link = readJson(path.join(project, MANIFEST))?.library;
+  if (!link) return { connected: false };
+  const system = (await readSystems()).systems.find((s) => s.id === link.id);
+  if (!system) return { connected: true, link, missing: 'This design system is no longer in your list.' };
+  let src;
+  try { src = sourceDir(system, { fetch: true }); } catch (e) { return { connected: true, link, system, error: `Could not update the design system: ${String(e.stderr || e.message).split('\n')[0]}` }; }
+  if (!src || !fs.existsSync(src)) return { connected: true, link, system, error: src ? `${src} is gone.` : 'This kind of design system has no files to pull. Use its own import button.' };
+  const base = new Map(Object.entries(baseOf(project).tokens));
+  const next = tokenMap(src), local = tokenMap(project);
+  const diff = diffLibrary(base, next, local);
+  const version = versionOf(src);
+  return { connected: true, link, system, version, upToDate: diff.empty && version === link.version, diff, src };
+}
+
+/** Apply a pull. Overridden tokens and edited files stay as they are. */
+export async function pullLibrary(project) {
+  const r = await libraryDiff(project);
+  if (!r.diff) return r;
+  const keep = new Set(r.diff.overrides);
+  const base = baseOf(project);
+  const skipped = [];
+  let touched = 0;
+  const copyIfUntouched = (rel, from, to) => {
+    const local = fs.existsSync(to) ? sha(fs.readFileSync(to)) : null;
+    if (local === null || local === base.files[rel]) { if (local !== sha(fs.readFileSync(from))) { copyFile(from, to); touched++; } }
+    else if (local !== sha(fs.readFileSync(from))) skipped.push(rel);
+  };
+  for (const d of COPY_DIRS) {
+    if (!fs.existsSync(path.join(r.src, d))) continue;
+    for (const f of walk(path.join(r.src, d))) {
+      const rel = `${d}/${f}`, from = path.join(r.src, rel), to = path.join(project, rel);
+      const lib = f.endsWith('.json') ? readJson(from) : null;
+      if (lib && dtcgLeaves(lib).length && fs.existsSync(to) && readJson(to)) {
+        const merged = mergeDtcg(readJson(to), lib, keep);
+        if (merged.touched) { fs.writeFileSync(to, JSON.stringify(merged.json, null, 2) + '\n'); touched += merged.touched; }
+      } else copyIfUntouched(rel, from, to);
+    }
+  }
+  const sb = storybookOf(r.src);
+  if (sb) copyTree(path.join(r.src, sb), path.join(project, sb));
+  writeBase(project, tokenMap(r.src), fileHashes(r.src));
+  const syncedAt = new Date().toISOString();
+  writeManifest(project, (m) => ({ ...m, library: { ...m.library, version: r.version, syncedAt } }));
+  await updateSystems((list) => { const s = list.systems.find((x) => x.id === r.system.id); if (s && s.version !== r.version) { s.version = r.version; s.updatedAt = syncedAt; } return list; });
+  return { ok: true, touched, skipped, diff: r.diff, version: r.version, syncedAt };
+}

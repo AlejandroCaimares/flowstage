@@ -38,7 +38,7 @@ async function api(path, body) {
   return o;
 }
 async function refresh() {
-  try { S = await api('state'); loaded = true; } catch { /* home is restarting */ }
+  try { S = await api('state'); loaded = true; dialogState.systems = (await api('design-systems')).systems; } catch { /* home is restarting */ }
   paint();
 }
 
@@ -163,6 +163,7 @@ function sidebar() {
       ${a('recent', I.clock, 'Recent', n.recent)}${a('running', I.play, 'Running', n.running)}${a('hosted', I.wifi, 'Hosted', n.hosted)}
       ${a('tasks', I.bot, 'Agent tasks', n.tasks)}${n.attention ? a('attention', I.warn, 'Needs attention', n.attention, 'alert') : ''}
     </nav>
+    <nav class="nav"><a class="${route().name === 'systems' ? 'on' : ''}" data-go="#/systems">${I.grid}Design systems<span class="n">${(dialogState.systems || []).length || ''}</span></a></nav>
     <h4 class="fh">On this ${S.home.platform === 'darwin' ? 'Mac' : 'computer'}<button data-go="#/newfolder" title="New folder">${I.plus}</button></h4>
     <nav class="nav tree">${S.locations.map((l) => tree(l)).join('')}
       <a class="addloc" data-go="#/addloc" title="Watch another folder for projects">${I.plus}<span>Add a location…</span></a>
@@ -363,8 +364,24 @@ async function paintDialog() {
         <label class="field"><span>Name</span><input type="text" id="i-name" value="My prototype" autofocus></label>
         <label class="field"><span>Inside</span><select id="i-parent">${S.folders.map((f) => `<option value="${esc(f.path)}" ${f.path === parent ? 'selected' : ''}>${esc(f.display)}</option>`).join('')}</select></label>
         <div class="field"><span>Start from</span><div class="seg2"><button class="btn on" data-stack="html">HTML · no build</button><button class="btn" data-stack="react">React · Vite</button></div></div>
+        <label class="field"><span>Design system <em class="muted">(optional)</em></span><select id="i-ds"><option value="">None</option>${(dialogState.systems || []).map((d) => `<option value="${esc(d.id)}">${esc(d.name)} · ${esc(d.source.kind)}</option>`).join('')}</select></label>
+        <div class="muted" style="font-size:12px;margin-top:-4px">Copies its tokens, Storybook and docs into the project and keeps a link, so you can pull updates later.</div>
         <div class="err" id="i-err"></div>
         <div class="acts"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" data-act="init">Create project</button></div>`);
+      return;
+    }
+    case 'systems': {
+      const list = dialogState.systems || [];
+      const KIND = { folder: 'Folder', git: 'Git URL', figma: 'Figma file', storybook: 'Storybook URL', 'design-md': 'DESIGN.md' };
+      el.innerHTML = dlg(`<h3><span class="icon-badge acc">${I.grid}</span>Design systems</h3>
+        <p class="muted">Kept on this computer, like your projects. Connect one when you make a new project: its tokens, Storybook and docs are copied in, and the project can pull updates later.</p>
+        <div class="found mlist">${list.length ? list.map((d) => `<div class="mrow" style="display:flex;gap:10px;align-items:center;padding:8px 12px"><b>${esc(d.name)}</b><span class="muted" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(KIND[d.source.kind])} · ${esc(String(d.source.ref).replace(/^\/Users\/[^/]+/, '~'))}${d.version ? ' · v' + esc(d.version) : ''}</span><span class="n"><button class="btn ghost" data-act="dsremove" data-id="${esc(d.id)}">Remove</button></span></div>`).join('') : '<div class="muted" style="padding:10px 12px">None yet.</div>'}</div>
+        <h4 style="margin:14px 0 6px">Add a design system</h4>
+        <label class="field"><span>From</span><select id="ds-kind">${Object.entries(KIND).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+        <label class="field"><span>Where</span><input type="text" id="ds-ref" placeholder="Folder path, or a URL"><button class="btn" data-act="dspick" type="button">Choose folder…</button></label>
+        <label class="field"><span>Name <em class="muted">(optional)</em></span><input type="text" id="ds-name"></label>
+        <div class="err" id="ds-err"></div>
+        <div class="acts"><button class="btn ghost" data-close>Close</button><button class="btn primary" data-act="dsadd">Add</button></div>`, true);
       return;
     }
     case 'newfolder': {
@@ -708,10 +725,19 @@ async function act(a, el) {
       try { const o = await api('folders', { parent: $('#f-parent').value, name: $('#f-name').value }); store.set('filter', 'folder:' + o.path); toast('Folder created'); await refresh(); return close(); }
       catch (e) { return errIn('#f-err', e); }
     }
+    case 'dspick': { try { const { path } = await api('pick-folder', { prompt: 'Pick the design system folder' }); if (path) { $('#ds-ref').value = path; $('#ds-kind').value = 'folder'; } } catch (e) { toast(e.message, true); } return; }
+    case 'dsadd': {
+      try { const o = await api('design-systems', { kind: $('#ds-kind').value, ref: $('#ds-ref').value, name: $('#ds-name').value }); toast(`Added ${o.system.name}`); dialogState.systems = (await api('design-systems')).systems; await refresh(); return paintDialog(); }
+      catch (e) { return errIn('#ds-err', e); }
+    }
+    case 'dsremove': {
+      try { await api('design-systems/remove', { id: el.dataset.id }); dialogState.systems = (await api('design-systems')).systems; toast('Removed from the list. Projects that copied it keep their files.'); await refresh(); return paintDialog(); }
+      catch (e) { return toast(e.message, true); }
+    }
     case 'init': {
       const stack = $('.seg2 .on')?.dataset.stack || 'html';
       el.disabled = true;
-      try { const o = await api('init', { parent: $('#i-parent').value, name: $('#i-name').value, stack }); await refresh(); return go(`#/open/${o.id}`); }
+      try { const o = await api('init', { parent: $('#i-parent').value, name: $('#i-name').value, stack, designSystem: $('#i-ds')?.value || undefined }); await refresh(); return go(`#/open/${o.id}`); }
       catch (e) { el.disabled = false; return errIn('#i-err', e); }
     }
     case 'importfigma': {
@@ -840,4 +866,4 @@ await refresh();
 }
 paintDialog();
 // Status comes from the projects' own files: poll it (cheap), but not while a form is being filled in.
-setInterval(() => { const r = route().name; if (!['init', 'newfolder', 'move', 'addloc'].includes(r) && !document.hidden) refresh(); }, 3000);
+setInterval(() => { const r = route().name; if (!['init', 'newfolder', 'move', 'addloc', 'systems'].includes(r) && !document.hidden) refresh(); }, 3000);
