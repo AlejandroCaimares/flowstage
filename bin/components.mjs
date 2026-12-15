@@ -123,12 +123,17 @@ export function createComponents({ dir, getManifest, freePort, log, noApp, shell
     }
   }
   async function read(includeExternal) {
-    const own = await readOwn();
+    let own = await readOwn();
+    const config = getManifest().components;
+    if (config?.gallery && config.storybook && !checkComponentsConfig(config).length) {
+      const gallery = withoutCollisions(galleryStories(config),getManifest());
+      own = { source:'gallery', ...(own.base && {base:own.base}), stories:[...gallery,...(own.stories || [])], ...(own.error && {ownError:own.error}) };
+    }
     if (!includeExternal || !getManifest().components?.sources?.length) return own;
     const sources = await external.list();
     const stories = withoutCollisions([...(own.stories || []), ...sources.flatMap((source) => source.stories || [])], getManifest());
     return { source: own.source || (stories.length ? 'storybook' : null), base: own.base, stories,
-      ...(own.error && { ownError: own.error }), sources: sources.map(({ stories, ...source }) => source) };
+      ...((own.error || own.ownError) && { ownError: own.error || own.ownError }), sources: sources.map(({ stories, ...source }) => source) };
   }
   function catalog({ refresh = false, includeExternal = true } = {}) {
     // Captures for many cards share one index read. Opening the Components page explicitly rechecks it.
@@ -205,6 +210,17 @@ async function readScreen(cdp, url, env, device) {
 
 export async function componentsCmd(args, { c, readManifest, startServer, launchChrome, findChrome, connect, firstPage }) {
   const dir = path.resolve(args._[1] || '.');
+  if (args.discover) {
+    const { discover, writeGallery } = await import('./discovery.mjs');
+    const report = await discover(dir);
+    if (args.write) {
+      const result = await writeGallery(dir, report);
+      console.log(args.json ? JSON.stringify(result,null,2) : 'Created flowstage-gallery.html with ' + result.previews.length + ' previews. Skipped ' + result.skipped.length + ' requiring fixtures.');
+      return;
+    }
+    console.log(args.json ? JSON.stringify(report, null, 2) : report.results.map(r => r.name + '  ' + r.file).join('\n') || 'No JSX or TSX candidates found.');
+    return;
+  }
   const manifest = await readManifest(dir);
   const canvas = manifest.canvas?.render === 'app';
   const screens = manifest.screens || [];

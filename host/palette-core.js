@@ -96,6 +96,7 @@ export function paletteResults(items, query, recent = []) {
       const label = match(indexText(item.label), letters);
       const detail = item.detail ? match(indexText(item.detail), letters) : null;
       const best = label && (!detail || compare(label, detail) <= 0) ? label : detail;
+      if (!best && item.body?.includes(query.trim().toLowerCase())) ranked.push({item,prefix:false,score:-100});
       if (best) ranked.push({ item, ...best, labelRanges: label?.ranges, detailRanges: detail?.ranges });
     }
     ranked.sort(compare);

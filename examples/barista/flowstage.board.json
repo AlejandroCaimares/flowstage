@@ -23,6 +23,24 @@
         {"id":"s-kiosk-item","type":"screen","x":974,"y":2623,"screen":"kiosk-item","parent":"sec-3"},
         {"id":"s-soldout","type":"screen","x":1888,"y":2623,"screen":"soldout","parent":"sec-3"}
       ]
+    },
+    {
+      "id": "page-code",
+      "name": "Code",
+      "kind": "code",
+      "items": []
+    },
+    {
+      "id": "page-tokens",
+      "name": "Tokens",
+      "kind": "tokens",
+      "items": []
+    },
+    {
+      "id": "page-components",
+      "name": "Components",
+      "kind": "components",
+      "items": []
     }
   ]
 }

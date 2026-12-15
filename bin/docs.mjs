@@ -58,3 +58,38 @@ export async function docsPayload(dir) {
   }
   return { docs, problems };
 }
+
+// Serialize local editor saves so two tabs cannot both commit the same revision.
+let pending = Promise.resolve();
+export function saveGuide(dir, { path: relative, original, markdown }) {
+  const run = pending.then(async () => {
+    if ((original !== null && typeof original !== 'string') || typeof markdown !== 'string' || Buffer.byteLength(markdown)>MAX_BYTES) throw new Error('Expected a Markdown document up to 1 MB.');
+    const project = await fs.realpath(dir);
+    if (original===null) {
+      if (typeof relative!=='string' || !/^[a-zA-Z0-9][\w-]{0,99}\.md$/.test(relative)) throw new Error('Use a filename like button-guide.md');
+      await fs.mkdir(path.join(project,DOCS_FOLDER),{recursive:true});
+    }
+    const root = await fs.realpath(path.join(project,DOCS_FOLDER));
+    if (!within(project,root)) throw new Error('Invalid documentation folder.');
+    if (original===null) {
+      if ((await walk(root)).length>=MAX_FILES) throw new Error('Guide limit reached.');
+      return fs.writeFile(path.join(root,relative),markdown,{flag:'wx'}).catch(error=>{
+        if (error.code==='EEXIST') throw new Error('A guide already uses that name.');
+        throw error;
+      });
+    }
+    const entry = (await walk(root)).find(e=>e.path===relative);
+    if (!entry) throw new Error('Document unavailable. Refresh Docs.');
+    const file = entry.file;
+    const temp = file+'.'+crypto.randomUUID()+'.tmp';
+    const stat = await fs.stat(file);
+    if (stat.size>MAX_BYTES) throw new Error('Document exceeds 1 MB.');
+    try {
+      await fs.writeFile(temp,markdown,{flag:'wx',mode:stat.mode});
+      if (await fs.readFile(file,'utf8') !== original) throw new Error('This file changed on disk. Copy your edits and refresh before saving.');
+      await fs.rename(temp,file);
+    } finally { await fs.rm(temp,{force:true}); }
+  });
+  pending = run.catch(()=>{});
+  return run;
+}

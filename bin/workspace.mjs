@@ -19,15 +19,22 @@ import { writeLinkPreview } from './link-preview.mjs';
 import { createShooter } from './shots.mjs';
 import { diffCmd } from './diff.mjs';
 import { EXTERNAL_STORYBOOK } from './external-storybooks.mjs';
+import { discover, writeGallery } from './discovery.mjs';
 import { createComponents, STORYBOOK_PATH, storybookFile, componentsCmd } from './components.mjs';
 import { isComponentId } from '../host/components-core.js';
 import { tokensCmd, projectTokens, tokensPayload, loadTokenFiles } from './tokens.mjs';
 import { starterBoard, starterDoc, starterManifest, starterTokens } from '../host/docs-core.js';
-import { docsPayload } from './docs.mjs';
+import { docsPayload, saveGuide } from './docs.mjs';
 import { attachFigma, figmaFileKey } from '../host/figma-core.js';
 import { createFigma, figmaCmd } from './figma.mjs';
 import { createMcp } from './mcp.mjs';
-import { addSystem, connectProject, libraryDiff, pullLibrary, readSystems } from './design-systems.mjs';
+import { homeDir, idFor } from './projects.mjs';
+import { generateElement } from './generate-element.mjs';
+import { saveNewFiles } from './generated-files.mjs';
+import { componentKinds } from '../host/components-core.js';
+import { createScreens } from './pattern-screens.mjs';
+import { history, undoPull, consumers } from './library-history.mjs';
+import { libraryReferences, setLibraryOptions, addSystem, connectProject, libraryDiff, pullLibrary, readSystems } from './design-systems.mjs';
 import { designMdFile, designMdStatus, exportDesignMd, importDesignMd } from './design-md.mjs';
 import { shotName } from '../host/canvas-pictures.js';
 import { LIVE_FRAME_LIMIT } from '../host/live-frames-core.js';
@@ -690,6 +697,40 @@ async function dev(args) {
         return json(ok ? 200 : 503, ok ? { ok: true } : { error: shooter ? 'The picture could not be taken.' : `Covers need ${BROWSER_NAMES}; run flowstage setup-browser or set CHROME_PATH.` });
       }
       // Writes from the host UI: tweak defaults and recorded flows go into flowstage.json.
+      if (req.method==='POST' && p==='/__fs/components/category') {
+        if (!isLocalWorkspaceRequest(req,local)) return json(403,{error:'Only the host can organize components.'});
+        try {
+          const {id,kind,previous}=JSON.parse(await readBody(req));
+          const stories=(await components.catalog({includeExternal:false})).stories || [];
+          if (!stories.some(s=>s.id===id) || !Object.hasOwn(componentKinds,kind)) throw new Error('Unknown preview or category.');
+          const file=path.join(dir,MANIFEST);
+          const original=fs.readFileSync(file,'utf8');
+          const m=JSON.parse(original);
+          const entries=m.components.catalog ||= {};
+          if ((entries[id]?.kind || '')!==previous) throw new Error('Category changed. Refresh and try again.');
+          entries[id]={...entries[id],kind};
+          saveNewFiles(file,original,m,[]);
+          manifest=m;
+          components.update(); broadcast('manifest'); broadcast('components');
+          return json(200,{ok:true});
+        } catch(e) { return json(409,{error:e.message}); }
+      }
+      if (req.method === 'POST' && p === '/__fs/components/generate-gallery') {
+        if (!isLocalWorkspaceRequest(req,local)) return json(403,{error:'Only the host can create previews.'});
+        try {
+          const report = await discover(dir);
+          const result = await writeGallery(dir,report);
+          manifest = await readManifest(dir);
+          components.update();
+          broadcast('manifest'); broadcast('components');
+          return json(200,result);
+        } catch (e) { return json(409,{error:e.message}); }
+      }
+      if (req.method === 'GET' && p === '/__fs/components/discover') {
+        if (!isLocalWorkspaceRequest(req, local)) return json(403, { error: 'Only the host can scan source files.' });
+        try { return json(200, await discover(dir)); }
+        catch { return json(500, { error: 'Could not read component sources. Check folder access and retry.' }); }
+      }
       if (req.method === 'GET' && p === '/__fs/components') {
         const catalog = await components.catalog({ refresh: u.searchParams.has('refresh'), includeExternal: isLocalWorkspaceRequest(req, local) });
         const data = { ...catalog };
@@ -830,6 +871,40 @@ async function dev(args) {
           }
         } catch (e) { return json(500, { error: e.message }); }
       }
+      if (['/__fs/patterns/screens','/__fs/components/template'].includes(p) && req.method==='POST') {
+        if (!isLocalWorkspaceRequest(req,local)) return json(403,{error:'Host only.'});
+        try {
+          const create=p.endsWith('/screens') ? createScreens : generateElement;
+          const result=create(dir,JSON.parse(await readBody(req)));
+          manifest=await readManifest(dir);
+          components.update();
+          broadcast('manifest'); broadcast('components');
+          return json(200,result);
+        } catch(e) { return json(409,{error:e.message}); }
+      }
+      if (p === '/__fs/library/history') {
+        if (!isLocalWorkspaceRequest(req,local)) return json(403,{error:'Host only.'});
+        try {
+          if (req.method==='POST') {
+            undoPull(dir,JSON.parse(await readBody(req)).id);
+            manifest=await readManifest(dir);
+            components.update();
+            for (const key of ['manifest','tokens','components','docs']) broadcast(key);
+          }
+          return json(200,{history:history(dir),consumers:await consumers(manifest.library?.id)});
+        } catch(e) { return json(409,{error:e.message}); }
+      }
+      if (p === '/__fs/library/references') {
+        if (!isLocalWorkspaceRequest(req,local)) return json(403,{error:'Only the host can manage library references.'});
+        try {
+          if (req.method === 'POST') {
+            await setLibraryOptions(dir,JSON.parse(await readBody(req)));
+            manifest = await readManifest(dir);
+            broadcast('manifest');
+          }
+          return json(200,{libraries:await libraryReferences(dir)});
+        } catch(e) { return json(400,{error:e.message}); }
+      }
       // Design systems on this computer: the list for the connect dialog, and connecting one to this project.
       if (p === '/__fs/design-systems' && req.method === 'GET') {
         if (!local) return json(403, { error: 'Only this computer can list design systems.' });
@@ -844,7 +919,7 @@ async function dev(args) {
           if (body.id) system = (await readSystems()).systems.find((x) => x.id === String(body.id)) || null;
           else system = await addSystem({ name: body.name, kind: body.kind, ref: body.ref });
           if (!system) return json(404, { error: 'That design system is not in your list.' });
-          const r = await connectProject(dir, system);
+          const r = await connectProject(dir, system, body.mode);
           manifest = await readManifest(dir);
           broadcast('manifest'); broadcast('tokens'); broadcast('components'); broadcast('docs');
           return json(200, { ok: true, system: { id: system.id, name: system.name, source: system.source }, copied: r.copied });
@@ -859,7 +934,8 @@ async function dev(args) {
             const r = await pullLibrary(dir);
             if (r.error || r.missing) return json(409, { error: r.error || r.missing });
             manifest = await readManifest(dir);
-            broadcast('tokens');
+            components.update();
+            for (const key of ['manifest','tokens','components','docs']) broadcast(key);
             return json(200, { ok: true, touched: r.touched, skipped: r.skipped, diff: r.diff, library: manifest.library });
           }
           if (req.method === 'GET') {
@@ -955,7 +1031,15 @@ async function dev(args) {
           return json(200, { ok: true, written });
         } catch (e) { return json(400, { error: e.message }); }
       }
-      // The project's Markdown docs (Phase C7): cards for a Docs page. Read-only and limited to docs/**/*.md.
+      if (req.method === 'POST' && p === '/__fs/docs/save') {
+        if (!isLocalWorkspaceRequest(req,local)) return json(403,{error:'Only the host can edit guides.'});
+        try {
+          await saveGuide(dir,JSON.parse(await readBody(req, 12_800_000)));
+          broadcast('docs');
+          return json(200,{ok:true});
+        } catch (e) { return json(409,{error:e.message}); }
+      }
+      // The project's Markdown docs (Phase C7): cards for a Docs page.
       if (req.method === 'GET' && p === '/__fs/docs') {
         return json(200, await docsPayload(dir));
       }
@@ -1251,6 +1335,28 @@ async function dev(args) {
         return res.end('Logo not found.');
       }
       if (p.startsWith('/__fs/assets/')) return serveDir(res, assetsDir, p.slice('/__fs/assets/'.length));
+      if (p === '/__fs/baselines') {
+        if (!isLocalWorkspaceRequest(req,local)) return json(403,{error:'Host only.'});
+        const key=crypto.createHash('sha256').update(JSON.stringify(['screen','theme','tweaks'].map(k=>u.searchParams.get(k)))).digest('hex');
+        const folder=path.join(homeDir(),'baselines',idFor(dir),key);
+        const version=u.searchParams.get('version');
+        if (req.method==='POST') {
+          const chunks=[];
+          let size=0;
+          for await (const chunk of req) {
+            size+=chunk.length;
+            if (size>8_000_000) return json(413,{error:'Image too large.'});
+            chunks.push(chunk);
+          }
+          const png=Buffer.concat(chunks);
+          if (png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a') return json(400,{error:'Expected a PNG.'});
+          await fsp.mkdir(folder,{recursive:true,mode:0o700});
+          await fsp.writeFile(path.join(folder,Date.now()+'.png'),png,{flag:'wx'});
+          return json(200,{ok:true});
+        }
+        if (version && /^\d{13}$/.test(version)) return sendFile(res,path.join(folder,version+'.png'));
+        return json(200,(await fsp.readdir(folder).catch(()=>[])).filter(f=>/^\d{13}\.png$/.test(f)).map(f=>f.slice(0,-4)).sort().reverse());
+      }
       // Canvas pictures: /__fs/shot.png|.json?screen=id&theme=light&tweaks={…} (waits while the picture is taken).
       if (p === '/__fs/shot.png' || p === '/__fs/shot.json') {
         if (!shooter) { res.writeHead(503); return res.end(`No ${BROWSER_NAMES} found for canvas pictures. Run flowstage setup-browser or set CHROME_PATH.`); }
@@ -1264,6 +1370,7 @@ async function dev(args) {
         // over: values that win over the screen's own tweaks (a state grid's cell).
         try { over = JSON.parse(u.searchParams.get('over') || 'null'); } catch {}
         const captureScreen = screen.controls ? { ...screen, source: m.components, base: screen.base || (await components.catalog({ includeExternal: local })).base, bare: true } : screen;
+        if (u.searchParams.has('fresh') && isLocalWorkspaceRequest(req,local) && screen.controls) captureScreen.revision=crypto.randomUUID();
         const file = await shooter.get(captureScreen, u.searchParams.get('theme') || 'light', tw, over && Object.keys(over).length ? over : undefined, u.searchParams.get('device') || undefined);
         return sendFile(res, p.endsWith('.json') ? file.replace(/\.png$/, '.json') : file);
       }

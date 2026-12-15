@@ -26,7 +26,7 @@ export function canvasFrames(ctx, viewport, board) {
     });
     const { keep, evict, visible, near } = chooseLiveFrames({
       cards: boxes, viewport: { x: vr.left, y: vr.top, w: vr.width, h: vr.height },
-      zoom: board.zoom(), live, forced: board.forced(),
+      zoom: board.zoom(), live, forced: board.forced(), limit: board.liveLimit,
     });
     for (const c of evict) unload(c);
     const now = performance.now();

@@ -1,5 +1,6 @@
 // Phase C7: the Docs page of a design system. The project's docs/**/*.md, one card per file, rendered by the small
 // safe Markdown renderer in docs-core.js. Like the Tokens and Components pages it replaces the board for its page.
+import { embeds, editGuide } from './doc-embeds.js';
 import { renderMarkdown } from './docs-core.js';
 import { h } from './util.js';
 import { contextMenu } from './context-menu.js';
@@ -79,6 +80,8 @@ export function createDocsView(ctx, { pageId }) {
     contextMenu({ x: e.clientX, y: e.clientY, label: doc.title, items: [
       { label: open ? 'Show less' : 'Show full document', run: () => card?.querySelector('.dc-more')?.click() },
       { sep: true },
+      !ctx.static && !ctx.guest && {label:'Edit Markdown',run:()=>editGuide(ctx,doc,load)},
+      {label:'Copy document link',run:()=>copy(new URL('#/canvas?'+new URLSearchParams({page:pageId(),focus:doc.path}),location.href).href,'the document link')},
       { label: 'Copy path', hint: doc.path, run: () => copy(doc.path, 'the path') },
       { label: 'Copy Markdown', run: () => copy(doc.markdown, 'the Markdown') },
       { sep: true },
@@ -165,18 +168,21 @@ export function createDocsView(ctx, { pageId }) {
     }
     for (const link of body.querySelectorAll('a[href]')) {
       const href = link.getAttribute('href');
-      if (!/^[^?#]+\.md(?:[?#]|$)/i.test(href) || /^(?:[a-z]+:|\/\/)/i.test(href)) continue;
+      if (!/^(?:[^?#]+\.md(?:[?#]|$)|#)/i.test(href) || /^(?:[a-z]+:|\/\/)/i.test(href)) continue;
       link.addEventListener('click', (event) => {
         event.preventDefault();
-        let path;
+        let path, fragment;
         try {
           const url = new URL(href, base);
+          fragment = decodeURIComponent(url.hash.slice(1));
           if (url.pathname.startsWith('/docs/')) path = decodeURIComponent(url.pathname.slice(6));
         } catch {}
         const target = cards.get(path);
         if (!target) return ctx.toast('Document missing. Check the Markdown path in docs/' + doc.path, 'error');
         remember(target);
-        layout.focus(target.querySelector('.dc-card-head'));
+        const heading = fragment && [...target.querySelectorAll('.dc-doc :is(h1,h2,h3,h4,h5,h6)')].find(el=>slug(el.textContent)===slug(fragment));
+        if (heading && !target.classList.contains('open')) target.querySelector('.dc-more').click();
+        requestAnimationFrame(()=>layout.focus(heading || target.querySelector('.dc-card-head')));
       });
     }
     const more = h('button', { class: 'dc-more', type: 'button', hidden: true, 'aria-expanded': 'false' }, 'Show full document');
@@ -201,6 +207,7 @@ export function createDocsView(ctx, { pageId }) {
       if (!expanded.has(doc.path)) layout.reveal(article.querySelector('.dc-card-head'));
     });
     const measure = () => show(expanded.has(doc.path));
+    void embeds(ctx, body, measure);
     requestAnimationFrame(measure);
     for (const img of body.querySelectorAll('img')) img.addEventListener('load', measure);
     article.addEventListener('contextmenu', (e) => docMenu(doc, e));
@@ -268,7 +275,12 @@ export function createDocsView(ctx, { pageId }) {
     open(params) {
       if (el.dataset.layout !== layout.mode()) layout.sync();
       if (params?.has('focus')) focusPath = params.get('focus');
-      if (active && currentPage === pageId()) return;
+      if (active && currentPage === pageId()) {
+        const target = cards.get(focusPath);
+        focusPath = null;
+        if (target) { remember(target); layout.focus(target.querySelector('.dc-card-head')); }
+        return;
+      }
       active = true;
       currentPage = pageId();
       el.hidden = false;

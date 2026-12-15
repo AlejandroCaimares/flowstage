@@ -119,3 +119,42 @@ h1 { margin: 0; font-size: 26px; letter-spacing: -.02em; line-height: 1.15; }
 .ticket header { display: flex; justify-content: space-between; margin-bottom: 8px; } .ticket header span { color: var(--sub); font-size: 13px; }
 .ticket ul { list-style: none; margin: 0 0 12px; padding: 0; } .ticket li { padding: 3px 0; } .ticket li span { color: var(--sub); font-size: 13px; }
 .ticket .done { color: var(--ok); font-weight: 500; font-size: 14px; }
+
+/* component gallery (#/__components) */
+.gallery .body h1 { margin-bottom: 4px; }
+.gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 18px; }
+.gallery-card { display: flex; flex-direction: column; gap: 3px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--text); text-decoration: none; }
+.gallery-card:hover { border-color: var(--accent); }
+.gallery-card b { font-size: 15px; }
+.gallery-card span { color: var(--sub); font-size: 12.5px; }
+.gallery-stage { margin-top: 18px; padding: 18px; border-radius: 18px; background: var(--soft); }
+.gallery-item { padding: 8px; justify-content: center; overflow: hidden; }
+.gallery-item .gallery-stage { margin: 0; padding: 10px; width: 100%; box-sizing: border-box; }
+.gallery-stage > h3:first-child { margin-top: 0; }
+.gallery-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.gallery-stage .drinks { padding: 0; overflow: visible; flex: none; }
+.gallery-stage .drinks li { background: var(--card); border: 1px solid var(--line); margin-bottom: 8px; }
+.gallery-stage .cartbar { position: static; animation: none; }
+.gallery-stage .lines { margin: 0; }
+.gallery-stage .col { min-height: 0; }
+.gallery-status .ring { margin: 0; }
+
+/* The gallery uses the same primary button as checkout. Pinned states supplement native input. */
+.brew-button { position:relative; height:100%; display:grid; place-items:center; padding:0 16px; }
+.brew-button .primary { display:inline-flex; align-items:center; justify-content:center; gap:8px; width:auto; max-width:100%; padding-inline:24px; }
+.brew-button .primary.sm { padding-inline:14px; }
+.brew-button .primary span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.brew-button .primary svg { flex:none; }
+.brew-button.wide .primary { width:100%; }
+.brew-button.hover .primary, .brew-button .primary:hover:enabled { box-shadow:inset 0 0 0 60px #ffffff22; }
+.brew-button.focus .primary, .brew-button .primary:focus-visible { outline:2px solid var(--text); outline-offset:3px; }
+.brew-button.pressed .primary, .brew-button .primary:active:enabled { transform:scale(.96); box-shadow:inset 0 0 0 60px #0003; }
+.brew-button .primary:disabled { cursor:not-allowed; }
+.brew-button.loading .primary { opacity:1; cursor:progress; }
+.brew-spinner { width:14px; height:14px; flex:none; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:brew-spin .8s linear infinite; }
+@keyframes brew-spin { to { transform:rotate(1turn); } }
+@media (prefers-reduced-motion:reduce) { .brew-spinner { animation:none; } }
+.brew-button output { position:absolute; bottom:2px; font-size:11px; color:var(--text); }
+
+/* Let the library surface show through behind the component itself. */
+html.catalog-preview, .catalog-preview .gallery-item, .catalog-preview .gallery-stage { background:transparent; }

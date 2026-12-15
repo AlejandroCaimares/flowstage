@@ -1,4 +1,4 @@
-import { argsToTweaks, componentUrl, diffStoryArgs, galleryStories } from './components-core.js';
+import { catalogEntries, argsToTweaks, componentUrl, diffStoryArgs, galleryStories } from './components-core.js';
 
 export function componentCatalog(ctx) {
   let pending;
@@ -13,6 +13,7 @@ export function componentCatalog(ctx) {
           ? Promise.resolve({ source: config?.gallery ? 'gallery' : null, stories: config?.gallery ? galleryStories(config) : [] })
           : fetch('__fs/components' + (refresh ? '?refresh=1' : ''), { cache: 'no-store' }).then((response) => response.json());
         const request = pending = load.catch(() => ({ error: 'Could not load the components catalog.' })).then((data) => {
+          if (Array.isArray(data?.stories)) data={...data,stories:catalogEntries(data.stories,config?.catalog)};
           if (!Array.isArray(data?.stories) && !data?.error) data = { error: 'Could not read the components catalog.' };
           if (pending === request && (!data.error || !api.data?.stories?.length)) {
             if (refresh) runtime.clear();

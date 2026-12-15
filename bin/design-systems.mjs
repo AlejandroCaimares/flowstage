@@ -1,6 +1,7 @@
 // Design systems on this computer, kept in ~/.flowstage/design-systems.json (FLOWSTAGE_HOME moves it), like projects.json.
 // A project connects by COPYING tokens/, the Storybook build and docs/ and keeping a link ("library" in flowstage.json),
 // so it can pull updates later. Pull-only: nothing here writes back to the library. Zero dependencies.
+import { commitPull } from './library-history.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -70,6 +71,7 @@ function storybookOf(dir) {
   const m = readJson(path.join(dir, MANIFEST));
   const s = m?.components?.storybook;
   const rel = typeof s === 'string' && !/^https?:/.test(s) ? s : 'storybook-static/';
+  if (!rel || rel.includes('\\') || path.isAbsolute(rel) || rel.split('/').some(part=>part==='..' || part==='.')) return null;
   return fs.existsSync(path.join(dir, rel)) ? rel.replace(/\/?$/, '/') : null;
 }
 
@@ -150,11 +152,23 @@ function writeManifest(project, patch) {
  * Connect a project to a design system: copy its tokens/, docs/ and Storybook build in (never over a file the project
  * already has), carry over the token and theme settings the project lacks, and record the link in flowstage.json.
  */
-export async function connectProject(project, system) {
+export async function connectProject(project, system, mode = 'extended') {
+  if (!['extended','linked','detached'].includes(mode)) throw new Error('Unknown library mode.');
+  const existing = readJson(path.join(project, MANIFEST));
+  if (existing?.library) throw new Error('This project already has a library. Use Pull updates to refresh it.');
+  if (mode !== 'extended' && !['folder','git'].includes(system.source.kind)) throw new Error('Linked and detached modes require a folder or Git source.');
   const src = sourceDir(system, { fetch: true });
   const copied = [];
   const manifestPatch = {};
   if (src) {
+    const sb = storybookOf(src);
+    if (sb && fs.existsSync(path.join(project,sb))) throw new Error('A Storybook folder already exists at ' + sb + '. Choose a different build folder before connecting.');
+    if (mode === 'linked') {
+      for (const d of COPY_DIRS) {
+        const from = path.join(src,d);
+        if (fs.existsSync(from) && walk(from).some(f=>fs.existsSync(path.join(project,d,f)))) throw new Error('Files overlap. Choose Extended to preserve local overrides.');
+      }
+    }
     for (const d of COPY_DIRS) {
       const from = path.join(src, d);
       if (!fs.existsSync(from)) continue;
@@ -165,25 +179,25 @@ export async function connectProject(project, system) {
         copied.push(`${d}/${f}`);
       }
     }
-    const sb = storybookOf(src);
     if (sb) { copyTree(path.join(src, sb), path.join(project, sb)); copied.push(sb); }
     const sm = readJson(path.join(src, MANIFEST)) || {};
     for (const key of ['tokens', 'themes']) if (sm[key]) manifestPatch[key] = sm[key];
     if (sb) manifestPatch.components = { storybook: sb };
-    writeBase(project, tokenMap(src), fileHashes(src));
+    if (mode !== 'detached') writeBase(project, tokenMap(src), fileHashes(src));
   } else if (system.source.kind === 'storybook') manifestPatch.components = { storybook: system.source.ref };
   else if (system.source.kind === 'figma') manifestPatch.figma = { file: system.source.ref };
   else if (system.source.kind === 'design-md') {
     const ref = system.source.ref;
     const text = /^https?:/.test(ref) ? null : fs.readFileSync(ref, 'utf8');
-    if (text != null) { fs.mkdirSync(path.join(project, 'docs'), { recursive: true }); fs.writeFileSync(path.join(project, 'docs', 'DESIGN.md'), text); copied.push('docs/DESIGN.md'); }
+    if (text != null) { fs.mkdirSync(path.join(project, 'docs'), { recursive: true }); fs.writeFileSync(path.join(project, 'docs', 'DESIGN.md'), text, {flag:'wx'}); copied.push('docs/DESIGN.md'); }
   }
   const syncedAt = new Date().toISOString();
+  const library = mode === 'detached' ? null : { id:system.id, source:system.source, mode, version:src ? versionOf(src) : system.version, syncedAt };
   writeManifest(project, (m) => {
     for (const [k, v] of Object.entries(manifestPatch)) if (m[k] === undefined || (k === 'components' && !m.components?.storybook)) m[k] = k === 'components' ? { ...m.components, ...v } : v;
-    return { ...m, library: { id: system.id, source: system.source, version: system.version, syncedAt } };
+    return library ? { ...m, library } : m;
   });
-  return { copied, library: { id: system.id, source: system.source, version: system.version, syncedAt } };
+  return { copied, library };
 }
 
 /** What a pull would change: tokens added, changed, removed, and the ones the project overrides. */
@@ -192,12 +206,22 @@ export async function libraryDiff(project) {
   if (!link) return { connected: false };
   const system = (await readSystems()).systems.find((s) => s.id === link.id);
   if (!system) return { connected: true, link, missing: 'This design system is no longer in your list.' };
+  if (link.pinned) return {connected:true,link,system,error:'Pinned to ' + link.version + '. Unpin in Manage libraries to pull changes.'};
   let src;
   try { src = sourceDir(system, { fetch: true }); } catch (e) { return { connected: true, link, system, error: `Could not update the design system: ${String(e.stderr || e.message).split('\n')[0]}` }; }
   if (!src || !fs.existsSync(src)) return { connected: true, link, system, error: src ? `${src} is gone.` : 'This kind of design system has no files to pull. Use its own import button.' };
   const base = new Map(Object.entries(baseOf(project).tokens));
   const next = tokenMap(src), local = tokenMap(project);
   const diff = diffLibrary(base, next, local);
+  if (link.mode === 'linked') {
+    const hashes = baseOf(project).files || {};
+    const conflicts = Object.entries(hashes).filter(([rel,hash]) => {
+      if (!/^(tokens|docs)\//.test(rel) || rel.includes('..')) return true;
+      const file = path.join(project,rel);
+      return !fs.existsSync(file) || sha(fs.readFileSync(file)) !== hash;
+    }).map(([rel])=>rel);
+    if (conflicts.length) return { connected:true, link, system, error:'Linked files were edited. Resolve before pulling: ' + conflicts.join(', ') };
+  }
   const version = versionOf(src);
   return { connected: true, link, system, version, upToDate: diff.empty && version === link.version, diff, src };
 }
@@ -205,14 +229,16 @@ export async function libraryDiff(project) {
 /** Apply a pull. Overridden tokens and edited files stay as they are. */
 export async function pullLibrary(project) {
   const r = await libraryDiff(project);
+  if (r.link?.pinned) return { error:'This project is pinned. Unpin its library before pulling updates.' };
   if (!r.diff) return r;
   const keep = new Set(r.diff.overrides);
   const base = baseOf(project);
   const skipped = [];
+  const changes = new Map();
   let touched = 0;
   const copyIfUntouched = (rel, from, to) => {
     const local = fs.existsSync(to) ? sha(fs.readFileSync(to)) : null;
-    if (local === null || local === base.files[rel]) { if (local !== sha(fs.readFileSync(from))) { copyFile(from, to); touched++; } }
+    if (local === null || local === base.files[rel]) { if (local !== sha(fs.readFileSync(from))) { changes.set(rel,fs.readFileSync(from)); touched++; } }
     else if (local !== sha(fs.readFileSync(from))) skipped.push(rel);
   };
   for (const d of COPY_DIRS) {
@@ -220,17 +246,65 @@ export async function pullLibrary(project) {
     for (const f of walk(path.join(r.src, d))) {
       const rel = `${d}/${f}`, from = path.join(r.src, rel), to = path.join(project, rel);
       const lib = f.endsWith('.json') ? readJson(from) : null;
-      if (lib && dtcgLeaves(lib).length && fs.existsSync(to) && readJson(to)) {
+      if (r.link.mode !== 'linked' && lib && dtcgLeaves(lib).length && fs.existsSync(to) && readJson(to)) {
         const merged = mergeDtcg(readJson(to), lib, keep);
-        if (merged.touched) { fs.writeFileSync(to, JSON.stringify(merged.json, null, 2) + '\n'); touched += merged.touched; }
+        if (merged.touched) { changes.set(rel,Buffer.from(JSON.stringify(merged.json, null, 2) + '\n')); touched += merged.touched; }
       } else copyIfUntouched(rel, from, to);
     }
   }
   const sb = storybookOf(r.src);
-  if (sb) copyTree(path.join(r.src, sb), path.join(project, sb));
-  writeBase(project, tokenMap(r.src), fileHashes(r.src));
+  if (sb) for (const f of walk(path.join(r.src,sb))) {
+    const rel = sb+f;
+    if (!rel.startsWith('storybook-static/') && !rel.startsWith((readJson(path.join(project,MANIFEST))?.components?.storybook || 'storybook-static').replace(/\/$/,'')+'/')) throw new Error('The library build directory changed. Review before updating.');
+    changes.set(rel,fs.readFileSync(path.join(r.src,rel)));
+  }
   const syncedAt = new Date().toISOString();
-  writeManifest(project, (m) => ({ ...m, library: { ...m.library, version: r.version, syncedAt } }));
+  const current = readJson(path.join(project,MANIFEST));
+  if (current?.library?.id!==r.link.id || current.library.pinned) throw new Error('Library changed. Refresh and retry.');
+  const next = {...current.library,version:r.version,syncedAt};
+  const bytes = obj=>Buffer.from(JSON.stringify(obj,null,2)+'\n');
+  changes.set(BASE_FILE,bytes({tokens:Object.fromEntries(tokenMap(r.src)),files:fileHashes(r.src)}));
+  changes.set(MANIFEST,bytes({...current,library:next}));
+  commitPull(project,changes,current.library,next);
   await updateSystems((list) => { const s = list.systems.find((x) => x.id === r.system.id); if (s && s.version !== r.version) { s.version = r.version; s.updatedAt = syncedAt; } return list; });
   return { ok: true, touched, skipped, diff: r.diff, version: r.version, syncedAt };
+}
+
+// Additional sources are reference catalogs. Keep names scoped to the library and
+// leave the primary library's three-way sync baseline untouched.
+export async function libraryReferences(project) {
+  const m = readJson(path.join(project,MANIFEST));
+  const { systems } = await readSystems();
+  const refs = Array.isArray(m?.libraryRefs) ? m.libraryRefs.slice(0,20) : [];
+  return refs.map(id=>{
+    const system = systems.find(s=>s.id===id);
+    if (!system) return {id,name:id,error:'Library unavailable on this computer.'};
+    const row = {id,name:system.name,kind:system.source.kind};
+    try {
+      if (!['folder','git'].includes(row.kind)) return {...row,error:'Expected a folder or Git source.'};
+      const dir = row.kind==='git' ? cacheDir(id) : untilde(system.source.ref);
+      if (!fs.existsSync(dir)) return {...row,error:'Source folder unavailable.'};
+      const manifest = readJson(path.join(dir,MANIFEST)) || {};
+      const tokens = [...projectTokens(dir,manifest).tokens.values()].map(t=>({path:t.path,value:t.value}));
+      const docs = path.join(dir,'docs');
+      const guides = fs.existsSync(docs) ? walk(docs).filter(f=>f.endsWith('.md')) : [];
+      const sb = storybookOf(dir);
+      const index = sb && readJson(path.join(dir,sb,'index.json'));
+      const components = [...new Set([...(manifest.components?.names || []),...Object.values(index?.entries || {}).map(e=>e.title).filter(Boolean)])];
+      return {...row,tokens,guides,components,version:versionOf(dir)};
+    } catch { return {...row,error:'Could not read library files.'}; }
+  });
+}
+
+export async function setLibraryOptions(project, { refs, pinned }) {
+  const {systems} = await readSystems();
+  if (!Array.isArray(refs) || refs.length>20 || refs.some(id=>typeof id!=='string') || typeof pinned!=='boolean') throw new Error('Invalid library options.');
+  writeManifest(project,m=>{
+    for (const id of refs) {
+      if (id===m.library?.id || !systems.some(s=>s.id===id && ['folder','git'].includes(s.source.kind))) throw new Error('Choose another registered folder or Git library.');
+    }
+    if (m.library) m.library.pinned = pinned;
+    m.libraryRefs = [...new Set(refs)];
+    return m;
+  });
 }

@@ -467,6 +467,99 @@ Each story card shows **Used on N screens**, read from the live component tree o
 
 The key is the old name, the value the current one; both sides match component titles, story titles and file basenames after normalization. Clicking the chip lists the screens and focuses them on the Canvas. A section’s toolbar lists the components its screens use, and Design mode shows the selected element’s component and its other screens. `flowstage components [dir] [--json]` prints the same map from a terminal (it starts Flowstage and uses headless Chrome). The index refreshes whenever a visible screen reloads in Canvas or Components.
 
+### Discovering React components
+
+Choose **Scan repository** in the Components toolbar or run `flowstage components [dir] --discover --json`. The host scans named JSX and TSX exports and Vue and Svelte single-file components without importing code. This is a heuristic scan of literal props, simple local types, JSX names and inline CSS variable references. Re-exports, computed styles, type composition and providers may require manual setup. Hidden directories, dependencies, build outputs, tests and symbolic links are skipped. The scan bounds directory depth, file count, total bytes and individual file size. Check `truncated` before using the results as an inventory.
+
+For a React DOM, Vue or Svelte app served from a Vite project root, choose **Create Vite gallery** or run `flowstage components [dir] --discover --write`. This creates `flowstage-gallery.html` and adds the route, names and sample props to the manifest. It refuses to replace an existing gallery, Storybook config or HTML entry. Opening previews executes project code. Review the candidate list and use trusted projects. Add your global style imports, providers, fixtures and bridge to the entry as needed. Complex required props may cause a candidate to be skipped. **Request live preview** queues a project agent task for custom setup.
+
+Flowstage infers the framework from package dependencies. Set `components.framework` to `react`, `vue` or `svelte` in mixed projects. The Vite project needs its corresponding framework plugin. List named package exports in `components.packages`, for example `{"@team/ui":["Avatar","Button"]}`. The app must declare and install the package. Flowstage generates lazy imports and leaves dependency management to the project.
+
+The generator detects `src/flowstage.preview.js` or uses the project-relative module in `components.setup`. Import global CSS there. A default export wraps React children, installs a Vue plugin or returns a Svelte context Map. The optional named export `fixture({name,theme,props})` can return additional props or a promise. Fixture props take precedence over controls.
+
+An app gallery may declare scalar props. The app reads overrides from the outer query string, e.g. `new URLSearchParams(location.search).get('fs.label')`. Generated galleries handle this automatically. For a hash route the query comes before the hash.
+
+```json
+"components": {
+  "gallery": "#/preview?name={name}",
+  "names": ["Button"],
+  "props": { "Button": { "label": "Continue", "disabled": false } }
+}
+```
+
+**Component details** in a preview menu shows a resizable preview, controls, board and screen matches, related guides and possible JSX sources. Name matches are suggestions. **Generate component** queues a task with token paths, preview IDs, library references and selected checks. A project agent must process the task. Preparing a library proposal does not publish changes.
+
+For static apps and Vite roots, **Generate component** → **Build from token template** writes a reusable Web Component and an HTML preview. Choose a button, card or badge, two file-backed color tokens and optional dimension tokens. Review the contrast samples for each mode. The component uses project CSS variables. The preview embeds the current token values. Changes to token files require refreshing that CSS snapshot. Flowstage registers the name in `components.generated` so its dedicated HTML route can coexist with another gallery. Files are created exclusively.
+
+**Compare visual baseline** in component details captures a fresh image with Chrome. Save approved versions and compare against a selected version, adjusting per-channel tolerance. Images are local to this machine under the Flowstage home directory, grouped by project, preview, theme and prop overrides.
+
+### Component grid and detail pages
+
+Components opens on **Board**, the expandable canvas. Choose **Grid** for searchable previews or **List** for compact rows with descriptions and state counts. Link directly to the grid with `#/canvas?page=page-components&view=grid`. Click a card or row to open its live preview, properties, states, usage, specs, code and documentation. The Components link returns to the layout you came from. Link directly to the list with `#/canvas?page=page-components&view=list`. Gallery apps can check `window.Flowstage?.env?.catalogPreview` to render a transparent background inside grid cards. To deep-link to a preview, use a URL such as `#/canvas?page=page-components&component=gallery%3APrimaryButton`. The board is available at `#/canvas?page=page-components&view=board`.
+
+Add these optional fields to a `components.catalog` entry.
+
+| Field | Meaning |
+| --- | --- |
+| `file` | Project-relative implementation file, such as `app/app.js`. |
+| `symbol` | Function, class or variable declaration to locate in that file, such as `primaryButton`. |
+| `styles` | Project-relative stylesheet path. |
+| `screens` | Array of manifest screen IDs where this component is used. These appear as declared references. Framework matches are labeled separately. |
+
+The Code tab shows a bounded excerpt with line numbers. The location link opens the project Code page. File contents are restricted to the local host. For unmapped components, Flowstage can use a Storybook import path or a unique repository discovery match. Specs read the rendered element in same-origin previews. Mark the representative element with `data-fs-spec` for accurate measurements. Other previews still show declared props and token references when available.
+
+### Component library categories
+
+The optional `components.catalog` maps stable gallery or Storybook IDs to entries. A `primitive` is a general-purpose control or display element, a `product` component knows about your app's data, and a `block` combines pieces into a larger task. Unassigned previews keep their source group. To classify a project preview, open **Details**, choose its library category and save.
+
+```json
+"catalog": {
+  "gallery:PrimaryButton": {"kind": "primitive", "tokens": ["color.accent"]},
+  "gallery:SizeControl": {"kind": "product", "summary": "Choose a drink size."},
+  "gallery:DrinkBuilder": {
+    "kind": "block",
+    "summary": "Choose a size and preview the price.",
+    "parts": ["gallery:SizeControl", "gallery:PrimaryButton"]
+  }
+}
+```
+
+The board navigation focuses a category or individual preview. **Details** links to declared parts and their parents, lists token references, and offers preview sizing, placement and visual history. The `parts` list documents composition. The project supplies the live implementation of each block. Brew includes three examples in `examples/barista/app/app.js` and the primitive gallery in `examples/barista/app/primitives.js`.
+
+### Expandable component sets
+
+For a gallery component, declare the prop that selects its interaction state in `components.sets`. The gallery route must read the corresponding `fs.*` query values and render each state. A set can have 2–16 unique state names, including the default value from `props`.
+
+```json
+"components": {
+  "gallery": "#/__components?name={name}",
+  "names": ["PrimaryButton"],
+  "props": { "PrimaryButton": { "state": "Default", "label": "Add to order", "icon": true } },
+  "sets": {
+    "PrimaryButton": {
+      "axis": "state",
+      "group": "Actions",
+      "options": ["Default", "Hover", "Pressed", "Focus", "Disabled", "Loading"],
+      "labels": { "state": "State", "label": "Label", "icon": "Leading icon" }
+    }
+  }
+}
+```
+
+Choose **Show 6 states** to compare live previews. Click a state name to select it. The control inside each preview remains interactive. Edit the other props on the board or in **Properties** (I). **Collapse** keeps the selected state and prop values. Catalog changes last for the current session. Use **Add to board** to save an independent instance in the board file. Expanding a placed instance leaves its saved dimensions and surrounding layout intact.
+
+### Canvas instances and patterns
+
+Use **Insert components** on a normal board to drag or click a preview, choose **Add to board** on a component, or right-click a blank spot and choose **Add component**. Drag the header to move the instance. Right-click the header to configure or duplicate it. Dimensions, scalar arguments and theme stay with the board item. Theme support depends on the preview reading the environment. A missing catalog entry leaves a placeholder. Static exports can render available gallery routes.
+
+```json
+{"id":"cmp-checkout","type":"component","story":"gallery:Button","name":"Checkout","x":60,"y":100,"w":360,"h":240,"theme":"dark","args":{"label":"Pay now"}}
+```
+
+Select several component instances and right-click **Save pattern**. The board's optional top-level `patterns` array stores each pattern's `id`, `name` and `instances` with relative positions and no item IDs or parents. Right-click **Insert pattern** to place an independent copy with fresh IDs. **Create component from selection** sends the layout and props to the agent for implementation.
+
+After saving a pattern, use **Create screens from patterns** on a regular board. Select patterns in playback order and enter a flow title. Flowstage writes one HTML file per pattern, links consecutive screens and registers a flow with URL steps. Frames load the project's gallery routes with their props and theme. At narrow widths they stack in pattern order. This requires a static app served from within the project or a Vite root. External Storybook stories need project gallery routes first.
+
 ## docs
 
 Add a **Docs page** from **Pages → +** in the Canvas Layers panel. Its board page has `"kind": "docs"`.
@@ -486,6 +579,27 @@ Lint `button:not([type])` Set a button type so a form does not submit by acciden
 ~~~
 
 Lint reads the first 600 elements in each listed screen and local catalog preview through the Flowstage bridge. It checks visible declarations in accessible stylesheets and inline styles. It reports incomplete coverage in the sidebar. Source-only ignore patterns and comments apply to the CLI scan.
+
+### Editing and live examples
+
+Use **New guide** to create a Markdown file in `docs/` from a component, token, flow or blank template. Right-click an existing guide to edit Markdown with a preview. Saves compare against the loaded text and reject conflicting edits. Use Cmd/Ctrl+K to find text across documents or open a catalog entry. Relative Markdown links support simple heading fragments.
+
+Use one directive per paragraph, separated by blank lines. Component embeds use the catalog ID or a matching name. Use the ID for ambiguous names. Variants match a catalog group. Token embeds use file-backed tokens. Screens and flows can open in their respective views or play inside a guide on demand.
+
+```md
+::component[gallery:Button]
+
+::variants[Actions/Button]
+
+::token[color.action.primary]
+
+::screen[checkout]
+
+::flow[place-order]
+```
+
+**Design system health** on Tokens, Components and Docs reports missing board previews, missing guide embeds, duplicate literal token values and missing mode entries. These are review suggestions. Existing Lint and accessibility scans cover the rendered app. **Compare contrast** on a color token compares an opaque pair across modes. **Explore impact** follows downstream aliases, inline CSS variable references in JSX and TSX and inferred component consumers. Run a screen usage scan to include live CSS matches. For a color with a matched custom property, try a temporary root-level override in a same-origin preview. Nested declarations may take precedence. Closing the dialog discards the trial. **Platform values and scale** copies resolved color expressions for CSS, SwiftUI, Compose and Flutter. The DTCG ramp uses the selected mode as step 500, mixed with white or black in sRGB. It preserves opacity and rounds to 8-bit channels. Review the contrast of final pairs before use.
+
 
 ## figma
 
@@ -576,6 +690,12 @@ Written by Flowstage when a project is made from a design system (Flowstage home
 ```
 
 Design systems are listed in `~/.flowstage/design-systems.json` (source kinds `folder`, `git`, `figma`, `storybook`, `design-md`). The Tokens page shows **Connected to <name>** with **Pull updates**: a diff of tokens added, changed and removed. Tokens the project changed are kept and marked **Override**. Pulls only read from the library; nothing is written back. `.flowstage-library/base.json` records the library as of the last sync; commit it.
+
+The **Connect a design system** toolbar action also works on populated design system pages. Folder and Git connections support three modes. Extended is the default and preserves local overrides. Linked blocks initial file overlaps and pulls if tracked token or guide files were edited. Both modes copy supported files and use explicit pulls. Detached makes an independent copy without a library link. An existing Storybook output directory must be moved or renamed before initial import. The Storybook build is refreshed wholesale on pull.
+
+Local pulls keep a recovery journal of changed files under the Flowstage home directory. **Manage libraries** lists registered consumers and lets you review the latest pull before restoring it. Unpin before restoring. Restore refuses changed library assets and preserves independent manifest edits.
+
+**Manage libraries** pins the current primary copy with `library.pinned` or connects additional registered folders and Git checkouts by ID in `libraryRefs`. These read-only catalogs supply scoped component names, guide paths and token names for generation. They do not merge files or install packages. Git references read the local checkout. The primary library remains the single pull source.
 
 ## designMd
 

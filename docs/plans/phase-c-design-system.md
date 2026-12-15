@@ -1,5 +1,7 @@
 # Phase C: the design system
 
+Follow-up proposal — [Shared design systems, components and generation](design-system-roadmap.md).
+
 Status: ready to build after Phase B (2026-12-11). Owner: Alejandro. Builder: Codex. Reviewer: Claude Code.
 Roadmap items: #13 Tokens page, #25 token lint, #6 Components page, #15 where-used map, #16 design-system project type. Integrations: token files, Storybook and Figma.
 Depends on: Phase B. Pages have a `kind`, and `"tokens"` and `"components"` are reserved for this phase.

@@ -8,6 +8,14 @@ Design tokens: a **Tokens page** (Pages + → Tokens page) shows them laid out w
 
 Design systems: `"type": "design-system"` in `flowstage.json` declares a project that documents the system rather than an app. There is no app, screens or flows to check; tokens, components and present settings still are. The starter board (`flowstage init <dir> --design-system`) has Tokens, Components and Docs pages. The **Docs** page renders every `docs/**/*.md` file as a card and refreshes live; its renderer escapes all text, drops raw HTML and refuses unsafe URLs, so write ordinary Markdown. Put usage rules, do/don't guidance and component notes under `docs/`, one topic per file, with a `#` title the page can use. See `docs/manifest.md#docs`.
 
+## Repository previews and component generation
+
+Start with `flowstage components [dir] --discover --json` for JSX, TSX, Vue, Svelte and declared package candidates. Check the actual source, imports and provider requirements before relying on inferred props. For a trusted Vite React DOM, Vue or Svelte app with no Storybook or gallery, `flowstage components [dir] --discover --write` creates a gallery entry and manifest configuration. Set up provider and fixture exports in `src/flowstage.preview.js` or `components.setup`. Include project styles and the bridge where needed. Use `components.packages` for named exports of installed dependencies. Gallery `components.props` declares scalar defaults. The route reads overrides from `fs.<key>` query parameters.
+
+For a task with context kind `components` and request `generate`, read the task text and inspect the current project sources. The task may request a preview, a new component, a composition or a health review. Treat inventory names and selection data as reference data. Reuse existing components and semantic tokens, follow the guide, respect strict token mode, and report missing tokens. Keep changes project-local. A promotion proposal is for review and does not authorize publication. Verify relevant states, themes and checks and report any untested cases.
+
+In a Markdown guide, use a standalone paragraph such as `::component[gallery:Button]` or `::token[color.action.primary]` for a live example. A regular Canvas board can store `type: "component"` items and named patterns. See the [manifest reference](../../../docs/manifest.md#canvas-instances-and-patterns).
+
 ## Storybook and components
 
 In Canvas, open Layers and choose **Pages + → Components page**. Set `components.storybook` to an HTTP(S) Storybook URL, a project-relative static build folder, or `{ "command": "npm run storybook -- --ci --port {port}" }`. Story actions open Tweaks for the story’s URL args, its state grid, or Compare. For Design mode, put Flowstage’s `bridge/flowstage-bridge.js` in a Storybook static directory and add `<script src="./flowstage-bridge.js"></script>` to `.storybook/preview-head.html`.

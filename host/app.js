@@ -118,6 +118,7 @@ function loadPrefs() {
     presentFrame: saved.presentFrame ?? true, // Present mode: the device body around the app, or the app alone
     paletteRecent: saved.paletteRecent,
     canvasLayers: ctx.prefs.canvasLayers ?? saved.canvasLayers,
+    componentLayers: ctx.prefs.componentLayers ?? saved.componentLayers,
     canvasPage: ctx.prefs.canvasPage ?? saved.canvasPage,
     dockMode: ctx.prefs.dockMode ?? saved.dockMode, // left dock: the tab's own panel or Layers (dock-layers.js)
     pageLayout: ctx.prefs.pageLayout ?? saved.pageLayout, // Tokens / Components / Docs: list, grid or board (page-layout.js)
@@ -510,6 +511,7 @@ ctx.rightTabs = (active) => {
   } }, label);
   return both ? h('div', { class: 'dl-tabs rt-tabs', role: 'group', 'aria-label': 'Right panel' }, tab('props', 'Properties'), tab('design', 'Design')) : null;
 };
+ctx.openProperties = () => { if (!ctx.view?.propsOpen?.()) setTool('props'); };
 function toggleTool(id) {
   if (['section', 'sticky', 'text', 'shape', 'connector'].includes(id)) return setTool(toolsOn()[id] ? 'cursor' : id);
   ctx.view?.setSectionTool?.(false);

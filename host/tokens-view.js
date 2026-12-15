@@ -5,6 +5,7 @@
 //
 // Sources: token files (served by /__fs/tokens, or __fs/tokens.json in a static copy) and the app's own CSS custom
 // properties, read in a hidden frame through the bridge, in each theme. Properties no file claims become tokens too.
+import { contrastPanel, tokenImpact, colorTools } from './component-studio.js';
 import { h } from './util.js';
 import { menu } from './menu.js';
 import { contextMenu } from './context-menu.js';
@@ -1240,8 +1241,11 @@ export function createTokensView(ctx, opts) {
           h('button', { class: 'btn ghost', onclick: reviewDrift }, 'Review all')));
       }
     }
+    if (!ctx.static && !ctx.guest) rows.push(h('button',{class:'btn','data-fs':'token-impact',onclick:()=>tokenImpact(ctx,t,shown(),usedBy,state.model?.cssPrefix,state.usage)},'Explore impact'));
     if (section === 'effect') rows.push(effectDetail(t));
     if (section === 'color' && modes.length) {
+      rows.push(h('button',{class:'btn', 'data-fs':'compare-contrast', onclick:()=>contrastPanel(shown(),modes,valueIn,t)},'Compare contrast'));
+      rows.push(h('button',{class:'btn','data-fs':'color-values',onclick:()=>colorTools(ctx,t,modes,valueIn)},'Platform values and scale'));
       const bg = shown().find((x) => /(^|\.)(bg|background|surface|canvas)$/.test(x.path));
       if (bg && bg.path !== t.path) {
         const r = contrast(String(valueIn(t, modes[0]) ?? ''), String(valueIn(bg, modes[0]) ?? ''));

@@ -31,11 +31,27 @@ export function readStoryIndex(index) {
   });
 }
 
+export const componentKinds = {
+  primitive: {title:'Primitives',description:'General-purpose controls and visual elements.'},
+  product: {title:'Product components',description:'Reusable pieces specific to this product.'},
+  block: {title:'Blocks',description:'Compositions that support a complete task.'},
+};
+
+export function catalogEntries(stories, catalog) {
+  if (!catalog) return stories;
+  return stories.map(story=>{
+    const entry=catalog[story.id];
+    return entry && Object.hasOwn(componentKinds,entry.kind) ? {...story,entry} : story;
+  });
+}
+export const sectionOf = story=>componentKinds[story.entry?.kind]?.title || story.group;
+
 export function groupStories(stories) {
   const groups = new Map();
   for (const story of stories) {
-    if (!groups.has(story.group)) groups.set(story.group, []);
-    groups.get(story.group).push(story);
+    const group=sectionOf(story);
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(story);
   }
   return groups;
 }
@@ -97,12 +113,21 @@ export function storyUrl(base, storyId, controls = [], values = {}) {
 }
 
 export function componentUrl(story, base, appUrl, values, controls = story.controls) {
-  return story.storyId ? storyUrl(base, story.storyId, controls, values) : appUrl(story.path);
+  if (story.storyId) return storyUrl(base, story.storyId, controls, values);
+  const path = appUrl(story.path);
+  if (!story.args) return path;
+  const url = new URL(path);
+  for (const { key } of controls) if (safeKey(key) && Object.hasOwn(values,key)) url.searchParams.set('fs.' + key, values[key]);
+  return url.href;
 }
 
-export function galleryStories({ gallery, names = [] }) {
-  return [...new Set(names)].map((name) => ({ id: 'gallery:' + name, title: name, group: 'Gallery',
-    path: gallery.replaceAll('{name}', encodeURIComponent(name)), device: COMPONENT_DEVICE.id, controls: [] }));
+export function galleryStories({ gallery, names = [], props = {}, generated = [], sets = {} }) {
+  return [...new Set(names)].map((name) => ({ id: 'gallery:' + name, title: name, group: sets[name]?.group || 'Gallery',
+    ...(sets[name] && {axis:sets[name].axis}),
+    path: generated.includes(name) ? '/flowstage-'+name+'.html' : gallery.replaceAll('{name}', encodeURIComponent(name)), device: COMPONENT_DEVICE.id, controls: argsToTweaks(props[name], sets[name] && Object.fromEntries(Object.keys(props[name] || {}).map(key=>[key,{
+      name:sets[name].labels?.[key], options:key===sets[name].axis ? sets[name].options : undefined,
+    }]))),
+    ...(Object.hasOwn(props,name) && { args:props[name] }) }));
 }
 
 export function checkComponentsConfig(config) {
@@ -127,6 +152,33 @@ export function checkComponentsConfig(config) {
       if (typeof gallery !== 'string' || !gallery.includes('{name}') || new URL(gallery, origin).origin !== origin ||
           /^[\s]*[\w+.-]+:/.test(gallery)) throw new Error();
     } catch { errors.push('components.gallery must be an app route containing {name}'); }
+  }
+  if (config.catalog !== undefined && (!object(config.catalog) || Object.entries(config.catalog).some(([id,entry])=>
+    !isComponentId(id) || !object(entry) || typeof entry.kind!=='string' || !Object.hasOwn(componentKinds,entry.kind) ||
+    (entry.summary!==undefined && typeof entry.summary!=='string') ||
+    ['file','styles'].some(key=>entry[key]!==undefined && (typeof entry[key]!=='string' || !entry[key] || /^(?:\/|[a-z]+:)|\\|(?:^|\/)\.\.(?:\/|$)/i.test(entry[key]))) ||
+    (entry.symbol!==undefined && (typeof entry.symbol!=='string' || !/^[a-zA-Z_$][\w$]*$/.test(entry.symbol))) ||
+    ['parts','tokens','screens'].some(key=>entry[key]!==undefined && (!Array.isArray(entry[key]) || entry[key].some(v=>typeof v!=='string' || !v.trim()))) ||
+    entry.parts?.some(v=>v===id || !isComponentId(v)))))
+    errors.push('components.catalog needs preview IDs, a primitive, product or block kind and optional summary, parts and tokens');
+  if (config.sets !== undefined && (!object(config.sets) || Object.entries(config.sets).some(([name,set])=>
+    !object(set) || !safeKey(set.axis) || !Array.isArray(set.options) || set.options.length<2 || set.options.length>16 ||
+    new Set(set.options).size!==set.options.length || !set.options.includes(config.props?.[name]?.[set.axis]) ||
+    set.options.some(v=>typeof v!=='string' || !plain.test(v) || !v.trim()) ||
+    (set.group!==undefined && typeof set.group!=='string') ||
+    (set.labels!==undefined && (!object(set.labels) || Object.values(set.labels).some(label=>typeof label!=='string'))))))
+    errors.push('components.sets needs an axis with a default prop and 2–16 unique state names');
+  if (config.generated !== undefined && (!Array.isArray(config.generated) || config.generated.some(name=>typeof name!=='string' || !/^[A-Z]\w*$/.test(name))))
+    errors.push('components.generated must list generated component names');
+  if (config.framework !== undefined && !['react','vue','svelte'].includes(config.framework)) errors.push('Unknown components.framework');
+  if (config.setup !== undefined && (typeof config.setup !== 'string' || !/^[\w.-][\w./-]*\.[jt]sx?$/.test(config.setup) || config.setup.split('/').includes('..')))
+    errors.push('components.setup must be a project-relative JavaScript or TypeScript module');
+  if (config.packages !== undefined && (!object(config.packages) || Object.entries(config.packages).some(([pkg,names])=>
+    !/^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(pkg) || !Array.isArray(names) || names.some(name=>typeof name!=='string' || !/^[A-Z]\w*$/.test(name)))))
+    errors.push('components.packages must map package names to named component exports');
+  if (config.props !== undefined && (!object(config.props) || Object.values(config.props).some(row => !object(row) ||
+    Object.entries(row).some(([k,v]) => !safeKey(k) || !['string','number','boolean'].includes(typeof v))))) {
+    errors.push('components.props must map component names to scalar defaults');
   }
   if (names !== undefined && (!Array.isArray(names) || names.some((name) => typeof name !== 'string' || !name.trim()))) {
     errors.push('components.names must be a list of component names');

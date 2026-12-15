@@ -14,7 +14,7 @@ import { SHAPE_ICON, CONNECTOR_ICON } from './shape-ui.js';
 export const LAYERS_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="m8 2 6 3-6 3-6-3z"/><path d="m2 8 6 3 6-3M2 11l6 3 6-3"/></svg>';
 const LOCK = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>';
 const UNLOCK = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.9-.7"/></svg>';
-const KIND = { screen: 'Screen', section: 'Section', sticky: 'Sticky', text: 'Text', image: 'Image', shape: 'Shape', connector: 'Connector' };
+const KIND = { component:'Component', screen: 'Screen', section: 'Section', sticky: 'Sticky', text: 'Text', image: 'Image', shape: 'Shape', connector: 'Connector' };
 
 const plain = (text) => String(text || '').split('\n').find((l) => l.trim())?.replace(/[*_`#>[\]]/g, '').trim() || '';
 

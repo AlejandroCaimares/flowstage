@@ -16,7 +16,7 @@ function parseArgs(argv) {
     if (a.startsWith('--')) {
       const [k, v] = a.slice(2).split('=');
       if (v !== undefined) out[k] = a.slice(a.indexOf('=') + 1);
-      else if (['dry-run', 'json', 'yes', 'ignore-scripts', 'write'].includes(k)) out[k] = true;
+      else if (['dry-run', 'discover', 'json', 'yes', 'ignore-scripts', 'write'].includes(k)) out[k] = true;
       else if (argv[i + 1] && !argv[i + 1].startsWith('--')) out[k] = argv[++i];
       else out[k] = true;
     } else out._.push(a);
@@ -70,7 +70,7 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       Write the tokens as one DTCG file (modes kept) or as CSS custom properties (:root plus [data-fs-theme] per mode).
   flowstage tokens lint [dir] [--json] [--fix-task]
       Find hard-coded styles that match tokens. --fix-task sends the findings as one agent task.
-  flowstage components [dir] [--json]
+  flowstage components [dir] [--discover [--write]] [--json]
       Every named component in the app and the screens that use it, read from each screen's live React, Vue or
       Svelte tree (needs Chrome). Renames in components.renames are applied; canvas-rendered apps report unavailable.
   flowstage a11y [dir] [--screen id[,id]] [--theme name|all] [--json] [--fix-task]

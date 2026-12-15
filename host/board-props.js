@@ -4,6 +4,8 @@
 // a mixed selection keeps only what applies to all of them. Everything edits the board store.
 import { h } from './util.js';
 import { I } from './design-icons.js';
+import { propFields } from './component-set.js';
+import { configure } from './component-studio.js';
 import { SECTION_COLORS } from './section-core.js';
 import { HEADS, LINES, LINE_STYLES, SHAPES } from './connector-core.js';
 import { TEXT_SIZES } from './annotation-core.js';
@@ -11,7 +13,7 @@ import { removeItems, updateBoardItems } from './board-core.js';
 
 const NOTE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M3.5 2.5h9v8l-3 3h-6z"/><path d="M12.5 10.5h-3v3"/></svg>';
 const KIND = {
-  screen: ['Screen', I.frame], section: ['Section', I.frame], sticky: ['Sticky note', NOTE_ICON],
+  component: ['Component', I.grid], screen: ['Screen', I.frame], section: ['Section', I.frame], sticky: ['Sticky note', NOTE_ICON],
   text: ['Text', I.text], image: ['Image', I.image], shape: ['Shape', I.vector], connector: ['Connector', I.vector],
 };
 const SHAPE_NAME = { rect: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond' };
@@ -130,6 +132,22 @@ export function createBoardProps(ctx, opts) {
     if (!open) return;
     const items = selected();
     const scroll = el.querySelector('.ds-body')?.scrollTop || 0;
+    const component=opts.component?.();
+    if (component) {
+      const active=el.contains(document.activeElement) && document.activeElement.dataset.fs;
+      const head=header([{name:component.title,type:'component'}]);
+      const controls=propFields(component.controls,component.values,(k,v)=>{component.set(k,v);ctx.tweaksPanel?.refresh();});
+      const states=component.states;
+      const fields=h('div',{class:'ds-body'},section('Properties',
+        ...controls, !controls.length && h('p',{class:'bp-hint'},'This component has no editable props.'),
+        controls.length && h('div',{class:'cs-actions'},
+          states && action(states.open()?'Collapse states':'Show all states',()=>states.expand(!states.open())),
+          action('Reset properties',()=>{component.reset();ctx.tweaksPanel?.refresh();}))));
+      el.replaceChildren(...[ctx.rightTabs?.('props'),head,fields].filter(Boolean));
+      fields.scrollTop=scroll;
+      if (active) el.querySelector('[data-fs="'+active+'"]')?.focus({preventScroll:true});
+      return;
+    }
     el.replaceChildren(...[ctx.rightTabs?.('props'), header(items), body(items)].filter(Boolean));
     const bodyEl = el.querySelector('.ds-body');
     if (bodyEl && scroll) bodyEl.scrollTop = scroll;
@@ -223,6 +241,16 @@ export function createBoardProps(ctx, opts) {
   }
 
   function contentSection(item) {
+    if (item.type === 'component') {
+      const story=ctx.components.story(item.story);
+      const controls=story && !item.locked && ctx.board.editable() && !ctx.guest ? ctx.components.controls(story) : [];
+      const states=opts.instanceSet?.(item.id);
+      return section('Component',
+      ...propFields(controls,item.args || {},(k,v)=>patch(item,{args:{...item.args,[k]:v}})),
+      states && row('',action(states.open()?'Collapse states':'Show all states',()=>states.expand(!states.open()))),
+      row('Source', h('span', {class:'bp-end'}, item.story)),
+      !item.locked && ctx.board.editable() && !ctx.guest && row('', action('Configure instance',()=>configure(ctx,item,changes=>patch(item,changes)))));
+    }
     if (item.type === 'sticky' || item.type === 'text') {
       return section('Content', row('Text', textarea('Text', item.text, (v) => v ? patch(item, { text: v }) : unset(item, 'text'))));
     }

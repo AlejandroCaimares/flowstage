@@ -11,6 +11,7 @@ const itemFields = {
   section: ['w', 'h', 'title', 'note', 'color'],
   sticky: ['w', 'h', 'text', 'color', 'author'],
   text: ['w', 'text', 'size', 'color'],
+  component: ['w', 'h', 'story', 'args', 'theme'],
   image: ['w', 'h', 'src', 'alt', 'hotspots'],
   shape: ['w', 'h', 'shape', 'fill', 'stroke', 'text'],
   connector: ['from', 'to', 'label', 'line', 'style', 'head'],
@@ -40,6 +41,17 @@ export function checkBoard(board, screenIds) {
     if (!id(value)) add(where, 'expected a non-empty id');
     else if (ids.has(value)) add(where, `duplicate id "${value}"`);
     else ids.add(value);
+  }
+  if (board.patterns !== undefined) {
+    const keys = new Set();
+    if (!Array.isArray(board.patterns)) add('patterns','expected a list');
+    else for (const p of board.patterns) {
+      if (!object(p) || !id(p.id) || keys.has(p.id) || !id(p.name) || !Array.isArray(p.instances) || !p.instances.length ||
+        p.instances.some(item=>item?.type!=='component' || 'id' in item || 'parent' in item) ||
+        checkBoard({version:1,pages:[{id:'preview',name:'Preview',items:p.instances.map((item,i)=>({...item,id:'item-'+i}))}]},[]).errs.length) {
+        add('patterns','expected a unique id, name and component instances');
+      } else keys.add(p.id);
+    }
   }
   for (const [p, page] of board.pages.entries()) {
     const at = `pages[${p}]`;
@@ -118,6 +130,11 @@ export function checkBoard(board, screenIds) {
       }
       if (item.hotspots !== undefined && (item.type !== 'image' || !validHotspots(item.hotspots))) {
         add(where + '.hotspots', 'expected image hotspots with unique ids, relative rectangles and a screen, page or HTTP(S) target');
+      }
+      if (item.type === 'component') {
+        if (!id(item.story)) add(where + '.story', 'expected a catalog id');
+        if (item.theme !== undefined && !id(item.theme)) add(where + '.theme', 'expected a theme name');
+        if (item.args !== undefined && (!object(item.args) || Object.values(item.args).some(v => !['string','number','boolean'].includes(typeof v)))) add(where + '.args', 'expected scalar component values');
       }
       if (item.type === 'image') {
         if (!isAssetPath(item.src)) add(where + '.src', 'expected a hashed path in flowstage-assets/');
@@ -244,7 +261,7 @@ export function addAnnotations(board, drafts, bounds, pageId) {
   const taken = new Set(board.pages.flatMap((page) => page.items.map((item) => item.id)));
   const sections = openPage(board, pageId).items.filter((item) => item.type === 'section').sort(sectionOrder);
   const items = drafts.map((draft, index) => {
-    const prefix = { sticky: 'st', text: 'txt', image: 'img', shape: 'shp', connector: 'con' }[draft.type];
+    const prefix = { component: 'cmp', sticky: 'st', text: 'txt', image: 'img', shape: 'shp', connector: 'con' }[draft.type];
     const id = makeId(taken, prefix, 'new');
     const parent = draft.type !== 'connector' && sectionAt(sections, { ...draft, ...bounds[index] });
     return { id, ...draft, ...(parent ? { parent: parent.id } : {}) };

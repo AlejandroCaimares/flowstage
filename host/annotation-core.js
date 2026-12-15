@@ -18,6 +18,10 @@ export function resizeAnnotation(item, edge, dx, dy) {
   }
   const horizontal = west ? -dx : edge.includes('e') ? dx : 0;
   const vertical = north ? -dy : edge.includes('s') ? dy : 0;
+  if (item.type === 'component') {
+    const w = Math.max(120, item.w + horizontal), h = Math.max(80, item.h + vertical);
+    return { w, h, x: west ? item.x + item.w - w : item.x, y: north ? item.y + item.h - h : item.y };
+  }
   const dw = horizontal / item.w, dh = vertical / item.h;
   const delta = Math.abs(dw) >= Math.abs(dh) ? dw : dh;
   const scale = Math.max(Math.min(1, 48 / Math.min(item.w, item.h)), 1 + delta);

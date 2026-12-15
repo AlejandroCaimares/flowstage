@@ -224,10 +224,34 @@ export function createPalette(ctx, tools) {
     activate(0, false);
   }
 
+  let searchSession = 0;
+  async function libraryResults() {
+    const pages = ctx.board.value()?.pages || [];
+    const docs = pages.find(p=>p.kind==='docs' && !p.archived);
+    const components = pages.find(p=>p.kind==='components' && !p.archived);
+    const [catalog,files] = await Promise.all([
+      components ? ctx.components.load() : null,
+      docs ? fetch(ctx.static ? '__fs/docs.json':'__fs/docs').then(r=>r.json()).catch(()=>null) : null,
+      ctx.tokenListLoading,
+    ]);
+    const out = [];
+    for (const s of catalog?.stories || []) out.push({id:'component:'+s.id, group:'Components', label:s.title, detail:s.group,
+      run:()=>ctx.go(canvasPageHash(components.id,{focus:s.id}))});
+    for (const d of files?.docs || []) out.push({id:'doc:'+d.path,group:'Docs',label:d.title,detail:d.path,
+      body:d.markdown.toLowerCase(),run:()=>ctx.go(canvasPageHash(docs.id,{focus:d.path}))});
+    return out;
+  }
+
   function open() {
     previousFocus = document.activeElement;
     closeMenu();
     items = paletteProviders.flatMap((provider) => provider(ctx, tools));
+    const session = ++searchSession;
+    libraryResults().then(extra=>{
+      if (!dialog.open || session !== searchSession) return;
+      items = [...items.filter(i=>i.group!=='Tokens'),...tokens(ctx),...extra];
+      render();
+    });
     input.value = '';
     input.setAttribute('aria-expanded', 'true');
     dialog.showModal();

@@ -9,6 +9,7 @@
 import { h } from './util.js';
 
 const MODES = [['board', 'Board'], ['list', 'List']];
+export const COMPONENT_MODES = [['board','Board'],['grid','Grid'],['list','List']];
 const MIN_Z = 0.1, MAX_Z = 2, PAD = 64;
 const live = new Set(); // WeakRefs, so a page that is gone costs nothing
 const clamp = (z) => Math.max(MIN_Z, Math.min(MAX_Z, z));
@@ -22,11 +23,13 @@ export function refreshPageLayouts() {
  * capture() runs before the layout changes. change() can repaint and return the item to keep in view.
  * Returns { el: the switch, mode(), all(), sync() }.
  */
-export function pageLayout(ctx, el, { capture, change } = {}) {
+export function pageLayout(ctx, el, { capture, change, onViewChange, navigateView } = {}) {
+  const modes = navigateView ? COMPONENT_MODES : MODES;
   const enabled = () => ctx.prefs.tweaks?.pageBoard !== false;
   // The board is the default; List is the other way to read the page. (A saved 'grid' from before is the board now.)
-  const mode = () => (!enabled() || ctx.prefs.pageLayout === 'list' ? 'list' : 'board');
+  const mode = () => (!enabled() || (!navigateView && ctx.prefs.pageLayout === 'list') ? 'list' : 'board');
   const set = (next) => {
+    if (navigateView) return navigateView(next);
     ctx.prefs.pageLayout = next; ctx.savePrefs(); sync();
     seg.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
   };
@@ -40,6 +43,7 @@ export function pageLayout(ctx, el, { capture, change } = {}) {
     el.style.setProperty('--pgl-y', view.y + 'px');
     el.style.setProperty('--pgl-z', String(view.z));
     ctx.onBoardZoom?.(view.z);
+    onViewChange?.();
     // Comment pins keep their on-screen size at any zoom.
     if (!paintView.queued) { paintView.queued = true; requestAnimationFrame(() => { paintView.queued = false; ctx.comments?.rescale?.(); }); }
   };
@@ -75,11 +79,12 @@ export function pageLayout(ctx, el, { capture, change } = {}) {
   // Keep the same buttons mounted for keyboard focus, even when a view rebuilds its header.
   const ICON = (d) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const ICONS = {
-    board: ICON('<rect x="2" y="2.5" width="5" height="5" rx="1"/><rect x="9" y="2.5" width="5" height="3.2" rx="1"/><rect x="9" y="7.5" width="5" height="6" rx="1"/><rect x="2" y="9.5" width="5" height="4" rx="1"/>'),
+    grid: ICON('<rect x="2" y="2" width="4.7" height="4.7" rx=".8"/><rect x="9.3" y="2" width="4.7" height="4.7" rx=".8"/><rect x="2" y="9.3" width="4.7" height="4.7" rx=".8"/><rect x="9.3" y="9.3" width="4.7" height="4.7" rx=".8"/>'),
+    board: ICON('<path d="M1 2.5h14M2.5 2.5v7.2a.8.8 0 0 0 .8.8h9.4a.8.8 0 0 0 .8-.8V2.5M8 1v1.5M8 10.5v1.7M5 14.5l3-2.3 3 2.3"/>'),
     list: ICON('<path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><circle cx="2.8" cy="4" r=".7"/><circle cx="2.8" cy="8" r=".7"/><circle cx="2.8" cy="12" r=".7"/>'),
   };
   const seg = h('div', { class: 'seg pgl-seg', role: 'group', 'aria-label': 'Page layout' },
-    ...MODES.map(([k, text]) => h('button', { type: 'button', 'data-layout': k, 'data-fs': 'layout-' + k, onclick: () => set(k) }, h('span', { html: ICONS[k] }), text)));
+    ...modes.map(([k, text]) => h('button', { type: 'button', 'data-layout': k, 'data-fs': 'layout-' + k, onclick: () => set(k) }, h('span', { html: ICONS[k] }), text)));
   const root = h('div', { class: 'pgl-switch', hidden: true }, seg);
   el.prepend(root);
   seg.addEventListener('keydown', (event) => {
@@ -90,13 +95,15 @@ export function pageLayout(ctx, el, { capture, change } = {}) {
     if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation();
-    set(event.key === 'ArrowLeft' ? 'board' : 'list');
+    const current=modes.findIndex(([key])=>key===mode());
+    const step=event.key==='ArrowLeft' ? -1 : 1;
+    set(modes[Math.max(0,Math.min(modes.length-1,current+step))][0]);
   });
   /** A fresh Board | List toggle (two icon buttons with the toolbar's hover tooltips) for a panel header; each call makes its own. */
-  function viewToggle() {
+  function viewToggle(current=mode()) {
     if (!enabled()) return null;
     const wrap = h('div', { class: 'pgl-vt', role: 'group', 'aria-label': 'View' },
-      ...MODES.map(([k, text]) => h('button', { type: 'button', class: 'pgl-vt-btn', 'data-tb': text, 'data-tbk': '', 'data-pgl': 'view-' + k, 'aria-label': text + ' view', 'aria-pressed': String(mode() === k), onclick: () => set(k), html: ICONS[k] })));
+      ...modes.map(([k, text]) => h('button', { type: 'button', class: 'pgl-vt-btn', 'data-tb': text, 'data-tbk': '', 'data-pgl': 'view-' + k, 'aria-label': text + ' view', 'aria-pressed': String(current === k), onclick: () => set(k), html: ICONS[k] })));
     return wrap;
   }
 
@@ -446,7 +453,7 @@ export function pageLayout(ctx, el, { capture, change } = {}) {
     paintView();
     clearTimeout(focus.t); focus.t = setTimeout(() => m.classList.remove('pgl-easing'), 420);
   }
-  const api = { el: root, mode, all: () => mode() !== 'list', sync, fit, focus, reveal, tidy, restore: () => resetLayout(), zoomBy, zoom: () => view.z, viewToggle,
+  const api = { el: root, mode, reflow: arrange, all: () => mode() !== 'list', sync, fit, focus, reveal, tidy, restore: () => resetLayout(), zoomBy, zoom: () => view.z, viewToggle,
     toggleSnap() { ctx.prefs.pageSnap = !snapOn(); ctx.savePrefs(); }, snapOn: () => snapOn() };
   live.add(new WeakRef(api));
   sync();

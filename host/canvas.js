@@ -1,9 +1,14 @@
 import { paintFigmaWaiting } from './figma-import-ui.js';
 import { responsiveDevice, responsiveKey } from './responsive-core.js';
 import { openResponsiveSet } from './responsive-ui.js';
+import { insertPattern } from './patterns-core.js';
+import { componentSet } from './component-set.js';
+import { buildScreens, componentShelf, configure, paintInstance, generate, scan, patternDialog, health, manageLibraries } from './component-studio.js';
+import { openLibraryConnect } from './connect-view.js';
 import { captureCanvas, downloadBoardImage } from './export-image.js';
 import { createCodeView } from './code-view.js';
 import { createComponentsView } from './components-view.js';
+import { editGuide } from './doc-embeds.js';
 import { createDocsView } from './docs-view.js';
 import { canvasFrames } from './canvas-frames.js';
 import { createPages } from './pages.js';
@@ -31,7 +36,7 @@ import { createBoardProps } from './board-props.js';
 import { contextMenu } from './context-menu.js';
 import { I } from './design-icons.js';
 
-const KIND_TITLE = { screen: 'Screen', section: 'Section', sticky: 'Sticky note', text: 'Text', image: 'Image', shape: 'Shape', connector: 'Connector' };
+const KIND_TITLE = { component: 'Component', screen: 'Screen', section: 'Section', sticky: 'Sticky note', text: 'Text', image: 'Image', shape: 'Shape', connector: 'Connector' };
 const CTX_ICONS = {
   sticky: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M3.5 2.5h9v8l-3 3h-6z"/><path d="M12.5 10.5h-3v3"/></svg>',
   lock: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>',
@@ -323,6 +328,46 @@ export function mountCanvas(root, ctx, route) {
     return el;
   }
 
+  const instanceSets=new WeakMap();
+  async function renderInstance(el,item) {
+    const expanded=instanceSets.get(el)?.open();
+    const result=await paintInstance(ctx,el,item);
+    if (!result) return;
+    const {story,name}=result;
+    instanceSets.delete(el);
+    el.classList.remove('cs-set','cs-open');
+    if (!story?.axis || item.locked || !ctx.board.editable() || ctx.guest) return;
+    const current=()=>pageOf(model())?.items.find(i=>i.id===item.id);
+    const select=()=>{editor.pickAny(item.id);ctx.openProperties();};
+    const set=componentSet(ctx,{screen:story,el,name},{
+      expanded, theme:item.theme, select,
+      get:()=>current()?.args || {},
+      change:(key,value)=>{
+        const latest=current();
+        if (latest && !latest.locked) patchItem(latest,{args:{...latest.args,[key]:value}});
+      },
+      focus:()=>{
+        props.update();
+        requestAnimationFrame(()=>{
+          const latest=current();
+          if (!latest || !el.isConnected) return;
+          const extra=el.querySelector('.cs-extra');
+          const w=Math.max(latest.w,extra.offsetWidth), h=latest.h+extra.offsetHeight;
+          const style=getComputedStyle(document.documentElement);
+          const left=parseFloat(style.getPropertyValue('--dock-l')) || 0;
+          const right=parseFloat(style.getPropertyValue('--dock-w')) || 0;
+          const available=viewport.clientWidth-left-right;
+          z=Math.max(.05,Math.min(1,(available-96)/w,(viewport.clientHeight-200)/h));
+          tx=left+available/2-(latest.x+w/2)*z;
+          ty=viewport.clientHeight/2-(latest.y+h/2)*z;
+          apply();
+        });
+      },
+    });
+    instanceSets.set(el,set);
+    if (editor.selectionRaw().has(item.id)) props.update();
+  }
+
   function decoration(item) {
     let el = decorations.get(item.id);
     if (el && el.dataset.type !== item.type) { el.remove(); el = null; }
@@ -332,7 +377,7 @@ export function mountCanvas(root, ctx, route) {
       decorations.set(item.id, el);
     }
     previewBox(el, item);
-    const fields = item.type === 'section' ? ['color', 'title', 'note']
+    const fields = item.type === 'component' ? ['story','theme','args','name','locked'] : item.type === 'section' ? ['color', 'title', 'note']
       : item.type === 'image' ? ['src', 'alt', 'hotspots'] : item.type === 'shape' ? ['shape', 'fill', 'stroke', 'text'] : ['color', 'size', 'text', 'author'];
     const prior = painted.get(el);
     if (prior && fields.every((key) => prior[key] === item[key])) return el;
@@ -343,7 +388,8 @@ export function mountCanvas(root, ctx, route) {
         h('span', { class: 'cv-section-title', html: esc(sectionTitle(item)) }),
         item.note ? h('span', { class: 'sub', html: md(item.note) }) : null);
       el.replaceChildren(label);
-    } else if (item.type === 'shape') paintShape(el, item);
+    } else if (item.type === 'component') void renderInstance(el,item);
+    else if (item.type === 'shape') paintShape(el, item);
     else paintAnnotation(el, item);
     return el;
   }
@@ -553,6 +599,8 @@ export function mountCanvas(root, ctx, route) {
   const props = createBoardProps(ctx, {
     model,
     pageId: () => pageId,
+    component: () => componentsView?.tweaks(),
+    instanceSet: id=>instanceSets.get(decorations.get(id)),
     selection: () => editor.selectionRaw(),
     commit: (before, next) => ctx.board.commit(before, next),
     screenById: (id) => byId.get(id),
@@ -571,9 +619,9 @@ export function mountCanvas(root, ctx, route) {
     },
     onOpenChange: () => ctx.renderTopbar(),
   });
-  const propsSupported = () => !isFullPage();
+  const propsSupported = () => !isFullPage() || (isComponents() && (canvasParams.has('component') || canvasParams.has('focus') || !['grid','list'].includes(canvasParams.get('view'))));
   const closeProps = () => props.setOpen(false);
-  if (route.params.get('props') === '1') props.setOpen(true);
+
 
   // ---------- right-click menus ----------
   const patchItem = (item, changes) => {
@@ -601,6 +649,9 @@ export function mountCanvas(root, ctx, route) {
     const picked = (pageOf(model())?.items || []).filter((i) => selectedIds.has(i.id));
     if (picked.length > 1) {
       contextMenu({ x, y, label: `${picked.length} objects`, items: [
+        ...(!ctx.guest && picked.every(i=>i.type==='component') ? [{label:'Save pattern',icon:I.grid,run:()=>patternDialog(ctx,picked)}] : []),
+        ...(!ctx.static && !ctx.guest ? [{label:'Create component from selection',icon:I.grid,run:()=>generate(ctx,pageId,
+          'Compose a reusable component from these board items. Preserve layout, props and token bindings.\n'+JSON.stringify(picked))}] : []),
         { label: 'Properties', hint: 'I', icon, run: () => props.setOpen(true) },
         { sep: true },
         { label: 'Bring to front', icon: CTX_ICONS.front, run: () => { const before = model(); ctx.board.commit(before, updateBoardItems(before, picked.map((i) => ({ ...i, z: frontZ() })), pageId)); } },
@@ -614,6 +665,15 @@ export function mountCanvas(root, ctx, route) {
     }
 
     const items = [];
+    if (item.type === 'component' && !item.locked) {
+      items.push({label:'Configure component', icon:I.design, run:()=>configure(ctx,item,changes=>{
+        const current = pageOf(model()).items.find(i=>i.id===item.id);
+        if (current && !current.locked) patchItem(current,changes);
+      })}, {label:'Duplicate component', icon:I.grid, run:()=>{
+        const { id, parent, ...draft } = item;
+        editor.insertComponent({...draft, x:item.x+item.w+24});
+      }});
+    }
     if (item.type === 'screen') {
       const sc = byId.get(item.screen);
       items.push({ label: 'Open in Prototype', hint: '↵', icon: I.chevron, run: () => ctx.go('#/prototype?screen=' + encodeURIComponent(item.screen) + '&solo=auto') });
@@ -651,11 +711,33 @@ export function mountCanvas(root, ctx, route) {
     contextMenu({ x, y, label: `${kind} actions`, items });
   }
 
+  const shelf = componentShelf(ctx,root,viewport,(story,x,y)=>{
+    if (isFullPage() || !ctx.board.editable()) return;
+    const r = board.getBoundingClientRect();
+    editor.insertComponent({type:'component',story:story.id,name:story.title,args:{...ctx.components.values(story.id)},
+      x:Math.round((x-r.left)/z)-180,y:Math.round((y-r.top)/z)-120,w:360,h:240});
+  });
+
+  function insertComponent(x, y) {
+    const rect = board.getBoundingClientRect();
+    const targetPage = pageId;
+    const point = { x: Math.round((x - rect.left) / z), y: Math.round((y - rect.top) / z) };
+    configure(ctx, null, props => {
+      if (pageId === targetPage) editor.insertComponent({ type:'component', ...point, w:360, h:240, ...props });
+    });
+  }
+
   function emptyMenu(x, y) {
     const editable = ctx.board.editable() && !ctx.present;
     const items = [];
     if (editable) {
+      if (model().patterns?.length) items.push({label:'Insert pattern', icon:I.grid,run:()=>patternDialog(ctx,null,id=>{
+        const before = model(), rect = board.getBoundingClientRect();
+        const result = insertPattern(before,id,pageId,{x:Math.round((x-rect.left)/z),y:Math.round((y-rect.top)/z)});
+        ctx.board.commit(before,result.board);
+      })});
       items.push(
+        { label: 'Add component', icon: I.grid, run: () => insertComponent(x,y) },
         { label: 'Add sticky note', hint: 'N', icon: CTX_ICONS.sticky, run: () => { editor.setPlacement('sticky'); ctx.renderTopbar(); } },
         { label: 'Add text', icon: I.text, run: () => { editor.setPlacement('text'); ctx.renderTopbar(); } },
         { label: 'Add shape', hint: 'O', icon: I.vector, run: () => { editor.setPlacement('shape'); ctx.renderTopbar(); } },
@@ -695,9 +777,11 @@ export function mountCanvas(root, ctx, route) {
   });
 
   // ---------- layers panel (L) ----------
-  function layersOpen() { return !!ctx.prefs.canvasLayers; }
+  const componentSidebar = () => pageOf(model())?.kind === 'components';
+  function layersOpen() { return componentSidebar() ? ctx.prefs.componentLayers !== false : !!ctx.prefs.canvasLayers; }
   function setLayersOpen(v) {
-    ctx.prefs.canvasLayers = !!v; ctx.savePrefs();
+    ctx.prefs[componentSidebar() ? 'componentLayers' : 'canvasLayers'] = !!v;
+    ctx.savePrefs();
     side.classList.toggle('gone', !layersOpen());
     if (layersOpen()) layers.paint();
     ctx.renderTopbar();
@@ -1100,10 +1184,23 @@ export function mountCanvas(root, ctx, route) {
   function toolbarItems() {
     const tools = pageView()?.toolbarItems?.() || [];
     const b = boardPage();
+    if (!ctx.static && !ctx.guest) {
+      if (isDocs()) tools.push({id:'new-guide',label:'New guide',icon:BAR_ICON('<path d="M8 1v14M1 8h14"/>'),onclick:()=>editGuide(ctx,null,()=>ctx.view.reload())});
+      if (!isFullPage() && model().patterns?.length && m.components?.gallery && m.app)
+        tools.push({id:'build-screens',label:'Create screens from patterns',icon:I.grid,onclick:()=>buildScreens(ctx)});
+      if (isComponents() || isDocs() || isTokensPage()) tools.push({id:'system-health',label:'Design system health',icon:BAR_ICON('<path d="M1 8h3l2-5 4 10 2-5h3"/>'),onclick:()=>health(ctx,pageId)});
+      if (isComponents()) tools.push(
+        {id:'discover', label:'Scan repository',icon:BAR_ICON('<circle cx="6.5" cy="6.5" r="4.5"/><path d="m10 10 4 4"/>'),onclick:()=>scan(ctx,pageId)},
+        {id:'generate',label:'Generate component',icon:BAR_ICON('<path d="M8 1v14M1 8h14"/>'),onclick:()=>generate(ctx,pageId)});
+      if ((isComponents() || isDocs() || isTokensPage()) && m.library) tools.push({id:'manage-libraries',label:'Manage libraries',icon:I.layers,onclick:()=>manageLibraries(ctx)});
+      if ((isComponents() || isDocs() || isTokensPage()) && !m.library) tools.push({id:'connect-library',label:'Connect a design system',icon:BAR_ICON('<path d="M7 5l2-2a3 3 0 0 1 4 4l-2 2M9 11l-2 2a3 3 0 0 1-4-4l2-2M5 11l6-6"/>'),onclick:()=>openLibraryConnect({onConnected:()=>location.reload()})});
+    }
     if (isComponents() || isDocs()) tools.push({
       id: 'refresh-page', label: isDocs() ? 'Refresh docs' : 'Refresh components', key: 'R',
       icon: BAR_ICON('<path d="M13 6a5.3 5.3 0 1 0 0 4M13 2v4H9"/>'), onclick: () => ctx.view.reload(),
     });
+    if (!isFullPage() && ctx.board.editable() && m.components) tools.push({id:'component-shelf',label:'Insert components',
+      icon:BAR_ICON('<path d="m8 1 3 3-3 3-3-3zM4 5l3 3-3 3-3-3zm8 0 3 3-3 3-3-3zM8 9l3 3-3 3-3-3z"/>'),onclick:shelf.toggle});
     if (b || (!isFullPage() && ctx.board.editable())) tools.push({
       id: 'tidy', label: 'Tidy up', key: b ? '' : 'Ctrl+Alt+T', icon: I.grid, onclick: tidyAny,
     });
@@ -1147,7 +1244,7 @@ export function mountCanvas(root, ctx, route) {
     root.classList.toggle('cv-components-page', isComponents());
     if (!isComponents()) { componentsView?.close(); return; }
     if (!componentsView) {
-      componentsView = createComponentsView(ctx, { pageId: () => pageId });
+      componentsView = createComponentsView(ctx, { pageId: () => pageId, refreshProps: () => props.update() });
       root.append(componentsView.el);
     }
     componentsView.open(params);
@@ -1158,7 +1255,7 @@ export function mountCanvas(root, ctx, route) {
   const isDocs = () => pageOf(model())?.kind === 'docs';
   const isTokensPage = () => pageOf(model())?.kind === 'tokens';
   const isCode = () => canvasParams.has('code') || pageOf(model())?.kind === 'code';
-  // Pages that show a document, not a board of screens: no drawing tools, no Properties, no Design in the tool bar.
+  // Full pages hide drawing tools. Components supply their own Properties controls.
   const isFullPage = () => isComponents() || isDocs() || isTokensPage() || isCode();
   let codeView;
   function paintCodePage() {
@@ -1202,6 +1299,7 @@ export function mountCanvas(root, ctx, route) {
   }
 
   function repaintPage() {
+    side.classList.toggle('gone', !layersOpen());
     applyBranch();
     paintTokensPage();
     paintComponentsPage();
@@ -1215,12 +1313,14 @@ export function mountCanvas(root, ctx, route) {
     mountVisible();
     ctx.comments.rescale();
     ctx.design.rescale();
-    if (isFullPage()) props.setOpen(false);
+    if (!propsSupported()) props.setOpen(false);
+    else if (canvasParams.get('props')==='1' && !props.isOpen()) props.setOpen(true);
     props.update();
     ctx.renderTopbar();
   }
 
   function switchPage(id) {
+    shelf.close();
     if (id === pageId) return false;
     layers.cancel();
     designCard = null;
@@ -1237,7 +1337,7 @@ export function mountCanvas(root, ctx, route) {
   }
 
   function openCanvasPage(id) {
-    if ((id !== pageId || canvasParams.has('code')) && model()?.pages.some((p) => p.id === id)) ctx.go(canvasPageHash(id));
+    if ((id !== pageId || canvasParams.has('code') || isComponents()) && model()?.pages.some((p) => p.id === id)) ctx.go(canvasPageHash(id));
   }
 
   pageIndex = model()?.pages.findIndex((p) => p.id === pageId) ?? 0;
@@ -1304,6 +1404,7 @@ export function mountCanvas(root, ctx, route) {
   const reloadAll = () => {
     resolved.clear();
     frames.reload([...pool.values()].flat());
+    for (const [item,el] of entries) if (item.type==='component') void renderInstance(el,item);
   };
 
   return {
@@ -1336,7 +1437,11 @@ export function mountCanvas(root, ctx, route) {
       for (const list of pool.values()) for (const c of list) c.frame.destroy();
     },
     reload: () => isComponents() ? componentsView.reload() : isDocs() ? docsView.reload() : reloadAll(),
-    onTheme: () => isComponents() ? componentsView.onTheme() : reloadAll(),
+    onTheme() {
+      if (isComponents()) return componentsView.onTheme();
+      if (isDocs()) return docsView.reload();
+      reloadAll();
+    },
     onShots: reloadAll,
     onComments() { componentsView?.onComments(); paintSignoff(); pages.paint(); tokensView?.onComments(); },
     onDocs: () => docsView?.onDocs(),
@@ -1416,6 +1521,8 @@ export function mountCanvas(root, ctx, route) {
       switchPage(pageFor(data, q) ?? 'main');
       paintTokensPage(q);
       paintComponentsPage(q);
+      if (!propsSupported() && props.isOpen()) props.setOpen(false);
+      paintBoardBar();
       paintDocsPage(q);
       paintCodePage();
       pageIndex = data?.pages.findIndex((p) => p.id === pageId) ?? 0;
@@ -1426,6 +1533,7 @@ export function mountCanvas(root, ctx, route) {
     },
     /** The screen picked on the board (a tweak request says which screen was showing). */
     selectedStory: () => componentsView?.selectedStory(),
+    expandStory: id=>componentsView?.expandStory(id),
     componentTweaks: () => componentsView?.tweaks(),
     selected: editor.selected,
     // Multiplayer: the camera as the board point in the middle of the window, and the zoom.

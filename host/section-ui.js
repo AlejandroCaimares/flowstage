@@ -66,8 +66,8 @@ export function sectionOverlay(viewport, onColor, onFit, onSize, onShape = () =>
       components.hidden = item.type !== 'section';
       for (const button of exports) button.hidden = item.type !== 'section';
       fit.disabled = !hasContents;
-      toolbar.setAttribute('aria-label', { section: 'Section tools', sticky: 'Sticky tools', text: 'Text tools', image: 'Image tools', shape: 'Shape tools' }[item.type]);
-      toolbar.hidden = !!resizing;
+      toolbar.setAttribute('aria-label', { component: 'Component tools', section: 'Section tools', sticky: 'Sticky tools', text: 'Text tools', image: 'Image tools', shape: 'Shape tools' }[item.type]);
+      toolbar.hidden = !!resizing || item.type === 'component';
       size.hidden = !resizing;
       if (resizing) size.textContent = isText ? `${resizing.w} px` : `${resizing.w} × ${resizing.h}`;
       const section = item.type === 'section';

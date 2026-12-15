@@ -1,6 +1,9 @@
+import { createComponentBrowser } from './component-browser.js';
+import { componentSet } from './component-set.js';
+import { placeOnBoard } from './component-studio.js';
 import { canvasFrames } from './canvas-frames.js';
 import { newId } from './comments-core.js';
-import { canSetStoryArg, COMPONENT_BRIDGE, formatStoryArgChange, groupStories, preparedStory, storyArgsTaskText } from './components-core.js';
+import { componentKinds, sectionOf, canSetStoryArg, COMPONENT_BRIDGE, formatStoryArgChange, groupStories, preparedStory, storyArgsTaskText } from './components-core.js';
 import { compareHash } from './compare-core.js';
 import { openLibraryConnect, openStorybookConnect, uploadFiles } from './connect-view.js';
 import { createFrame } from './frame.js';
@@ -14,7 +17,7 @@ import { pageLayout } from './page-layout.js';
 import { pageComments } from './page-comments.js';
 import { COMPONENT, pageTree } from './page-tree.js';
 
-export function createComponentsView(ctx, { pageId }) {
+export function createComponentsView(ctx, { pageId, refreshProps }) {
   const catalog = ctx.components;
   const status = h('p', { class: 'muted', role: 'status' });
   const help = h('details', { class: 'cp-help' },
@@ -27,10 +30,29 @@ export function createComponentsView(ctx, { pageId }) {
   const el = h('div', { class: 'tk-view cp-view', hidden: true },
     h('header', { class: 'tk-head' }, h('div', { class: 'tk-title' }, h('h1', null, 'Components'), status, usageNote), help),
     h('div', { class: 'tk-body' }, nav, main));
-  const layout = pageLayout(ctx, el, { change: () => selected?.el });
+  let scheduler, hovered=null;
+  const layout = pageLayout(ctx, el, { change: () => selected?.el, onViewChange:()=>scheduler?.schedule(),
+    navigateView:view=>ctx.go(browser.indexHash(view)) });
+  main.addEventListener('transitionend',()=>scheduler?.schedule());
   const notice = h('div', { class: 'pgl-notice', role: 'status', hidden: true });
-  el.append(notice);
+  const jump=h('nav',{class:'cp-jump','aria-label':'Browse component library',hidden:true});
+  const browser=createComponentBrowser(ctx,pageId,refreshProps);
+  let browseKey=null;
+  el.append(notice,jump,browser.el);
   const treeOpen = new Set(['root']);
+  const knownGroups = new Set();
+  function refreshTree() {
+    for (const story of data?.stories || []) {
+      const key='g:'+sectionOf(story);
+      if (!knownGroups.has(key) || story.id===browseKey) treeOpen.add(key);
+      knownGroups.add(key);
+    }
+    ctx.refreshLayers?.();
+    if (browseKey && browseKey!=='grid' && browseKey!=='list') requestAnimationFrame(()=>{
+      const activeRow=document.querySelector('.cv-layers .lt-row.on');
+      activeRow?.scrollIntoView({block:'nearest'});
+    });
+  }
   pageComments(ctx, el, { view: 'components', pageId }); // the comment cursor works on this page
   el.addEventListener('contextmenu', (e) => {
     if (e.target.closest('.cp-card, input, textarea, select, button, a, .fs-menu')) return;
@@ -40,7 +62,7 @@ export function createComponentsView(ctx, { pageId }) {
     contextMenu({ x: e.clientX, y: e.clientY, label: 'Components page', items });
   });
 
-  let cards = [], selected = null, scheduler, generation = 0, active = false, currentPage;
+  let cards = [], selected = null, generation = 0, active = false, currentPage;
   let focusId, data, sending = false, usageUnsub = null;
   let library = null;
   const storyTasks = new Map();
@@ -54,7 +76,9 @@ export function createComponentsView(ctx, { pageId }) {
     selected = card;
     selected.el.classList.add('on');
     selected.name.setAttribute('aria-pressed', 'true');
+    refreshTree();
     ctx.tweaksPanel?.refresh();
+    refreshProps?.();
     scheduler?.schedule();
   };
   const lookup = (id) => cards.find((card) => card.screen.id === id);
@@ -69,7 +93,7 @@ export function createComponentsView(ctx, { pageId }) {
     if (story?.id === card.screen.storyId && catalog.prepared(card.screen, story)) {
       if (catalog.url(card.screen, card.frame.device) !== card.frame.url) scheduler?.refresh(card);
       paintStorySync(card);
-      if (selected === card) ctx.tweaksPanel?.refresh();
+      if (selected === card) {ctx.tweaksPanel?.refresh(); refreshProps?.();}
     }
   }
 
@@ -99,7 +123,7 @@ export function createComponentsView(ctx, { pageId }) {
     pins.style.cssText = `width:${d.w}px;height:${d.h}px`;
     frameBox.append(pins);
     const name = h('button', { class: 'cp-name', type: 'button', title: screen.title, 'aria-pressed': 'false',
-      onclick: () => setSelection(card) }, screen.title);
+      onclick: () => { setSelection(card); ctx.openProperties(); } }, screen.title);
     const usage = h('button', { class: 'cp-usage', type: 'button', hidden: true, 'data-fs': 'story-used-' + screen.id,
       onclick: (event) => { event.stopPropagation(); openUsage(card); } });
     const bridge = h('span', { class: 'cp-bridge', hidden: true }, 'Inspection unavailable');
@@ -111,7 +135,9 @@ export function createComponentsView(ctx, { pageId }) {
     const openFigma = screen.figma
       ? h('a', { class: 'cp-figma-open', href: screen.figma, target: '_blank', rel: 'noopener', title: 'Open this story in Figma' }, 'Figma reference ↗') : null;
     const actions = menu({ title: 'Story actions', align: 'right', items: [
-      ...(screen.storyId ? [{ value: 'args', label: 'Edit args' }, { value: 'grid', label: 'State grid' }] : []),
+      {value:'details',label:'Component details'},
+      ...(ctx.board.editable() && !ctx.guest ? [{value:'place',label:'Add to board'}] : []),
+      ...(screen.storyId || screen.controls?.length ? [{ value: 'args', label: 'Edit args' }, { value: 'grid', label: 'State grid' }] : []),
       ...(screen.figma ? [{ value: 'figma', label: 'Open in Figma' }] : []),
       ...(screen.figmaNodeId ? [{ value: 'figma-compare', label: 'Compare with Figma' }] : []),
       ...(data.stories.length > 1 ? [{ value: 'compare', label: 'Compare with…' }] : []),
@@ -124,9 +150,17 @@ export function createComponentsView(ctx, { pageId }) {
     const meta = h('div', { class: 'cp-card-meta' }, usage, external, openFigma, signoff);
     const cardEl = h('article', { class: 'cp-card', 'data-story': screen.id },
       h('div', { class: 'cp-card-head' },
-        h('div', { class: 'cp-card-title' }, name, actions), meta), body, sync?.el);
+        h('div', { class: 'cp-card-title' }, name,
+          h('button',{type:'button',class:'cp-details','data-fs':'component-details','aria-label':'Details for '+screen.title,onclick:()=>action('details',card)},'Details'),actions), meta), body, sync?.el);
     body.append(bridge);
     const card = { el: cardEl, name, usage, bridge, signoff, designLayer, screen, frame: f, pic, frameBox, figmaFig, figmaImg, sync };
+    if (screen.axis) card.set=componentSet(ctx,card,{
+      select:()=>{setSelection(card);ctx.openProperties();},
+      change:(key,value)=>{setStoryValues(card,{...values(card),[key]:value});ctx.tweaksPanel?.refresh();},
+      focus:()=>{refreshProps?.(); layout.reflow(); requestAnimationFrame(()=>requestAnimationFrame(()=>{if (card.el.isConnected) layout.focus(card.el);}));},
+    });
+    cardEl.addEventListener('pointerenter',()=>{hovered=card; scheduler?.schedule();});
+    cardEl.addEventListener('pointerleave',()=>{if (hovered===card) hovered=null;});
     frameBox.addEventListener('pointerdown', () => setSelection(card), true);
     cardEl.addEventListener('contextmenu', (e) => {
       e.preventDefault();
@@ -138,6 +172,7 @@ export function createComponentsView(ctx, { pageId }) {
         try { await navigator.clipboard.writeText(text); ctx.toast(`Copied ${what}`, 'info', 1600); } catch { ctx.toast('Could not copy.', 'error'); }
       };
       const items = [
+        ...(ctx.board.editable() && !ctx.guest ? [{label:'Add to board',run:()=>placeOnBoard(ctx,screen)}] : []),
         { label: 'Open preview', hint: '↗', run: () => action('preview', card) },
         ...(screen.storyId ? [{ label: 'Edit args', run: () => action('args', card) }, { label: 'State grid', run: () => action('grid', card) }] : []),
         ...(screen.figma ? [{ label: 'Open in Figma', run: () => action('figma', card) }] : []),
@@ -193,6 +228,8 @@ export function createComponentsView(ctx, { pageId }) {
     // New edits after a send are a new change set: the save button comes back.
     if (storyTasks.get(card.screen.id) === 'sent') storyTasks.delete(card.screen.id);
     catalog.set(card.screen.id, next);
+    card.set?.paint();
+    if (selected===card) refreshProps?.();
     scheduler.refresh(card);
     scheduler.invalidatePicture(card);
     paintStorySync(card);
@@ -296,6 +333,8 @@ export function createComponentsView(ctx, { pageId }) {
   function action(value, card) {
     const sc = card.screen;
     setSelection(card);
+    if (value === 'details') ctx.go(browser.detailHash(sc.id));
+    if (value === 'place') placeOnBoard(ctx,sc);
     if (value === 'args') ctx.openTweaks();
     if (value === 'preview') window.open(catalog.url(sc, card.frame.device), '_blank', 'noopener');
     if (value === 'figma') window.open(sc.figma, '_blank', 'noopener');
@@ -436,6 +475,8 @@ export function createComponentsView(ctx, { pageId }) {
   }
 
   function release() {
+    browser.clear();
+    el.classList.remove('cp-browsing');
     scheduler?.close();
     scheduler = null;
     usageUnsub?.();
@@ -447,15 +488,17 @@ export function createComponentsView(ctx, { pageId }) {
       card.frame.destroy();
     }
     cards = [];
-    selected = null;
+    selected = null; hovered=null;
+    jump.replaceChildren(); jump.hidden=true;
     nav.replaceChildren();
     main.replaceChildren();
   }
   function focus(id) {
     const card = lookup(id);
     if (!card) return;
-    layout.reveal(card.el);
     setSelection(card);
+    if (card.set && new URLSearchParams(location.hash.split('?')[1]).get('expanded')==='1') card.set.expand(true);
+    else layout.focus(card.el);
   }
 
   async function load(refresh = false, restart = false) {
@@ -480,6 +523,7 @@ export function createComponentsView(ctx, { pageId }) {
     help.hidden = true;
     nav.hidden = true;
     if (data.error) {
+      ctx.refreshLayers?.();
       status.textContent = '';
       main.replaceChildren(h('div', { class: 'tk-empty' }, h('h2', null, 'Could not load components'),
         h('p', null, data.error),
@@ -490,14 +534,30 @@ export function createComponentsView(ctx, { pageId }) {
     help.hidden = data.source !== 'storybook' || !data.stories.length;
     const sources = data.sources || [];
     if (!data.stories.length && !sources.length) {
+      ctx.refreshLayers?.();
       library = ctx.static || !ctx.manifest?.library ? null : await loadLibrary();
       return paintEmpty();
+    }
+    if (browseKey!==null && data.stories.length) {
+      el.classList.add('cp-browsing');
+      browser.show(data,browseKey);
+      refreshTree();
+      ctx.tweaksPanel?.refresh();
+      refreshProps?.();
+      ctx.renderTopbar();
+      return;
     }
     nav.hidden = false;
     function renderGroup(parent, title, stories, heading = 'h2') {
       const group = h('section', { class: 'tk-section', id: 'cp-' + String(title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') }, h(heading, null, title));
       nav.append(h('button', { class: 'tk-nav-item', onclick: () => group.scrollIntoView({ block: 'start' }) },
         title, h('span', { class: 'tk-count' }, String(stories.length))));
+      const kind=stories[0]?.entry?.kind;
+      if (kind) {
+        group.dataset.kind=kind;
+        group.firstChild.append(h('span',{class:'cp-total'},stories.length));
+        group.append(h('p',{class:'cp-description'},componentKinds[kind].description));
+      }
       const entries = stories.map(cardOf);
       cards.push(...entries);
       group.append(h('div', { class: 'cp-grid' }, ...entries.map((card) => card.el)));
@@ -507,7 +567,27 @@ export function createComponentsView(ctx, { pageId }) {
       h('button', { class: 'btn', onclick: () => load(true) }, 'Retry')));
     const projectStories = data.stories.filter((story) => !story.external);
     if (sources.length && projectStories.length) main.append(h('h2', null, data.source === 'gallery' ? 'App gallery' : 'Project Storybook'));
-    for (const [title, stories] of groupStories(projectStories)) renderGroup(main, title, stories, sources.length ? 'h3' : 'h2');
+    const groups=groupStories(projectStories);
+    const preferred=Object.values(componentKinds).map(k=>k.title);
+    for (const title of new Set([...preferred,...groups.keys()])) {
+      if (groups.has(title)) renderGroup(main,title,groups.get(title),sources.length ? 'h3' : 'h2');
+    }
+    const sections=[...main.querySelectorAll(':scope > [data-kind]')];
+    if (sections.length) {
+      jump.hidden=false;
+      const go=(text,run)=>h('button',{type:'button','data-fs':'browse-'+text.toLowerCase().replaceAll(' ','-'),onclick:run},text);
+      jump.append(go('All',()=>layout.fit()));
+      for (const group of sections) jump.append(go(componentKinds[group.dataset.kind].title,()=>layout.focus(group)));
+      const picker=h('select',{'aria-label':'Find component','data-fs':'find-component'},
+        h('option',{value:''},'Find component…'),sections.map(group=>h('optgroup',{label:componentKinds[group.dataset.kind].title},
+          cards.filter(card=>group.contains(card.el)).map(card=>h('option',{value:card.screen.id},card.screen.title)))));
+      picker.onchange=()=>{
+        const card=lookup(picker.value);
+        if (card) { setSelection(card); layout.focus(card.el); }
+        picker.value='';
+      };
+      jump.append(picker);
+    }
     for (const source of sources) {
       const section = h('section', { class: 'cp-source tk-section', id: 'source-' + source.id },
         h('header', null, h('h2', null, source.name), h('span', { class: 'tk-badge cp-source-chip' }, 'External')));
@@ -540,17 +620,28 @@ export function createComponentsView(ctx, { pageId }) {
       for (const [title, stories] of groupStories(data.stories.filter((story) => story.sourceId === source.id))) renderGroup(section, title, stories, 'h3');
     }
     if (!cards.length) return;
-    scheduler = canvasFrames(ctx, main, {
-      cards: () => cards, zoom: () => 1, forced: () => [selected].filter(Boolean),
+    scheduler = canvasFrames(ctx, el.querySelector('.tk-body'), {
+      liveLimit:16,
+      cards: () => cards, zoom: () => 1, forced: () => {
+        const bounds=el.querySelector('.tk-body').getBoundingClientRect();
+        const sets=cards.filter(c=>{
+          if (!c.set) return false;
+          const rect=c.el.getBoundingClientRect();
+          return rect.left>=bounds.left && rect.right<=bounds.right && rect.top>=bounds.top && rect.bottom<=bounds.bottom;
+        });
+        return [selected,hovered,...sets].filter(Boolean);
+      },
       eligible: () => true, waitForPaint: false, pictures: !ctx.static,
       url(card) { return catalog.url(card.screen, card.frame.device); },
       pictureArgs: values,
       paint: paintFrames,
       onLoad(card) { card.frame.iframe.title = card.screen.title; paintBridge(card); },
     });
-    resize.observe(main);
+    resize.observe(main); resize.observe(el.querySelector('.tk-body'));
     setSelection(lookup(previous || focusId) || cards[0]);
-    if (previous || focusId) requestAnimationFrame(() => layout.reveal(selected?.el));
+    if (selected?.set && new URLSearchParams(location.hash.split('?')[1]).get('expanded')==='1') selected.set.expand(true);
+    else if (previous || focusId) requestAnimationFrame(() => requestAnimationFrame(()=>layout.focus(selected?.el)));
+    else if (sections.length && layout.mode()==='board') requestAnimationFrame(()=>requestAnimationFrame(()=>layout.focus(sections[0])));
     scheduler.schedule();
     usageUnsub = ctx.whereUsed?.subscribe(paintUsage) || null;
     paintUsage();
@@ -563,10 +654,15 @@ export function createComponentsView(ctx, { pageId }) {
   main.addEventListener('scroll', () => { scheduler?.schedule(); ctx.comments.rescale(); ctx.design.rescale(); }, { passive: true });
   return {
     el, onComments, selectedStory: () => selected,
+    expandStory(id) { const card=lookup(id); if (!active || !card?.set) return false; card.set.expand(true); return true; },
     open(params) {
       if (el.dataset.layout !== layout.mode()) layout.sync();
-      if (params) focusId = params.get('focus');
-      if (active && currentPage === pageId()) { if (params) focus(focusId); return; }
+      const query=params || new URLSearchParams(location.hash.split('?')[1]);
+      focusId=query.get('focus');
+      const view=query.get('view');
+      const next=query.get('component') || (!focusId && (view==='grid' || view==='list') ? view : null);
+      if (active && currentPage === pageId() && browseKey===next) { if (params && focusId) focus(focusId); return; }
+      browseKey=next;
       if (!active) addEventListener('message', onMessage);
       active = true;
       currentPage = pageId();
@@ -583,14 +679,26 @@ export function createComponentsView(ctx, { pageId }) {
       release();
       ctx.tweaksPanel?.refresh();
     },
-    board: layout,
-    /** The Layers panel: the groups, and the stories in each. Picking a story selects it (its controls open in Tweaks). */
+    get board() { return browseKey===null ? layout : null; },
+    // Grid and detail routes don't mount board cards. Their tree comes from the full catalog.
     layerTree() {
-      if (!active || !cards.length) return null;
+      if (!active || !data?.stories?.length) return null;
+      if (browseKey!==null) {
+        const groups=[...groupStories(data.stories)].map(([title,stories])=>({
+          id:'g:'+title,title,el:browser.el,
+          leaves:stories.map(s=>({id:s.id,title:s.title})),
+        }));
+        return pageTree(ctx,treeOpen,{title:'Components',leafIcon:COMPONENT,groups,selectedId:browseKey,
+          tools:layout.viewToggle(browseKey),
+          fit:()=>browser.showGroup(),
+          focus:(_,node)=>node.leaves ? browser.showGroup(node.title) : ctx.go(browser.detailHash(node.id)),
+        });
+      }
+      if (!cards.length) return null;
       const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
       const byGroup = new Map();
       for (const card of cards) {
-        const g = card.screen.group || 'Components';
+        const g = sectionOf(card.screen) || 'Components';
         if (!byGroup.has(g)) byGroup.set(g, []);
         byGroup.get(g).push({ id: card.screen.id, title: card.screen.title, el: card.el, card });
       }
@@ -599,17 +707,18 @@ export function createComponentsView(ctx, { pageId }) {
         focus: (target, node) => { if (node?.card) setSelection(node.card); layout.focus(target, { maxZoom: 1 }); }, fit: () => layout.fit(), tools: layout.viewToggle() });
     },
     reload() { focusId = selected?.screen.id || focusId; return load(true); },
-    onTheme() { scheduler?.reload(cards); },
+    onTheme() { if (browser.el.isConnected && browseKey!==null && active) browser.theme(); scheduler?.reload(cards); for (const card of cards) card.set?.paint(); },
     onToolChange() { scheduler?.schedule(); },
     tweaks() {
+      if (active && browseKey!==null) return browser.tweaks();
       if (!active || !selected) return null;
       const card = selected;
       const set = (next) => setStoryValues(card, next);
       const controls = catalog.controls(card.screen);
-      return { title: card.screen.title, controls, values: values(card), reset: () => set({}),
+      return { title: card.screen.title, controls, values: values(card), states:card.set, reset: () => set({}),
         set(key, value) {
           const control = controls.find((entry) => entry.key === key);
-          if (canSetStoryArg(value, control)) set({ ...values(card), [key]: value });
+          if ((!card.screen.storyId && control) || canSetStoryArg(value, control)) set({ ...values(card), [key]: value });
           else {
             ctx.toast('Storybook URL text accepts letters, numbers, spaces, underscores and dashes.', 'error');
             ctx.tweaksPanel?.refresh();

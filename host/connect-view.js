@@ -101,9 +101,13 @@ export function openLibraryConnect({ onConnected } = {}) {
     h('label', { class: 'tk-field' }, h('span', null, 'Name'), name));
   const cancel = h('button', { class: 'btn', type: 'button' }, 'Cancel');
   const go = h('button', { class: 'btn primary', type: 'button' }, 'Connect');
+  const mode = h('select',{class:'fs-input','aria-label':'Connection mode'},
+    h('option',{value:'extended'},'Extended · keep local overrides'),
+    h('option',{value:'linked'},'Linked · block pulls on local edits'),
+    h('option',{value:'detached'},'Detached · independent copy'));
   const { dialog, error } = dialogShell('tk-connect-library', 'Connect a design system',
-    'Copy its tokens, docs and Storybook into this project, and keep a link so you can pull updates later.',
-    [h('label', { class: 'tk-field' }, h('span', null, 'Design system'), systems), fields], { cancel, go });
+    'Folder and Git sources support all three modes. Other sources use Extended.',
+    [h('label', { class: 'tk-field' }, h('span', null, 'Design system'), systems), fields, h('label',{class:'tk-field'},h('span',null,'Connection'),mode)], { cancel, go });
   cancel.onclick = () => dialog.close();
   const showNew = () => { fields.hidden = systems.value !== '__new'; go.textContent = systems.value === '__new' ? 'Add and connect' : 'Connect'; };
   systems.addEventListener('change', showNew);
@@ -123,6 +127,7 @@ export function openLibraryConnect({ onConnected } = {}) {
     error.hidden = true;
     const chosen = systems.value;
     const body = chosen && chosen !== '__new' ? { id: chosen } : { kind: kind.value, ref: ref.value, name: name.value };
+    body.mode = mode.value;
     if (!chosen || (chosen === '__new' && !String(ref.value).trim())) { error.textContent = 'Choose a design system, or say where the new one is.'; error.hidden = false; return; }
     go.disabled = true; const label = go.textContent; go.textContent = 'Connecting…';
     try { const data = await post('__fs/design-systems/connect', body); dialog.close(); await onConnected?.(data); }

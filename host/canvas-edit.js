@@ -74,7 +74,7 @@ export function canvasEditor(ctx, viewport, layout) {
   }
   function singleResizable() {
     const entry = single();
-    return entry && (entry[0].type === 'section' || entry[0].type === 'shape' || entry[0].type === 'image' || isTextAnnotation(entry[0])) ? entry : null;
+    return entry && (entry[0].type === 'section' || entry[0].type === 'shape' || entry[0].type === 'component' || entry[0].type === 'image' || isTextAnnotation(entry[0])) ? entry : null;
   }
   function paintOverlay() {
     const entry = active() && !drawing && !placement && !rename && !edit && singleResizable();
@@ -540,6 +540,7 @@ export function canvasEditor(ctx, viewport, layout) {
   window.addEventListener('blur', blur);
   function resetOnSpace(e) { if (e.key === ' ') space = false; }
   return {
+    insertComponent(item) { if (canEdit()) addItems([item], [{}]); },
     paint, paintOverlay, pickScreen, wrap, paintConnectorTools,
     connectorSelected: () => connector,
     selectedIds: () => new Set(selected().map(([item]) => item.id)),
