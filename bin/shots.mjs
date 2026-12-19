@@ -36,9 +36,10 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     await current?.close();
   }
 
-  async function capture(screenId, theme, tweaks, over, file, device, version = generation, candidate) {
+  async function capture(screenId, theme, tweaks, over, file, device, version = generation, candidate, fit) {
     const b = await launch();
     const query = new URLSearchParams({ screen: screenId, theme, tweaks: JSON.stringify(tweaks || {}) });
+    if (fit) query.set('fit','1');
     if (candidate) query.set('candidate', candidate);
     if (over) query.set('over', JSON.stringify(over));
     if (device) {
@@ -93,6 +94,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       } finally {
         await fsp.rm(staging, { recursive: true, force: true });
       }
+      return cap.rect;
     } finally {
       close();
       fetch(`http://127.0.0.1:${b.port}/json/close/${t.id}`).catch(() => {});
@@ -104,8 +106,22 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       clearTimeout(idle);
       const job = queue.shift();
       running++;
-      capture(job.id, job.theme, job.tweaks, job.over, job.file, job.device, job.generation, job.candidate)
-        .then(() => job.resolve(job.file), job.reject)
+      capture(job.id, job.theme, job.tweaks, job.over, job.file, job.device, job.generation, job.candidate, job.fit)
+        .then(rect => {
+          if (job.fit && job.generation===generation) {
+            // Reuse the measured picture when the board returns with its cached dimensions.
+            const alias=picturePath(job.screen,job.theme,job.tweaks,job.over,`component-preview@${rect.w}x${rect.h}`,false).file;
+            try {
+              fs.linkSync(job.file.replace(/\.png$/,'.json'),alias.replace(/\.png$/,'.json'));
+              fs.linkSync(job.file,alias);
+            } catch (error) {
+              if (error.code==='EEXIST' && !fs.existsSync(alias)) {
+                try {fs.linkSync(job.file,alias);} catch {}
+              }
+            }
+          }
+          job.resolve(job.file);
+        }, job.reject)
         .finally(() => {
           running--;
           pump();
@@ -115,13 +131,18 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
   }
 
   /** The PNG for a screen (taken now if it isn't cached). over: values that win over the screen's own tweaks (state grid). */
-  function get(screen, theme, tweaks, over, device) {
+  function picturePath(screen, theme, tweaks, over, device, fit) {
     // v: what a picture's .json holds (2: it lists the screen's element names too). No over: the same key as before.
-    const key = crypto.createHash('sha1').update(JSON.stringify({ v: 2, screen, theme, tweaks, over, device })).digest('hex').slice(0, 20);
-    const file = path.join(cacheDir, `${screen.id.replace(/[^\w-]/g, '_')}-${key}.png`);
+    const identity=screen.builtHash ? {id:screen.id,builtHash:screen.builtHash,args:screen.args,base:screen.base,revision:screen.revision} : screen;
+    const key = crypto.createHash('sha1').update(JSON.stringify({ v: 2, screen:identity, theme, tweaks, over, device, ...(fit && {fit:true}) })).digest('hex').slice(0, 20);
+    const file = path.join(screen.builtHash ? cacheDir+'-components' : cacheDir, `${screen.id.replace(/[^\w-]/g, '_')}-${key}.png`);
+    return {key,file};
+  }
+  function get(screen, theme, tweaks, over, device, fit) {
+    const {key,file}=picturePath(screen,theme,tweaks,over,device,fit);
     if (fs.existsSync(file)) return Promise.resolve(file);
     if (jobs.has(key)) return jobs.get(key);
-    const pr = new Promise((resolve, reject) => queue.push({ id: screen.id, theme, tweaks, over, device, file, resolve, reject, generation, candidate: screen.candidate }));
+    const pr = new Promise((resolve, reject) => queue.push({ screen, id: screen.id, theme, tweaks, over, device, fit, file, resolve, reject, generation, candidate: screen.candidate }));
     jobs.set(key, pr);
     pr.catch(() => {}).finally(() => { if (jobs.get(key) === pr) jobs.delete(key); });
     pump();
@@ -129,10 +150,11 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
   }
 
   /** Forget every picture (the app changed): the next request takes them again. */
-  async function clear() {
+  async function clear({preserveComponents=false}={}) {
     generation++;
     for (const job of queue.splice(0)) job.reject(new Error('Canvas pictures were cleared'));
     jobs.clear();
+    if (!preserveComponents) await fsp.rm(cacheDir+'-components',{recursive:true,force:true});
     const retired = cacheDir + '.retired-' + crypto.randomUUID();
     try { fs.renameSync(cacheDir, retired); }
     catch (e) { if (e.code === 'ENOENT') return; throw e; }

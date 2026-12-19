@@ -2859,3 +2859,26 @@ html[data-app-theme="dark"] .cs-set { --set-ink:#c4a1ff; }
   .lib-page[data-view=list] .lib-caption { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:4px 10px; }
   .lib-page[data-view=list] .lib-description { grid-column:1/-1; grid-row:2; }
 }
+
+.cp-view[data-size="fit"] .cp-grid { display:flex; flex-wrap:wrap; align-items:flex-start; }
+.cp-view[data-size="fit"] .cp-card { flex:0 0 auto; min-width:220px; }
+.cp-view[data-size="fit"] .tk-section[data-component-group] { min-width:var(--cp-section-min, 0px); }
+.cp-view[data-size="fit"] .cp-card-body { justify-content:center; }
+.cp-jump input { width:170px; min-width:110px; }
+.cp-jump label { display:flex; align-items:center; white-space:nowrap; font-size:12px; }
+.cp-jump label select { width:auto; }
+.cp-card[hidden], .cp-view .tk-section[hidden] { display:none !important; }
+.lib-tags { display:flex; flex-wrap:wrap; gap:5px; padding:6px 8px; }
+.lib-tag { color:var(--text); background:var(--bg2); border-radius:5px; padding:3px 6px; font-size:11px; text-decoration:none; }
+.lib-tag:hover { color:var(--accent); }
+.lib-tile-wrap { min-width:0; }
+.lib-page[data-view=list] .lib-tile-wrap { display:flex; align-items:center; border-bottom:1px solid var(--line); }
+.lib-page[data-view=list] .lib-tile-wrap .lib-tile { flex:1; border:0; }
+.cp-match-count { white-space:nowrap; padding:0 8px; font-size:12px; color:var(--sub); }
+.cp-jump input { border:1px solid var(--line2); border-radius:6px; padding:5px 8px; color:var(--text); background:var(--bg2); font:inherit; font-size:12px; }
+.lib-spec-document { margin-bottom:24px; max-height:none; overflow:visible; }
+.lib-spec-document img { max-width:100%; height:auto; }
+.lib-spec-heading { border-top:1px solid var(--line); padding-top:16px; }
+.lib-spec-document .lib-anatomy { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; padding:0; list-style-position:inside; }
+.lib-spec-document .lib-anatomy li { border:1px solid var(--line2); border-radius:8px; padding:10px; margin:0; }
+.lib-readiness { display:block; width:min(100%,320px); height:18px; accent-color:var(--accent); }

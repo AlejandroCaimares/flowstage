@@ -2,6 +2,7 @@
 // #/capture?screen=<id>&theme=light&tweaks=<json>[&over=<json>]. Sets window.__fsCapture = { ready, rect, rects } when done.
 import { h, sleep, waitFor } from './util.js';
 import { authPath, localRoute } from './routes-path-core.js';
+import { fitPreview, resizePreview } from './component-size.js';
 import { createFrame } from './frame.js';
 
 export function mountCapture(root, ctx, route) {
@@ -35,6 +36,7 @@ export function mountCapture(root, ctx, route) {
       const settings = { theme, tweaks };
       const url = component ? ctx.components.url(component, d, tweaks, settings, true) : ctx.url(sc.path, d, null, sc.variant, settings);
       await f.load(url, ctx.env(d, { frozen: true, tweaks, variant: sc.variant ?? null, theme }));
+      if (component && p.get('fit')==='1') await fitPreview(f,device=>resizePreview(f,device,wrap));
       // Canvas renderers say when they have drawn (Flowstage.painted()); "app.waitForPaint": true waits for it.
       if (!component && m.app.waitForPaint) await waitFor(() => f.painted, 45000);
       await sleep(m.canvas?.settle ?? 800); // late fonts, images, map tiles

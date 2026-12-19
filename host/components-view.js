@@ -3,9 +3,10 @@ import { componentSet } from './component-set.js';
 import { placeOnBoard } from './component-studio.js';
 import { canvasFrames } from './canvas-frames.js';
 import { newId } from './comments-core.js';
-import { componentKinds, sectionOf, canSetStoryArg, COMPONENT_BRIDGE, formatStoryArgChange, groupStories, preparedStory, storyArgsTaskText } from './components-core.js';
+import { componentKinds, sectionOf, componentDevice, matchesStory, COMPONENT_DEVICE, canSetStoryArg, COMPONENT_BRIDGE, formatStoryArgChange, groupStories, preparedStory, storyArgsTaskText } from './components-core.js';
 import { compareHash } from './compare-core.js';
 import { openLibraryConnect, openStorybookConnect, uploadFiles } from './connect-view.js';
+import { fitPreview, resizePreview } from './component-size.js';
 import { createFrame } from './frame.js';
 import { gridHash } from './grid-core.js';
 import { SOURCE_ICONS, emptyState } from './empty-state.js';
@@ -32,18 +33,79 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
     h('div', { class: 'tk-body' }, nav, main));
   let scheduler, hovered=null;
   const layout = pageLayout(ctx, el, { change: () => selected?.el, onViewChange:()=>scheduler?.schedule(),
-    navigateView:view=>ctx.go(browser.indexHash(view)) });
+    navigateView:view=>ctx.go(browser.indexHash(view,search)) });
   main.addEventListener('transitionend',()=>scheduler?.schedule());
   const notice = h('div', { class: 'pgl-notice', role: 'status', hidden: true });
   const jump=h('nav',{class:'cp-jump','aria-label':'Browse component library',hidden:true});
   const browser=createComponentBrowser(ctx,pageId,refreshProps);
-  let browseKey=null;
+  let browseKey=null, search='';
+  const grouping = () => ctx.prefs.componentGroup;
+  const fit = () => ctx.prefs.componentSize !== 'fixed';
+  const switcher = (label, key, options) => h('label',null,label+' ',h('select',{'aria-label':label,
+    onchange:event=>{ctx.prefs[key]=event.target.value;ctx.savePrefs();void load();}},
+    options.map(([value,title])=>h('option',{value,selected:ctx.prefs[key]===value},title))));
+  const groupSwitch = () => switcher('Group by','componentGroup',[['type','Type'],['category','Category']]);
+  function filterBoard() {
+    const visible = cards.filter(card => matchesStory(card.screen,search));
+    const matches = new Set(visible);
+    for (const card of cards) card.el.hidden = !matches.has(card);
+    for (const section of main.querySelectorAll('.tk-section')) {
+      const items = [...section.querySelectorAll('.cp-card')];
+      if (items.length) section.hidden = items.every(item=>item.hidden);
+    }
+    for (const button of jump.querySelectorAll('[data-section]')) button.hidden=!!document.getElementById(button.dataset.section)?.hidden;
+    for (const option of jump.querySelectorAll('option[value]')) {
+      const card=lookup(option.value);
+      if (card) option.hidden=card.el.hidden;
+    }
+    status.textContent = visible.length+' of '+cards.length+' match';
+    const count=jump.querySelector('.cp-match-count');
+    if(count) count.textContent=status.textContent;
+    for (const group of main.querySelectorAll('[data-component-group]')) sizeGroup(group);
+    layout.reflow();
+    scheduler?.schedule();
+    refreshTree();
+    return visible;
+  }
+  function sizeGroup(group) {
+    if(!group || !fit()) return;
+    const width=Math.max(0,...[...group.querySelectorAll('.cp-card:not([hidden]) .cv-frame')].map(frame=>parseFloat(frame.style.width) || 0));
+    group.style.setProperty('--cp-section-min',width+44+'px');
+  }
+  function applySize(card, device) {
+    resizePreview(card.frame,device,card.frameBox);
+    card.pins.style.width=device.w+'px'; card.pins.style.height=device.h+'px';
+    const comments=card.pins.querySelector('.cm-layer');
+    if(comments){comments.style.width=device.w+'px'; comments.style.height=device.h+'px';}
+    card.geometry=(card.geometry || 0)+1;
+    sizeGroup(card.el.closest('[data-component-group]'));
+    layout.reflow();
+  }
+  function rememberSize(card,size) {
+    card.measured=true;
+    card.measurePicture=false;
+    ctx.prefs.componentSizes[card.screen.id]={size,hash:card.screen.builtHash};
+    ctx.savePrefs();
+  }
+  async function measureCard(card) {
+    const f = card.frame, iframe = f.iframe;
+    if (!fit() || card.screen.entry?.size || card.measuring || card.measured || !f.bridge) return;
+    card.measuring=true;
+    const current=()=>card.el.isConnected && f.iframe===iframe && f.bridge && fit() && !card.measured;
+    try {
+      const size=await fitPreview(f,device=>{
+        applySize(card,device);
+        scheduler?.invalidatePicture(card);
+      },current);
+      if (size && current()) rememberSize(card,size);
+    } finally {card.measuring=false;scheduler?.schedule();}
+  }
   el.append(notice,jump,browser.el);
   const treeOpen = new Set(['root']);
   const knownGroups = new Set();
   function refreshTree() {
     for (const story of data?.stories || []) {
-      const key='g:'+sectionOf(story);
+      const key='g:'+sectionOf(story,grouping());
       if (!knownGroups.has(key) || story.id===browseKey) treeOpen.add(key);
       knownGroups.add(key);
     }
@@ -70,7 +132,7 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
   const resize = new ResizeObserver(() => scheduler?.schedule());
   const anchor = (screen) => ({ view: 'canvas', page: pageId(), screen });
   const setSelection = (card) => {
-    if (selected === card) return;
+    if (!card || selected === card) return;
     selected?.el.classList.remove('on');
     selected?.name.setAttribute('aria-pressed', 'false');
     selected = card;
@@ -98,12 +160,15 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
   }
 
   function cardOf(screen) {
-    const d = ctx.device(screen.device);
+    const saved=ctx.prefs.componentSizes[screen.id];
+    const cached=Array.isArray(saved) ? saved : saved?.hash===screen.builtHash ? saved?.size : undefined;
+    const d = fit() ? componentDevice(screen.entry?.size || cached) : {...COMPONENT_DEVICE};
     const f = createFrame({ device: d, theme: ctx.prefs.theme, chrome: false, defer: true, readyTimeout: ctx.manifest.app?.readyTimeout,
       onEvent(_, msg) {
         if (msg.event === 'ready') {
           ctx.comments.paint();
           paintBridge(card);
+          void measureCard(card);
         }
       } });
     f.envExtra = { frozen: false };
@@ -111,7 +176,7 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
     const frameBox = h('div', { class: 'cv-frame cv-virtual', style: `width:${f.outerW}px;height:${f.outerH}px` }, f.el, pic);
     const pins = h('div', { class: 'cv-pins' },
       ctx.comments.layer({
-        w: d.w, h: d.h, device: d.id, key: 'card:' + screen.id, shows: () => screen.id,
+        get w(){return d.w;}, get h(){return d.h;}, get device(){return d.id;}, key: 'card:' + screen.id, shows: () => screen.id,
         resolve: (target) => f.bridge ? f.rpc('rect', { target }, 1500).then((r) => r ? { x: r.x + r.w / 2, y: r.y + r.h / 2 } : null).catch(() => null) : card.rects?.[target],
         inspect: (x, y) => f.bridge ? f.rpc('inspect', { x, y }, 1500) : null,
         epoch: () => `${scheduler?.epoch()}:${card.geometry ?? 0}:${f.bridge}`,
@@ -153,7 +218,7 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
         h('div', { class: 'cp-card-title' }, name,
           h('button',{type:'button',class:'cp-details','data-fs':'component-details','aria-label':'Details for '+screen.title,onclick:()=>action('details',card)},'Details'),actions), meta), body, sync?.el);
     body.append(bridge);
-    const card = { el: cardEl, name, usage, bridge, signoff, designLayer, screen, frame: f, pic, frameBox, figmaFig, figmaImg, sync };
+    const card = { measurePicture:fit() && !screen.entry?.size && !cached, el: cardEl, name, usage, bridge, signoff, designLayer, screen, frame: f, pic, frameBox, pins, figmaFig, figmaImg, sync };
     if (screen.axis) card.set=componentSet(ctx,card,{
       select:()=>{setSelection(card);ctx.openProperties();},
       change:(key,value)=>{setStoryValues(card,{...values(card),[key]:value});ctx.tweaksPanel?.refresh();},
@@ -228,6 +293,8 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
     // New edits after a send are a new change set: the save button comes back.
     if (storyTasks.get(card.screen.id) === 'sent') storyTasks.delete(card.screen.id);
     catalog.set(card.screen.id, next);
+    card.measured=false;
+    card.measurePicture=fit() && !card.screen.entry?.size;
     card.set?.paint();
     if (selected===card) refreshProps?.();
     scheduler.refresh(card);
@@ -549,11 +616,13 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
     }
     nav.hidden = false;
     function renderGroup(parent, title, stories, heading = 'h2') {
-      const group = h('section', { class: 'tk-section', id: 'cp-' + String(title).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') }, h(heading, null, title));
+      const prefix='cp-'+String(title).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+      const id=document.getElementById(prefix) ? prefix+'-'+encodeURIComponent(title)+'-'+parent.id : prefix;
+      const group = h('section', { class: 'tk-section', 'data-component-group':title, id }, h(heading, null, title));
       nav.append(h('button', { class: 'tk-nav-item', onclick: () => group.scrollIntoView({ block: 'start' }) },
         title, h('span', { class: 'tk-count' }, String(stories.length))));
-      const kind=stories[0]?.entry?.kind;
-      if (kind) {
+      const kind=grouping()==='type' && stories[0]?.entry?.kind;
+      if (kind && componentKinds[kind]) {
         group.dataset.kind=kind;
         group.firstChild.append(h('span',{class:'cp-total'},stories.length));
         group.append(h('p',{class:'cp-description'},componentKinds[kind].description));
@@ -567,26 +636,10 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
       h('button', { class: 'btn', onclick: () => load(true) }, 'Retry')));
     const projectStories = data.stories.filter((story) => !story.external);
     if (sources.length && projectStories.length) main.append(h('h2', null, data.source === 'gallery' ? 'App gallery' : 'Project Storybook'));
-    const groups=groupStories(projectStories);
-    const preferred=Object.values(componentKinds).map(k=>k.title);
+    const groups=groupStories(projectStories,grouping());
+    const preferred=grouping()==='type' ? Object.values(componentKinds).map(k=>k.title) : [];
     for (const title of new Set([...preferred,...groups.keys()])) {
       if (groups.has(title)) renderGroup(main,title,groups.get(title),sources.length ? 'h3' : 'h2');
-    }
-    const sections=[...main.querySelectorAll(':scope > [data-kind]')];
-    if (sections.length) {
-      jump.hidden=false;
-      const go=(text,run)=>h('button',{type:'button','data-fs':'browse-'+text.toLowerCase().replaceAll(' ','-'),onclick:run},text);
-      jump.append(go('All',()=>layout.fit()));
-      for (const group of sections) jump.append(go(componentKinds[group.dataset.kind].title,()=>layout.focus(group)));
-      const picker=h('select',{'aria-label':'Find component','data-fs':'find-component'},
-        h('option',{value:''},'Find component…'),sections.map(group=>h('optgroup',{label:componentKinds[group.dataset.kind].title},
-          cards.filter(card=>group.contains(card.el)).map(card=>h('option',{value:card.screen.id},card.screen.title)))));
-      picker.onchange=()=>{
-        const card=lookup(picker.value);
-        if (card) { setSelection(card); layout.focus(card.el); }
-        picker.value='';
-      };
-      jump.append(picker);
     }
     for (const source of sources) {
       const section = h('section', { class: 'cp-source tk-section', id: 'source-' + source.id },
@@ -617,31 +670,61 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
         section.append(button);
         continue;
       }
-      for (const [title, stories] of groupStories(data.stories.filter((story) => story.sourceId === source.id))) renderGroup(section, title, stories, 'h3');
+      for (const [title, stories] of groupStories(data.stories.filter((story) => story.sourceId === source.id),grouping())) renderGroup(section, title, stories, 'h3');
     }
+    const sections=[...main.querySelectorAll('[data-component-group]')];
+    if (sections.length || sources.length) {
+      jump.hidden=false;
+      const go=(text,run)=>h('button',{type:'button','data-fs':'browse-'+text.toLowerCase().replaceAll(' ','-'),onclick:run},text);
+      jump.append(go('All',()=>layout.fit()));
+      for (const group of sections) {
+        const button=go(group.dataset.componentGroup,()=>layout.focus(group));
+        button.dataset.section=group.id; jump.append(button);
+      }
+      const picker=h('select',{'aria-label':'Find component','data-fs':'find-component'},
+        h('option',{value:''},'Find component…'),sections.map(group=>h('optgroup',{label:group.dataset.componentGroup},
+          cards.filter(card=>group.contains(card.el)).map(card=>h('option',{value:card.screen.id},card.screen.title)))));
+      picker.onchange=()=>{
+        const card=lookup(picker.value);
+        if (card) { setSelection(card); layout.focus(card.el); }
+        picker.value='';
+      };
+      const input=h('input',{type:'search',value:search,placeholder:'Search components…','aria-label':'Search components','data-fs':'board-search'});
+      input.oninput=()=>{search=input.value;filterBoard();history.replaceState(null,'',browser.indexHash('board',search));};
+      input.onkeydown=e=>{if(e.key==='Enter'){const card=filterBoard()[0];if(card){setSelection(card);layout.focus(card.el);}}};
+      jump.prepend(switcher('Size','componentSize',[['fit','Fit'],['fixed','320 × 180']]),groupSwitch(),input,h('span',{class:'cp-match-count',role:'status'}));
+      jump.append(picker);
+    }
+    el.dataset.size=fit()?'fit':'fixed';
     if (!cards.length) return;
+    filterBoard();
     scheduler = canvasFrames(ctx, el.querySelector('.tk-body'), {
       liveLimit:16,
-      cards: () => cards, zoom: () => 1, forced: () => {
+      cards: () => cards.filter(c=>!c.el.hidden), zoom: () => 1, forced: () => {
         const bounds=el.querySelector('.tk-body').getBoundingClientRect();
         const sets=cards.filter(c=>{
           if (!c.set) return false;
           const rect=c.el.getBoundingClientRect();
           return rect.left>=bounds.left && rect.right<=bounds.right && rect.top>=bounds.top && rect.bottom<=bounds.bottom;
         });
-        return [selected,hovered,...sets].filter(Boolean);
+        return [selected,hovered,...sets].filter(c=>c && !c.el.hidden);
       },
       eligible: () => true, waitForPaint: false, pictures: !ctx.static,
       url(card) { return catalog.url(card.screen, card.frame.device); },
       pictureArgs: values,
+      onPictureSize(card,size) {
+        if (!card.measurePicture || !fit()) return;
+        applySize(card,componentDevice(size));
+        rememberSize(card,size);
+      },
       paint: paintFrames,
-      onLoad(card) { card.frame.iframe.title = card.screen.title; paintBridge(card); },
+      onLoad(card) { card.frame.iframe.title = card.screen.title; paintBridge(card); void measureCard(card); },
     });
     resize.observe(main); resize.observe(el.querySelector('.tk-body'));
-    setSelection(lookup(previous || focusId) || cards[0]);
+    setSelection(lookup(previous || focusId) || cards.find(c=>!c.el.hidden) || cards[0]);
     if (selected?.set && new URLSearchParams(location.hash.split('?')[1]).get('expanded')==='1') selected.set.expand(true);
     else if (previous || focusId) requestAnimationFrame(() => requestAnimationFrame(()=>layout.focus(selected?.el)));
-    else if (sections.length && layout.mode()==='board') requestAnimationFrame(()=>requestAnimationFrame(()=>layout.focus(sections[0])));
+    else if (sections.length && layout.mode()==='board') requestAnimationFrame(()=>requestAnimationFrame(()=>layout.focus(sections.find(section=>!section.hidden) || main)));
     scheduler.schedule();
     usageUnsub = ctx.whereUsed?.subscribe(paintUsage) || null;
     paintUsage();
@@ -659,9 +742,10 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
       if (el.dataset.layout !== layout.mode()) layout.sync();
       const query=params || new URLSearchParams(location.hash.split('?')[1]);
       focusId=query.get('focus');
+      search=query.get('q') || '';
       const view=query.get('view');
       const next=query.get('component') || (!focusId && (view==='grid' || view==='list') ? view : null);
-      if (active && currentPage === pageId() && browseKey===next) { if (params && focusId) focus(focusId); return; }
+      if (active && data && currentPage === pageId() && browseKey===next) { if (params && focusId) focus(focusId); if(browseKey!==null) {browser.clear();browser.show(data,browseKey);} else filterBoard(); return; }
       browseKey=next;
       if (!active) addEventListener('message', onMessage);
       active = true;
@@ -684,7 +768,7 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
     layerTree() {
       if (!active || !data?.stories?.length) return null;
       if (browseKey!==null) {
-        const groups=[...groupStories(data.stories)].map(([title,stories])=>({
+        const groups=[...groupStories(data.stories.filter(s=>matchesStory(s,new URLSearchParams(location.hash.split('?')[1]).get('q') || '')),grouping())].map(([title,stories])=>({
           id:'g:'+title,title,el:browser.el,
           leaves:stories.map(s=>({id:s.id,title:s.title})),
         }));
@@ -695,14 +779,13 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
         });
       }
       if (!cards.length) return null;
-      const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
       const byGroup = new Map();
-      for (const card of cards) {
-        const g = sectionOf(card.screen) || 'Components';
+      for (const card of cards.filter(c=>!c.el.hidden)) {
+        const g = sectionOf(card.screen,grouping()) || 'Components';
         if (!byGroup.has(g)) byGroup.set(g, []);
         byGroup.get(g).push({ id: card.screen.id, title: card.screen.title, el: card.el, card });
       }
-      const groups = [...byGroup].map(([g, leaves]) => ({ id: 'g:' + g, title: g, leaves, el: main.querySelector('#cp-' + slug(g)) }));
+      const groups = [...byGroup].map(([g, leaves]) => ({ id: 'g:' + g, title: g, leaves, el: leaves[0]?.el.closest('[data-component-group]') }));
       return pageTree(ctx, treeOpen, { title: 'Components', leafIcon: COMPONENT, groups, selectedId: selected?.screen.id,
         focus: (target, node) => { if (node?.card) setSelection(node.card); layout.focus(target, { maxZoom: 1 }); }, fit: () => layout.fit(), tools: layout.viewToggle() });
     },

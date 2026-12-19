@@ -38,7 +38,7 @@ export function canvasFrames(ctx, viewport, board) {
       if (visible.has(c)) live.set(c, now);
     }
     const nearby = new Set(near);
-    if (!ctx.appOverride && board.pictures !== false) photos.request([...near, ...activeCards.filter((c) => !nearby.has(c))].filter((c) => !c.override));
+    if (!ctx.appOverride && board.pictures !== false) photos.request([...near, ...activeCards.filter((c) => !nearby.has(c))].filter((c) => !c.override && !c.measuring));
   }
 
   function reveal(c) {
@@ -79,7 +79,7 @@ export function canvasFrames(ctx, viewport, board) {
     c.geometry = (c.geometry || 0) + 1;
     repaintPictures();
     if (ctx.static && c.pictureMissing) mountVisible();
-  }, board.pictureArgs);
+  }, board.pictureArgs, board.onPictureSize);
 
   return {
     async capture(cards) {

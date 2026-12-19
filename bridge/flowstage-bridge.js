@@ -278,7 +278,29 @@
     try { window.parent.postMessage(msg, '*'); } catch (e) {}
   }
 
+  function contentSize() {
+    var root = document.querySelector('[data-fs-preview]') || document.querySelector('#storybook-root') ||
+      document.querySelector('#root') || document.querySelector('#app') || document.body;
+    if (!root) return null;
+    var left = Infinity, top = Infinity, right = 0, bottom = 0;
+    var elements = Array.from(root.querySelectorAll('*'));
+    if (!elements.length && root !== document.body && (root.textContent.trim() || root.matches('canvas,svg,img'))) elements.push(root);
+    elements.forEach(function (el) {
+      var r = el.getBoundingClientRect(), css = getComputedStyle(el);
+      if (!r.width || !r.height || css.visibility === 'hidden' || css.display === 'none') return;
+      left = Math.min(left, r.left); top = Math.min(top, r.top);
+      right = Math.max(right, r.right, r.left + el.scrollWidth + el.clientLeft);
+      bottom = Math.max(bottom, r.bottom, r.top + el.scrollHeight + el.clientTop);
+    });
+    if (!Number.isFinite(left)) return null;
+    var bounds = root.getBoundingClientRect();
+    if (root.scrollWidth > root.clientWidth) right = Math.max(right,bounds.left + root.scrollWidth);
+    if (root.scrollHeight > root.clientHeight) bottom = Math.max(bottom,bounds.top + root.scrollHeight);
+    return [Math.ceil(right + Math.max(0,left) - Math.min(0,left)), Math.ceil(bottom + Math.max(0,top) - Math.min(0,top))];
+  }
+
   var ops = {
+    contentSize: contentSize,
     hello: function () {
       return { version: VERSION, design: 3, commands: Object.keys(commands), targets: Object.keys(targets), reset: resetHandlers.length > 0, title: document.title };
     },

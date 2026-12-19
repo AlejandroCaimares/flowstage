@@ -13,7 +13,7 @@ import { authPath, resolveRoute } from '../host/routes-path-core.js';
 import { importFolder, importGit, staticStorybook } from './import.mjs';
 import { gitRemote, installArgs, projectCommands, runCommand, splitCommand } from './git-import-core.mjs';
 import { createInterface } from 'node:readline/promises';
-import { codeFiles, matchSource, readCode } from './code.mjs';
+import { codeFiles, matchSource, readWorkspaceCode } from './code.mjs';
 import { directoryRules, excludedSourceName, isIgnored, relativeSourcePath, safeProjectFile } from './source-files-core.mjs';
 import { writeLinkPreview } from './link-preview.mjs';
 import { createShooter } from './shots.mjs';
@@ -201,7 +201,7 @@ async function dev(args) {
   }
   let appUrl = null;
   const components = createComponents({ dir, getManifest: () => manifest, freePort,
-    noApp: args['no-app'], shellFree: !!project?.remote, log: (message) => console.log(c.dim('  ' + message)) });
+    noApp: args['no-app'], shellFree: !!project?.remote, onBuildChange: () => broadcast('app'), log: (message) => console.log(c.dim('  ' + message)) });
   process.on('exit', components.close);
   // Figma (C6): the token stays in this process; only file keys, cached data and local picture paths leave it.
   const figma = createFigma({ dir, getManifest: () => manifest, log: (message) => console.log(c.dim('  ' + message)) });
@@ -286,7 +286,7 @@ async function dev(args) {
           const leaf = path.basename(name);
           if (leaf === BOARD_FILE || (leaf.startsWith('.' + BOARD_FILE + '.') && leaf.endsWith('.tmp'))) return;
         }
-        clearTimeout(t2); t2 = setTimeout(async () => { if (shooter) await shooter.clear(); broadcast('app'); coverSoon(20000); }, 150);
+        clearTimeout(t2); t2 = setTimeout(async () => { components.update(); if (shooter) await shooter.clear({preserveComponents:true}); broadcast('app'); coverSoon(20000); }, 150);
       }).on('error', watchError);
     } catch {}
   }
@@ -403,7 +403,7 @@ async function dev(args) {
         }
         if (req.method !== 'GET' || p.endsWith('/match')) return json(405, { error: 'Unsupported request.' });
         if (!u.searchParams.has('file')) return json(200, codeFiles(dir));
-        const file = readCode(dir, u.searchParams.get('file'));
+        const file=readWorkspaceCode(dir,u.searchParams.get('file'),manifest.library?.sourceRoot);
         return file ? json(200, file) : json(404, { error: 'File is unavailable.' });
       }
       if (p === '/__fs/screens/pending') {
@@ -1043,13 +1043,19 @@ async function dev(args) {
       if (req.method === 'GET' && p === '/__fs/docs') {
         return json(200, await docsPayload(dir));
       }
-      // Pictures a Markdown doc points at ("../icons/logo.svg"): project files only, images only, nothing outside the project.
+      // Pictures in Markdown docs can come from the project or the local allow-listed library root.
       if (req.method === 'GET' && p.startsWith('/__fs/project-image/')) {
         try {
           const rel = decodeURIComponent(p.slice('/__fs/project-image/'.length));
           if (!/\.(png|jpe?g|gif|webp|svg)$/i.test(rel) || rel.split(/[\\/]/).includes('..')) throw new Error('not an image in the project');
-          const real = await fsp.realpath(path.join(dir, rel)), root = await fsp.realpath(dir);
-          if (!real.startsWith(root + path.sep)) throw new Error('outside the project');
+          const root=await fsp.realpath(dir);
+          let real=await fsp.realpath(path.join(root,rel)).catch(()=>null);
+          if (!real?.startsWith(root+path.sep)) {
+            const sourceRoot=manifest.library?.sourceRoot;
+            if (!isLocalWorkspaceRequest(req,local) || typeof sourceRoot!=='string' || !path.isAbsolute(sourceRoot)) throw new Error('outside the project');
+            real=safeProjectFile(await fsp.realpath(sourceRoot),rel)?.file;
+            if (!real) throw new Error('outside the library');
+          }
           res.writeHead(200, { 'Content-Type': MIME[path.extname(real).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" });
           return res.end(await fsp.readFile(real));
         } catch { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('No such picture.'); }
@@ -1369,9 +1375,9 @@ async function dev(args) {
         try { tw = JSON.parse(u.searchParams.get('tweaks') || '{}'); } catch {}
         // over: values that win over the screen's own tweaks (a state grid's cell).
         try { over = JSON.parse(u.searchParams.get('over') || 'null'); } catch {}
-        const captureScreen = screen.controls ? { ...screen, source: m.components, base: screen.base || (await components.catalog({ includeExternal: local })).base, bare: true } : screen;
+        const captureScreen = screen.controls ? { ...screen, source: screen.builtHash ? undefined : m.components, base: screen.base || (await components.catalog({ includeExternal: local })).base, bare: true } : screen;
         if (u.searchParams.has('fresh') && isLocalWorkspaceRequest(req,local) && screen.controls) captureScreen.revision=crypto.randomUUID();
-        const file = await shooter.get(captureScreen, u.searchParams.get('theme') || 'light', tw, over && Object.keys(over).length ? over : undefined, u.searchParams.get('device') || undefined);
+        const file = await shooter.get(captureScreen, u.searchParams.get('theme') || 'light', tw, over && Object.keys(over).length ? over : undefined, u.searchParams.get('device') || undefined, !!screen.controls && u.searchParams.get('fit')==='1');
         return sendFile(res, p.endsWith('.json') ? file.replace(/\.png$/, '.json') : file);
       }
       if (req.method === 'POST' && p === '/__fs/shots/clear') {

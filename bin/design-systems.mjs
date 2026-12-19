@@ -9,6 +9,8 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { homeDir, MANIFEST, untilde } from './projects.mjs';
 import { projectTokens } from './tokens.mjs';
+import { enrichStories } from './components.mjs';
+import { readStoryIndex } from '../host/components-core.js';
 import { dtcgLeaves, diffLibrary, mergeDtcg, signatures } from '../host/library-core.js';
 
 export const SOURCE_KINDS = ['folder', 'git', 'figma', 'storybook', 'design-md'];
@@ -75,14 +77,26 @@ function storybookOf(dir) {
   return fs.existsSync(path.join(dir, rel)) ? rel.replace(/\/?$/, '/') : null;
 }
 
+function libraryCatalog(dir) {
+  const config=readJson(path.join(dir,MANIFEST))?.components;
+  const sb=storybookOf(dir);
+  let stories=[];
+  if (sb) for (const index of ['index.json','stories.json']) {
+    try {stories=readStoryIndex(readJson(path.join(dir,sb,index)));break;} catch {}
+  }
+  const entries=enrichStories(stories,dir,config).filter(story=>Object.keys(story.entry).length);
+  return {...config?.catalog,...Object.fromEntries(entries.map(story=>[story.id,story.entry]))};
+}
+
 /** A short fingerprint of what a project would copy. */
 export function versionOf(dir) {
   const h = crypto.createHash('sha1');
   const sb = storybookOf(dir);
+  h.update(JSON.stringify(libraryCatalog(dir)));
   for (const d of [...COPY_DIRS, ...(sb ? [sb.replace(/\/$/, '')] : [])]) {
     const root = path.join(dir, d);
     if (!fs.existsSync(root)) continue;
-    for (const f of walk(root)) { h.update(d + '/' + f + '\0'); h.update(d === sb?.replace(/\/$/, '') ? String(fs.statSync(path.join(root, f)).size) : fs.readFileSync(path.join(root, f))); }
+    for (const f of walk(root)) { h.update(d + '/' + f + '\0'); h.update(fs.readFileSync(path.join(root, f))); }
   }
   return h.digest('hex').slice(0, 10);
 }
@@ -137,10 +151,10 @@ function fileHashes(dir) {
   for (const d of COPY_DIRS) if (fs.existsSync(path.join(dir, d))) for (const f of walk(path.join(dir, d))) out[`${d}/${f}`] = sha(fs.readFileSync(path.join(dir, d, f)));
   return out;
 }
-function writeBase(project, tokens, files) {
+function writeBase(project, tokens, files, catalog) {
   const f = path.join(project, BASE_FILE);
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, JSON.stringify({ tokens: Object.fromEntries(tokens), files }, null, 2) + '\n');
+  fs.writeFileSync(f, JSON.stringify({ tokens: Object.fromEntries(tokens), files, catalog }, null, 2) + '\n');
 }
 function writeManifest(project, patch) {
   const f = path.join(project, MANIFEST);
@@ -182,8 +196,9 @@ export async function connectProject(project, system, mode = 'extended') {
     if (sb) { copyTree(path.join(src, sb), path.join(project, sb)); copied.push(sb); }
     const sm = readJson(path.join(src, MANIFEST)) || {};
     for (const key of ['tokens', 'themes']) if (sm[key]) manifestPatch[key] = sm[key];
-    if (sb) manifestPatch.components = { storybook: sb };
-    if (mode !== 'detached') writeBase(project, tokenMap(src), fileHashes(src));
+    const catalog=libraryCatalog(src);
+    if (sb) manifestPatch.components = { storybook: sb, ...(Object.keys(catalog).length && {catalog}) };
+    if (mode !== 'detached') writeBase(project, tokenMap(src), fileHashes(src), catalog);
   } else if (system.source.kind === 'storybook') manifestPatch.components = { storybook: system.source.ref };
   else if (system.source.kind === 'figma') manifestPatch.figma = { file: system.source.ref };
   else if (system.source.kind === 'design-md') {
@@ -192,9 +207,9 @@ export async function connectProject(project, system, mode = 'extended') {
     if (text != null) { fs.mkdirSync(path.join(project, 'docs'), { recursive: true }); fs.writeFileSync(path.join(project, 'docs', 'DESIGN.md'), text, {flag:'wx'}); copied.push('docs/DESIGN.md'); }
   }
   const syncedAt = new Date().toISOString();
-  const library = mode === 'detached' ? null : { id:system.id, source:system.source, mode, version:src ? versionOf(src) : system.version, syncedAt };
+  const library = mode === 'detached' ? null : { id:system.id, source:system.source, ...(src && {sourceRoot:path.resolve(src)}), mode, version:src ? versionOf(src) : system.version, syncedAt };
   writeManifest(project, (m) => {
-    for (const [k, v] of Object.entries(manifestPatch)) if (m[k] === undefined || (k === 'components' && !m.components?.storybook)) m[k] = k === 'components' ? { ...m.components, ...v } : v;
+    for (const [k, v] of Object.entries(manifestPatch)) if (m[k] === undefined || (k === 'components' && !m.components?.storybook)) m[k] = k === 'components' ? { ...m.components, ...v, ...(v.catalog && {catalog:{...v.catalog,...m.components?.catalog}}) } : v;
     return library ? { ...m, library } : m;
   });
   return { copied, library };
@@ -261,10 +276,29 @@ export async function pullLibrary(project) {
   const syncedAt = new Date().toISOString();
   const current = readJson(path.join(project,MANIFEST));
   if (current?.library?.id!==r.link.id || current.library.pinned) throw new Error('Library changed. Refresh and retry.');
-  const next = {...current.library,version:r.version,syncedAt};
+  const next = {...current.library,sourceRoot:current.library.sourceRoot || path.resolve(r.src),version:r.version,syncedAt};
   const bytes = obj=>Buffer.from(JSON.stringify(obj,null,2)+'\n');
-  changes.set(BASE_FILE,bytes({tokens:Object.fromEntries(tokenMap(r.src)),files:fileHashes(r.src)}));
-  changes.set(MANIFEST,bytes({...current,library:next}));
+  const sourceCatalog=libraryCatalog(r.src);
+  changes.set(BASE_FILE,bytes({tokens:Object.fromEntries(tokenMap(r.src)),files:fileHashes(r.src),catalog:sourceCatalog}));
+  const localCatalog=current.components?.catalog || {};
+  const merged={...localCatalog};
+  for (const id of new Set([...Object.keys(sourceCatalog),...Object.keys(base.catalog || {})])) {
+    const local=localCatalog[id], before=base.catalog?.[id], incoming=sourceCatalog[id];
+    if (local===undefined || JSON.stringify(local)===JSON.stringify(before)) {
+      if (incoming) merged[id]=incoming;
+      else delete merged[id];
+    } else if (incoming) {
+      merged[id]={...incoming,...local};
+      for (const key of Object.keys(before || {})) {
+        if (JSON.stringify(local[key])===JSON.stringify(before[key])) {
+          if (Object.hasOwn(incoming,key)) merged[id][key]=incoming[key];
+          else delete merged[id][key];
+        }
+      }
+    }
+  }
+  const components=Object.keys(merged).length || current.components?.catalog ? {...current.components,catalog:merged} : current.components;
+  changes.set(MANIFEST,bytes({...current,components,library:next}));
   commitPull(project,changes,current.library,next);
   await updateSystems((list) => { const s = list.systems.find((x) => x.id === r.system.id); if (s && s.version !== r.version) { s.version = r.version; s.updatedAt = syncedAt; } return list; });
   return { ok: true, touched, skipped, diff: r.diff, version: r.version, syncedAt };

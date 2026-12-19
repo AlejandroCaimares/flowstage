@@ -109,3 +109,30 @@ test('connect copies tokens, docs and Storybook, keeps a link; pull shows a diff
   assert.match((await libraryDiff(project)).missing, /no longer/);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+test('library connections copy source metadata and pulls keep field overrides', async () => {
+  const lib=path.join(tmp,'component-library'), project=path.join(tmp,'consumer');
+  const id='storybook:checkout-panel--default';
+  write(path.join(lib,'flowstage.json'),{type:'design-system',name:'Component library',components:{storybook:'storybook-static'}});
+  write(path.join(lib,'storybook-static/index.json'),{entries:{
+    'checkout-panel--default':{title:'Checkout/Panel',name:'Default',importPath:'./Panel.stories.tsx'},
+  }});
+  write(path.join(lib,'Panel.stories.tsx'),"import { Panel } from './Panel';");
+  const source=category=>`/** @flowstage {"category":"${category}","tags":["Payment"],"status":"ready"} */
+export function Panel() { return <div />; }`;
+  write(path.join(lib,'Panel.tsx'),source('Checkout'));
+  write(path.join(project,'flowstage.json'),{name:'Consumer',app:{serve:'app'}});
+  const system=await addSystem({kind:'folder',ref:lib});
+  await connectProject(project,system);
+  const manifestFile=path.join(project,'flowstage.json');
+  const manifest=read(manifestFile);
+  assert.equal(manifest.library.sourceRoot,lib);
+  assert.equal(manifest.components.catalog[id].category,'Checkout');
+  manifest.components.catalog[id].status='review';
+  write(manifestFile,manifest);
+  write(path.join(lib,'Panel.tsx'),source('Payment'));
+  assert.equal((await pullLibrary(project)).ok,true);
+  const entry=read(manifestFile).components.catalog[id];
+  assert.equal(entry.category,'Payment');
+  assert.equal(entry.status,'review');
+});

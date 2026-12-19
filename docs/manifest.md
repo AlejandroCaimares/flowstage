@@ -526,6 +526,40 @@ The optional `components.catalog` maps stable gallery or Storybook IDs to entrie
 
 The board navigation focuses a category or individual preview. **Details** links to declared parts and their parents, lists token references, and offers preview sizing, placement and visual history. The `parts` list documents composition. The project supplies the live implementation of each block. Brew includes three examples in `examples/barista/app/app.js` and the primitive gallery in `examples/barista/app/primitives.js`.
 
+### Component previews and metadata
+
+On the Components Board, **Size** selects Fit (default) or 320 × 180. Fit requests the
+rendered bounds from the bridge, including scrollable content. It remembers the size
+per story in browser preferences. Set `size: [480, 260]` on a catalog entry to specify
+a preview size. Dimensions are bounded to 48–2048 pixels.
+
+Catalog entries may omit `kind`. Use `category` for an area such as Checkout,
+`tags` for an array of additional labels, and `of` for the preview ID of the parent
+component. Category and Type grouping are available on the Board, Grid and List.
+Story title path segments, category and kind also become tags. Tags are normalized to
+lowercase with dashes. Search accepts multiple words, exact tags such as `#checkout`
+and tag prefixes such as `#check*`. A filtered view can be shared with
+`#/canvas?page=page-components&view=grid&q=%23checkout`.
+
+Metadata can be declared in a Storybook index entry's `parameters.flowstage`, or in
+a JSON source annotation in the indexed story file:
+
+```js
+/** @flowstage {"category":"Checkout","tags":["Payment"],"status":"ready","size":[480,260]} */
+```
+
+Explicit catalog values override source metadata. A `doc` field can identify a
+Markdown document by project-relative path. Matching documents appear in Specs
+and Docs, including Markdown anatomy diagrams, usage guidance and readiness details.
+Connected libraries can specify `library.sourceRoot` as an absolute local directory
+allow-listed for reading source files. Source requests remain local and use the
+usual file restrictions.
+
+Static Storybook index entries may supply `builtFiles`, a list of relative built
+asset paths used by the story. Flowstage uses story bundle hashes and args to reuse
+unchanged pictures. When a story bundle cannot be identified, the build fingerprint
+is used to keep previews current.
+
 ### Expandable component sets
 
 For a gallery component, declare the prop that selects its interaction state in `components.sets`. The gallery route must read the corresponding `fs.*` query values and render each state. A set can have 2–16 unique state names, including the default value from `props`.

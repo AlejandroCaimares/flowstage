@@ -8,7 +8,45 @@ const safeKey = (v) => typeof v === 'string' && /^[\w-]+$/.test(v) && !['__proto
 const plain = /^[\w -]*$/;
 export const COMPONENT_BRIDGE = '<script src="./flowstage-bridge.js"></script>';
 export const COMPONENT_DEVICE = { id: 'component-preview', label: 'Component preview', kind: 'desktop', os: 'web', chrome: false, w: 320, h: 180 };
-export const isComponentId = (id) => /^(storybook|gallery):/.test(id || '');
+export function previewSize(size) {
+  if (!Array.isArray(size) || size.length !== 2 || size.some(n => !Number.isFinite(n) || n <= 0)) return null;
+  return size.map(n => Math.min(2048, Math.max(48, Math.ceil(n))));
+}
+export function componentDevice(size) {
+  const [w,h] = previewSize(size) || [320,180];
+  return { ...COMPONENT_DEVICE, w, h, id: `component-preview@${w}x${h}` };
+}
+export function parseComponentDevice(id) {
+  if (id === COMPONENT_DEVICE.id) return {...COMPONENT_DEVICE};
+  const match = /^component-preview@(\d+)x(\d+)$/.exec(id || '');
+  return match && previewSize(match.slice(1).map(Number)) ? componentDevice(match.slice(1).map(Number)) : null;
+}
+export const normalizeTag = tag => String(tag).trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'-').replace(/^-|-$/g,'');
+export function storyTags(story) {
+  return [...new Set([...(story.tags || []), ...(story.entry?.tags || []), story.entry?.category,
+    ...String(story.group || '').split('/'), story.entry?.kind].filter(Boolean).map(normalizeTag).filter(Boolean))];
+}
+export function matchesStory(story, query) {
+  const tags = storyTags(story);
+  const text = [story.title, story.group, story.entry?.category, ...tags, story.entry?.summary,
+    story.entry?.file, story.importPath, story.id].join(' ').toLowerCase();
+  return query.toLowerCase().trim().split(/\s+/).filter(Boolean).every(word => {
+    if (!word.startsWith('#')) return text.includes(word);
+    const prefix = word.endsWith('*');
+    const tag = normalizeTag(word.slice(1, prefix ? -1 : undefined));
+    return !!tag && tags.some(t => prefix ? t.startsWith(tag) : t === tag);
+  });
+}
+// Read a declared readiness score from a Markdown heading or a labelled value.
+export function readinessScore(markdown) {
+  const section=String(markdown || '').match(/^#{1,6}\s+Readiness(?: score)?\s*$([\s\S]*?)(?=^#{1,6}\s|(?![\s\S]))/im)?.[1];
+  const label=String(markdown || '').match(/^\s*(?:[-*]\s+)?(?:\*\*)?Readiness(?: score)?(?:\*\*)?:\s*(.+)$/im)?.[1];
+  const match=(label || section || '').match(/(\d+(?:\.\d+)?)\s*(?:%|\/\s*(\d+(?:\.\d+)?))/);
+  if (!match) return null;
+  const value=Number(match[1]), max=match[2] ? Number(match[2]) : 100;
+  return max>0 && value>=0 && value<=max ? {value,max} : null;
+}
+export const isComponentId = (id) => /^(storybook|gallery):.+/.test(id || '');
 
 export function readStoryIndex(index) {
   const modern = object(index?.entries);
@@ -26,6 +64,9 @@ export function readStoryIndex(index) {
     return [{ id: 'storybook:' + id, storyId: id, group: title, title: [entry.name, entry.story].find((name) => typeof name === 'string' && name) || id,
       device: COMPONENT_DEVICE.id, controls: argsToTweaks(entry.args, entry.argTypes),
       ...(object(entry.args) && { args: entry.args }),
+      ...(Array.isArray(entry.tags) && { tags: entry.tags.filter(t => typeof t === "string") }),
+      ...(object(entry.parameters?.flowstage) && !checkComponentsConfig({catalog:{['storybook:'+id]:entry.parameters.flowstage}}).length && { entry: entry.parameters.flowstage }),
+      ...(Array.isArray(entry.builtFiles) && {builtFiles:entry.builtFiles.filter(f=>typeof f==='string')}),
       ...(typeof entry.importPath === 'string' && entry.importPath && { importPath: entry.importPath }),
       ...(figma && { figma }) }];
   });
@@ -38,22 +79,28 @@ export const componentKinds = {
 };
 
 export function catalogEntries(stories, catalog) {
-  if (!catalog) return stories;
-  return stories.map(story=>{
-    const entry=catalog[story.id];
-    return entry && Object.hasOwn(componentKinds,entry.kind) ? {...story,entry} : story;
+  const merged=stories.map(story=>{
+    const entry=catalog?.[story.id];
+    return entry ? {...story,entry:{...story.entry,...entry}} : story;
+  });
+  const byId=new Map(merged.map(story=>[story.id,story]));
+  return merged.map(story=>{
+    const parent=byId.get(story.entry?.of);
+    if (!parent) return story;
+    const {category,kind}=parent.entry || {};
+    return {...story,entry:{category,kind,...story.entry,tags:[...new Set([...storyTags(parent),...(story.entry.tags || [])])]}};
   });
 }
-export const sectionOf = story=>componentKinds[story.entry?.kind]?.title || story.group;
+export const sectionOf = (story, by) => by === 'category' ? story.entry?.category?.trim() || 'Uncategorized' : componentKinds[story.entry?.kind]?.title || story.group;
 
-export function groupStories(stories) {
+export function groupStories(stories, by) {
   const groups = new Map();
   for (const story of stories) {
-    const group=sectionOf(story);
+    const group=sectionOf(story, by);
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group).push(story);
   }
-  return groups;
+  return by === "category" ? new Map([...groups].sort(([a],[b]) => a.localeCompare(b))) : groups;
 }
 
 function encodedArg(value, type) {
@@ -154,13 +201,17 @@ export function checkComponentsConfig(config) {
     } catch { errors.push('components.gallery must be an app route containing {name}'); }
   }
   if (config.catalog !== undefined && (!object(config.catalog) || Object.entries(config.catalog).some(([id,entry])=>
-    !isComponentId(id) || !object(entry) || typeof entry.kind!=='string' || !Object.hasOwn(componentKinds,entry.kind) ||
+    !isComponentId(id) || !object(entry) || (entry.kind!==undefined && !Object.hasOwn(componentKinds,entry.kind)) ||
+    (entry.size!==undefined && !previewSize(entry.size)) ||
+    (entry.category!==undefined && (typeof entry.category!=='string' || !entry.category.trim())) ||
+    (entry.of!==undefined && (!isComponentId(entry.of) || entry.of===id)) ||
+    (entry.status!==undefined && typeof entry.status!=='string') ||
     (entry.summary!==undefined && typeof entry.summary!=='string') ||
-    ['file','styles'].some(key=>entry[key]!==undefined && (typeof entry[key]!=='string' || !entry[key] || /^(?:\/|[a-z]+:)|\\|(?:^|\/)\.\.(?:\/|$)/i.test(entry[key]))) ||
+    ['file','styles','doc'].some(key=>entry[key]!==undefined && (typeof entry[key]!=='string' || !entry[key] || /^(?:\/|[a-z]+:)|\\|(?:^|\/)\.\.(?:\/|$)/i.test(entry[key]))) ||
     (entry.symbol!==undefined && (typeof entry.symbol!=='string' || !/^[a-zA-Z_$][\w$]*$/.test(entry.symbol))) ||
-    ['parts','tokens','screens'].some(key=>entry[key]!==undefined && (!Array.isArray(entry[key]) || entry[key].some(v=>typeof v!=='string' || !v.trim()))) ||
-    entry.parts?.some(v=>v===id || !isComponentId(v)))))
-    errors.push('components.catalog needs preview IDs, a primitive, product or block kind and optional summary, parts and tokens');
+    ['parts','tokens','screens','tags'].some(key=>entry[key]!==undefined && (!Array.isArray(entry[key]) || entry[key].some(v=>typeof v!=='string' || !v.trim()))) ||
+    (Array.isArray(entry.parts) && entry.parts.some(v=>v===id || !isComponentId(v))))))
+    errors.push('components.catalog needs preview IDs and valid optional kind, size, category, tags, of, summary, parts and tokens');
   if (config.sets !== undefined && (!object(config.sets) || Object.entries(config.sets).some(([name,set])=>
     !object(set) || !safeKey(set.axis) || !Array.isArray(set.options) || set.options.length<2 || set.options.length>16 ||
     new Set(set.options).size!==set.options.length || !set.options.includes(config.props?.[name]?.[set.axis]) ||

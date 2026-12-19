@@ -50,6 +50,13 @@ export function readCode(dir, file) {
   finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 
+export function readWorkspaceCode(dir, file, sourceRoot) {
+  const local=readCode(dir,file);
+  if (local) return local;
+  if (typeof sourceRoot !== 'string' || !path.isAbsolute(sourceRoot)) return null;
+  try { return readCode(sourceRoot,file); } catch { return null; }
+}
+
 const bounded = (value, size) => typeof value === 'string' && value.length <= size ? value : '';
 
 export function matchSource(dir, hints) {

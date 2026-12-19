@@ -1,9 +1,10 @@
 import { COMPONENT_MODES } from './page-layout.js';
 import { h } from './util.js';
 import { canvasPageHash } from './pages-core.js';
-import { canSetStoryArg, sectionOf, groupStories } from './components-core.js';
+import { canSetStoryArg, sectionOf, groupStories, matchesStory, storyTags, readinessScore } from './components-core.js';
 import { livePreview, placeOnBoard, componentDetails } from './component-studio.js';
 import { propFields } from './component-set.js';
+import { renderMarkdown, docTitle } from './docs-core.js';
 import { codeTokens } from './code-core.js';
 import { screenReferences, sourceExcerpt } from './component-reference.js';
 
@@ -17,9 +18,9 @@ const read=async url=>fetch('__fs/'+url).then(r=>r.ok?r.json():null).catch(()=>n
 export function createComponentBrowser(ctx,pageId,refreshProps) {
   const el=box('browser');
   let mode='grid';
-  const indexHash=(view=mode)=>canvasPageHash(pageId(),{view});
+  const indexHash=(view=mode,q=search)=>canvasPageHash(pageId(),{view,...(q && {q})});
   const detailHash=component=>canvasPageHash(pageId(),{component,view:mode});
-  const boardHash=story=>canvasPageHash(pageId(),story?{focus:story.id,...(story.axis && {expanded:'1'})}:{view:'board'});
+  const boardHash=story=>canvasPageHash(pageId(),story?{focus:story.id,...(story.axis && {expanded:'1'})}:{view:'board',...(search && {q:search})});
   let search='',group='',scroll=0,dispose,controlsModel,theme,filterGrid;
   function showGroup(name='') {
     group=name; search=''; scroll=0;
@@ -38,7 +39,7 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
 
   function browse(data) {
     const list=mode==='list';
-    const groups=groupStories(data.stories);
+    const groups=groupStories(data.stories,ctx.prefs.componentGroup);
     if (!groups.has(group)) group='';
     const results=box('results');
     const input=h('input',{type:'search',placeholder:'Search components…',value:search,'aria-label':'Search components','data-fs':'library-search'});
@@ -50,7 +51,7 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
         'aria-current':key===mode?'page':null},title));
     }
     const page=box('page',box('head',h('h1',null,'Components'),views),
-      box('tools',filters,input),count,results);
+      box('tools',h('label',null,'Group by ',h('select',{'aria-label':'Group by',onchange:e=>{ctx.prefs.componentGroup=e.target.value;ctx.savePrefs();clear();browse(data);ctx.refreshLayers?.();}},[['type','Type'],['category','Category']].map(([value,title])=>h('option',{value,selected:ctx.prefs.componentGroup===value},title)))),filters,input),count,results);
     page.dataset.view=mode;
     el.append(page);
     const observer=new IntersectionObserver(events=>{
@@ -72,7 +73,7 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
       let total=0;
       for (const [name,stories] of groups) {
         if (group && name!==group) continue;
-        const matches=stories.filter(s=>[s.title,s.group,name,s.entry?.summary,s.entry?.file,s.id].join(' ').toLowerCase().includes(query));
+        const matches=stories.filter(s=>matchesStory(s,query));
         if (!matches.length) continue;
         total+=matches.length;
         const tiles=box('tiles');
@@ -83,12 +84,13 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
             stage,box('caption',h('b',null,story.title),
               list && h('span',{class:'lib-description'},story.entry?.summary || story.entry?.file || story.importPath || story.group),
               axis && h('span',null,axis.options.length+' states'),h('i',{'aria-hidden':'true'},'↗')));
-          tiles.append(tile);
+          const tags=box('tags',storyTags(story).map(tag=>link('#'+tag,indexHash(mode,'#'+tag),'lib-tag')));
+          tiles.append(box('tile-wrap',tile,tags));
           if (stage) observer.observe(stage);
         }
         results.append(h('section',null,h('h2',null,name,h('small',null,matches.length)),tiles));
       }
-      count.textContent=total+' '+(total===1?'component':'components');
+      count.textContent=total+' of '+data.stories.length+' match';
       if (!total) results.append(muted('No matches. Try another name or category.'));
       for (const b of filters.children) b.setAttribute('aria-pressed',String(b.dataset.group===group));
     }
@@ -97,7 +99,7 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
       b.dataset.group=name; filters.append(b);
     }
     filterGrid=()=>{input.value=search;render();el.scrollTop=0;};
-    input.oninput=()=>{search=input.value;render();};
+    input.oninput=()=>{search=input.value;render();history.replaceState(null,'',indexHash());ctx.refreshLayers?.();};
     render();
     el.scrollTop=scroll;
     dispose=()=>{scroll=el.scrollTop;observer.disconnect();};
@@ -118,8 +120,8 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
     const actions=box('actions',link('Open on board',boardHash(story),'lib-btn'),
       ctx.board.editable() && !ctx.guest && btn('Add to board',()=>placeOnBoard(ctx,story),'place-component'),
       btn('More…',()=>componentDetails(ctx,story),'component-options'));
-    const page=box('page',box('crumb',link('← Components',indexHash()),' / ',sectionOf(story)),
-      box('head',title,actions),entry.summary && muted(entry.summary));
+    const page=box('page',box('crumb',link('← Components',indexHash()),' / ',sectionOf(story,ctx.prefs.componentGroup)),
+      box('head',title,actions),entry.summary && muted(entry.summary),entry.status && muted('Status · '+entry.status),box('tags',storyTags(story).map(tag=>link('#'+tag,indexHash(mode,'#'+tag),'lib-tag'))));
     const panels=new Map();
     const nav=box('tabs');
     const content=box('content');
@@ -150,6 +152,8 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
         return target?link(target.title,detailHash(id),'lib-btn'):muted(id+' unavailable');
       })));
     }
+    relationships('Examples',all.filter(s=>s.entry?.of===story.id).map(s=>s.id));
+    relationships('Component',entry.of?[entry.of]:[]);
     relationships('Made from',parts);
     relationships('Used in',parents.map(s=>s.id));
     const aside=box('aside',h('h3',null,'Location'),location,usageSummary,useLinks);
@@ -157,7 +161,8 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
       controls.length>0 && btn('Reset',()=>update({}),'reset-component')),fields));
     section('Preview',playground,states);
     section('Usage',usage);
-    section('Specs',h('h3',null,'Rendered styles'),specs,h('h3',null,'Props'),api);
+    const docSpec=box('doc-spec');
+    section('Specs',docSpec,h('h3',null,'Rendered styles'),specs,h('h3',null,'Props'),api);
     section('Code',source);
     const guides=box('guides');
     section('Docs',guides,btn('Copy Markdown embed',()=>copy('::component['+story.id+']'),'copy-embed'));
@@ -238,12 +243,49 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
     void ctx.whereUsed?.ensure();
     const docsPage=board.pages.find(p=>p.kind==='docs');
     guides.append(muted(entry.summary || 'No usage description supplied.'));
-    if (docsPage) read(ctx.static?'docs.json':'docs').then(data=>{
-      for (const doc of data?.docs || []) if (doc.markdown.includes('['+story.id+']') || doc.markdown.includes('['+story.title+']'))
-        guides.append(link(doc.title,canvasPageHash(docsPage.id,{focus:doc.path}),'lib-list-link'));
+    function appendSpec(doc, projectPath) {
+      const spec=box('spec-document');
+      spec.classList.add('dc-doc');
+      spec.innerHTML=renderMarkdown(doc.markdown);
+      const base='https://project.invalid/'+projectPath.split('/').map(encodeURIComponent).join('/');
+      for (const img of spec.querySelectorAll('img')) {
+        const src=img.getAttribute('src');
+        if (!src || /^(?:[a-z]+:|\/\/|#)/i.test(src)) continue;
+        try {
+          const rel=decodeURIComponent(new URL(src,base).pathname.slice(1));
+          if (!ctx.static) img.src='__fs/project-image/'+rel.split('/').map(encodeURIComponent).join('/');
+        } catch {}
+      }
+      // Preserve the authored spec, and give its anatomy and guidance sections clear visual boundaries.
+      for (const heading of spec.querySelectorAll('h2,h3,h4')) {
+        if (/^(?:anatomy|do(?:'s)?|don['’]?t(?:s)?|readiness)(?:\b|$)/i.test(heading.textContent)) heading.classList.add('lib-spec-heading');
+        if (/^anatomy\b/i.test(heading.textContent) && /^(OL|UL)$/.test(heading.nextElementSibling?.tagName)) heading.nextElementSibling.classList.add('lib-anatomy');
+      }
+      const score=readinessScore(doc.markdown);
+      if (score) {
+        const heading=[...spec.querySelectorAll('h2,h3,h4')].find(h=>/^readiness\b/i.test(h.textContent));
+        const meter=h('meter',{min:0,max:score.max,value:score.value,'aria-label':'Readiness score',class:'lib-readiness'});
+        if (heading) heading.after(meter);
+        else spec.prepend(meter);
+      }
+      docSpec.append(spec);
+    }
+    read(ctx.static?'docs.json':'docs').then(async data=>{
+      const name=story.storyId ? story.group.split('/').pop().trim() : story.title;
+      const docs=(data?.docs || []).filter(doc=>doc.path===entry.doc?.replace(/^docs\//,'') ||
+        doc.title===story.title || doc.title===name || doc.markdown.includes('['+story.id+']') ||
+        doc.markdown.includes('['+story.title+']') || doc.markdown.includes('['+name+']'));
+      for (const doc of docs) {
+        if (docsPage) guides.append(link(doc.title,canvasPageHash(docsPage.id,{focus:doc.path}),'lib-list-link'));
+        appendSpec(doc,'docs/'+doc.path);
+      }
+      if (!docs.length && entry.doc && !ctx.static && !ctx.guest) {
+        const data=await read('code?file='+encodeURIComponent(entry.doc));
+        if (data?.text) appendSpec({title:docTitle(data.text,entry.doc),markdown:data.text},entry.doc);
+      }
     });
     if (story.figma) guides.append(link('Open Figma reference ↗',story.figma));
-    location.append(row('Project',ctx.manifest.name || 'Current project'),row('Category',sectionOf(story)),row('Source',story.storyId?'Storybook':'App gallery'),
+    location.append(row('Project',ctx.manifest.name || 'Current project'),row('Category',entry.category || sectionOf(story)),row('Source',story.storyId?'Storybook':'App gallery'),
       row('Catalog ID',story.id),story.path?link('Open preview ↗',catalog.url(story,ctx.device(story.device))):row('Group',story.group));
     const previewLink=location.querySelector('a');
     if (previewLink) { previewLink.target='_blank';previewLink.rel='noopener'; }
@@ -255,6 +297,9 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
   }
 
   function show(data,id) {
+    const query=new URLSearchParams(location.hash.split('?')[1]);
+    search=query.get('q') || '';
+    if (search) group='';
     if (id==='grid' || id==='list') {
       if (id!==mode) scroll=0;
       mode=id;
@@ -273,7 +318,7 @@ async function showCode(ctx,story,location,source,copy) {
   const entry=story.entry || {};
   const local=!ctx.static && !ctx.guest && !story.external;
   let file=entry.file || story.importPath?.replace(/^\.\//,'');
-  let symbol=entry.symbol || story.title;
+  let symbol=entry.symbol || (story.storyId ? story.group.split('/').pop().trim() : story.title);
   let inferred=false;
   source.append(muted('Finding source…'));
   if (!file && ctx.manifest.components?.generated?.includes(story.title) && ctx.manifest.app?.serve) {

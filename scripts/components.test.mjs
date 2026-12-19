@@ -172,3 +172,88 @@ test('component pages use their own kind; a project keeps one, so a second add r
   assert.equal(second.page.id, first.page.id);
   assert.equal(second.board, first.board);
 });
+
+test('component sizes parse and clamp safely', async () => {
+  const { previewSize, componentDevice, parseComponentDevice } = await import('../host/components-core.js');
+  assert.deepEqual(previewSize([10.1, 9999]), [48, 2048]);
+  assert.equal(previewSize([0, 180]), null);
+  assert.equal(previewSize(['320', 180]), null);
+  assert.equal(parseComponentDevice('component-preview@480x260').id, 'component-preview@480x260');
+  assert.equal(parseComponentDevice('component-preview@0x260'), null);
+  assert.equal(componentDevice([480,260]).h, 260);
+});
+
+test('category grouping, normalized tags and multi-word search', async () => {
+  const { catalogEntries, normalizeTag, storyTags, matchesStory } = await import('../host/components-core.js');
+  const stories = catalogEntries(readStoryIndex({entries:{
+    search:{title:'Search/Results',name:'Empty'},
+    payment:{title:'Checkout/Payment',name:'Panel'},
+  }}),{'storybook:payment':{category:'Checkout',tags:['Route Planner'],kind:'block',summary:'Payment options'}});
+  const payment = stories[1];
+  assert.equal(normalizeTag(' Route Planner '),'route-planner');
+  assert.deepEqual(storyTags(payment),['route-planner','checkout','payment','block']);
+  for (const query of ['#checkout','#check*','panel options','route planner','payment #block']) assert.ok(matchesStory(payment,query),query);
+  for (const query of ['#check','panel search','#checkout #search']) assert.ok(!matchesStory(payment,query),query);
+  assert.deepEqual([...groupStories(stories,'category').keys()],['Checkout','Uncategorized']);
+});
+
+test('catalog accepts examples and validates metadata', () => {
+  const config = entry => ({catalog:{'gallery:Example':entry}});
+  assert.deepEqual(checkComponentsConfig(config({category:'Checkout',tags:['Payment'],of:'gallery:Panel',size:[480,260]})),[]);
+  for (const entry of [{kind:'other'},{category:42},{tags:['']},{of:'gallery:Example'},{of:'bad'},{size:[0,180]},{size:[1,2,3]}]) {
+    assert.ok(checkComponentsConfig(config(entry)).length,JSON.stringify(entry));
+  }
+});
+
+test('source annotations and component structure enrich indexed previews', async t => {
+  const { enrichStories } = await import('../bin/components.mjs');
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'fs-component-source-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  await fs.writeFile(path.join(root,'Panel.stories.tsx'),"import { Panel } from './Panel';");
+  await fs.writeFile(path.join(root,'Panel.tsx'),`/** @flowstage {"category":"Checkout","tags":["Payment"],"status":"ready"} */
+export function Panel() { return <div style={{color:'var(--text)'}}><Search /></div>; }`);
+  const stories=readStoryIndex({entries:{
+    panel:{title:'Checkout/Panel',name:'Default',importPath:'./Panel.stories.tsx'},
+    search:{title:'Search',name:'Default'},
+  }});
+  const [panel]=enrichStories(stories,root,{});
+  assert.deepEqual(panel.entry,{file:'Panel.tsx',symbol:'Panel',tokens:['--text'],parts:['storybook:search'],category:'Checkout',tags:['Payment'],status:'ready'});
+});
+
+test('built story fingerprints change independently when one bundle changes', async t => {
+  const { buildFingerprints }=await import('../bin/components.mjs');
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'fs-component-build-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  await fs.writeFile(path.join(root,'Panel.stories.js'),'export const label = "Panel";');
+  await fs.writeFile(path.join(root,'Search.stories.js'),'export const label = "Search";');
+  const stories=readStoryIndex({entries:{
+    panel:{title:'Checkout/Panel',importPath:'./Panel.stories.tsx'},
+    search:{title:'Search',importPath:'./Search.stories.tsx'},
+  }});
+  const before=await buildFingerprints(root,stories);
+  await fs.writeFile(path.join(root,'Panel.stories.js'),'export const label = "Other";');
+  const after=await buildFingerprints(root,stories);
+  assert.notEqual(before[0].builtHash,after[0].builtHash);
+  assert.equal(before[1].builtHash,after[1].builtHash);
+});
+
+test('readiness score reads a Markdown heading or labelled value', async () => {
+  const { readinessScore }=await import('../host/components-core.js');
+  assert.deepEqual(readinessScore('# Panel\n\n## Readiness\n\n80%\n\n## Usage\n50%'),{value:80,max:100});
+  assert.deepEqual(readinessScore('Readiness: 4/5'),{value:4,max:5});
+  assert.equal(readinessScore('Readiness: 110%'),null);
+});
+
+test('an allow-listed library root provides source while traversal stays blocked', async t => {
+  const { readWorkspaceCode }=await import('../bin/code.mjs');
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'fs-component-code-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const project=path.join(root,'project'), library=path.join(root,'library');
+  await fs.mkdir(project); await fs.mkdir(library);
+  await fs.writeFile(path.join(library,'Panel.tsx'),'export const Panel = () => null;');
+  assert.equal(readWorkspaceCode(project,'Panel.tsx'),null);
+  assert.equal(readWorkspaceCode(project,'Panel.tsx',library).text,'export const Panel = () => null;');
+  assert.equal(readWorkspaceCode(project,'../library/Panel.tsx',library),null);
+  await fs.symlink(path.join(library,'Panel.tsx'),path.join(project,'Panel.tsx'));
+  assert.equal(readWorkspaceCode(project,'Panel.tsx'),null);
+});

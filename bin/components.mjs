@@ -3,7 +3,11 @@ import { createExternalStorybooks } from './external-storybooks.mjs';
 import { splitCommand } from './git-import-core.mjs';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
+import { watch } from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { readCode } from './code.mjs';
+import { candidates } from './discovery.mjs';
 import { checkComponentsConfig, galleryStories, readStoryIndex, storybookBase } from '../host/components-core.js';
 import { deviceTable } from '../host/devices.js';
 import { buildWhereUsed } from '../host/where-used-core.js';
@@ -33,8 +37,118 @@ export async function readStorybook(read) {
   throw new Error('Could not read index.json or stories.json.');
 }
 
-export function createComponents({ dir, getManifest, freePort, log, noApp, shellFree }) {
-  let command, child, starting, commandBase;
+// Source annotations are JSON so they can be read without executing project code.
+export function sourceMetadata(text) {
+  const match = text?.match(/@flowstage\s+(\{[^]*?\})\s*\*\//);
+  if (!match) return {};
+  try {
+    const entry = JSON.parse(match[1]);
+    return checkComponentsConfig({catalog:{'gallery:Component':entry}}).length ? {} : entry;
+  } catch { return {}; }
+}
+export function enrichStories(stories, dir, config) {
+  const nameOf=story=>story.storyId ? story.group.split('/').pop().trim() : story.title;
+  const names=new Map();
+  for (const story of stories) {
+    const name=nameOf(story);
+    const previous=names.get(name);
+    if (!previous || /^(default|primary)$/i.test(story.title)) names.set(name,story.id);
+  }
+  const textCache=new Map();
+  function read(file) {
+    if (!file) return null;
+    if (!textCache.has(file)) {
+      try {textCache.set(file,readCode(dir,file)?.text || null);} catch {textCache.set(file,null);}
+    }
+    return textCache.get(file);
+  }
+  return stories.map(story => {
+    const declared=config?.catalog?.[story.id];
+    const storyFile=story.importPath?.replace(/^\.\//,'');
+    const name=nameOf(story);
+    const storyText=read(storyFile);
+    let entry=sourceMetadata(storyText);
+    let file=declared?.file || entry.file || story.entry?.file;
+    if (!file && storyFile && storyText) {
+      const folder=path.posix.dirname(storyFile);
+      const stem=path.basename(storyFile).replace(/\.stories\.[jt]sx?$/,'');
+      const imports=[...storyText.matchAll(/\bfrom\s*['"](\.[^'"]+)['"]/g)].map(([,specifier])=>path.posix.join(folder,specifier));
+      const bases=[path.posix.join(folder,stem),...imports];
+      for (const base of bases) {
+        const files=/\.(?:[jt]sx?|vue|svelte)$/.test(base) ? [base] : ['tsx','ts','jsx','js','vue','svelte'].flatMap(ext=>[base+'.'+ext,base+'/index.'+ext]);
+        file=files.find(candidate=>{
+          const text=read(candidate);
+          return text && (candidates(text,candidate).some(row=>row.name===name) || !!Object.keys(sourceMetadata(text)).length);
+        });
+        if (file) break;
+      }
+    }
+    const code=read(file);
+    if (code) {
+      const candidate=candidates(code,file).find(row=>row.name===name);
+      const parts=candidate?.uses.map(use=>names.get(use)).filter(id=>id && id!==story.id);
+      const stem=file.replace(/\.[^.]+$/,'');
+      const doc=[stem+'.md',stem+'.mdx',...(path.posix.basename(path.posix.dirname(file)).toLowerCase()===name.toLowerCase() ? [path.posix.join(path.posix.dirname(file),'README.md')] : [])].find(candidate=>read(candidate));
+      entry={file,...(doc && {doc}),...(candidate && {symbol:candidate.name}),
+        ...(candidate?.tokens.length && {tokens:candidate.tokens}),...(parts?.length && {parts}),
+        ...sourceMetadata(code),...entry};
+    }
+    return {...story,entry:{...entry,...story.entry,...declared}};
+  });
+}
+
+// A static build can expose exact story bundles through the index's builtFiles field.
+export async function buildFingerprints(root, stories) {
+  const files = await fs.readdir(root,{recursive:true,withFileTypes:true});
+  const hashes = new Map(), dependencies=new Map();
+  for (const f of files.filter(f=>f.isFile())) {
+    const rel = path.relative(root,path.join(f.parentPath || f.path,f.name)).split(path.sep).join('/');
+    if (/^(?:index|stories)\.json$/.test(rel)) continue;
+    const file = await storybookFile(root,rel);
+    if (!file) continue;
+    const bytes=await fs.readFile(file);
+    hashes.set(rel,crypto.createHash('sha256').update(bytes).digest('hex'));
+    if (/\.m?js$/.test(rel)) {
+      const refs=[...bytes.toString('utf8').matchAll(/['"](\.\.?\/[^'"\s]+\.(?:m?js|css|svg|png|woff2?))['"]/g)];
+      dependencies.set(rel,refs.map(([,ref])=>path.posix.normalize(path.posix.join(path.posix.dirname(rel),ref))));
+    }
+  }
+  const all = [...hashes].sort(([a],[b])=>a.localeCompare(b));
+  const canonical = value => value.toLowerCase().replace(/[^a-z0-9]/g,'');
+  const bundles = new Map(stories.map(story=>{
+    const explicit=story.builtFiles?.map(f=>f.replace(/^\.\//,''));
+    if (explicit?.length && explicit.every(f=>hashes.has(f))) return [story.id,explicit];
+    const name=story.importPath && canonical(path.basename(story.importPath).replace(/\.[^.]+$/,''));
+    const matches=name && all.filter(([f])=>/\.m?js$/.test(f) && canonical(path.basename(f)).includes(name));
+    return [story.id,matches?.length ? matches.map(([f])=>f) : []];
+  }));
+
+  return stories.map(story=>{
+    const explicit=story.builtFiles?.map(f=>f.replace(/^\.\//,''));
+    const matched=bundles.get(story.id);
+    const exact=explicit?.length && explicit.every(f=>hashes.has(f));
+    const included=new Set(exact ? explicit : matched);
+    if (!exact && matched.length) {
+      for (const f of included) for (const dependency of dependencies.get(f) || []) if (hashes.has(dependency)) included.add(dependency);
+      for (const [f] of all) if (/\.css$/.test(f)) included.add(f);
+    }
+    const selected=included.size ? all.filter(([f])=>included.has(f)) : all;
+    return {...story,builtHash:crypto.createHash('sha256').update(JSON.stringify(selected)).digest('hex')};
+  });
+}
+
+export function createComponents({ dir, getManifest, freePort, log, noApp, shellFree, onBuildChange }) {
+  let command, child, starting, commandBase, watcher, watchedRoot, timer;
+  async function watchBuild() {
+    if (!onBuildChange) return;
+    const root=await staticRoot();
+    if (root===watchedRoot) return;
+    watcher?.close(); watchedRoot=root;
+    if(!root) return;
+    try {watcher=watch(root,{recursive:true},()=>{
+      clearTimeout(timer);timer=setTimeout(()=>{cache.clear();onBuildChange();},200);
+    }); watcher.on('error',()=>{watcher?.close();watchedRoot=null;});} catch {}
+  }
   const cache = new Map();
   const external = createExternalStorybooks({ dir, getManifest, freePort, noApp, readStorybook, storybookFile });
   function stopCommand() {
@@ -47,6 +161,7 @@ export function createComponents({ dir, getManifest, freePort, log, noApp, shell
   function update() {
     const config = getManifest().components;
     cache.clear();
+    void watchBuild();
     const next = checkComponentsConfig(config).length ? undefined : config?.storybook?.command;
     if (next === command) return;
     stopCommand();
@@ -92,7 +207,7 @@ export function createComponents({ dir, getManifest, freePort, log, noApp, shell
     if (errors.length) return { error: errors[0] };
     if (!config?.storybook) return {
       source: config?.gallery ? 'gallery' : null,
-      stories: config?.gallery ? withoutCollisions(galleryStories(config), manifest) : [],
+      stories: config?.gallery ? enrichStories(withoutCollisions(galleryStories(config), manifest),dir,config) : [],
     };
     try {
       const sb = config.storybook;
@@ -117,7 +232,9 @@ export function createComponents({ dir, getManifest, freePort, log, noApp, shell
         if (!res.ok) throw new Error('Storybook index unavailable');
         return res.text();
       });
-      return { source: 'storybook', base, stories: withoutCollisions(stories, manifest) };
+      const sourceRoot=manifest.library?.sourceRoot;
+      const enriched=enrichStories(withoutCollisions(stories,manifest),typeof sourceRoot==='string' && path.isAbsolute(sourceRoot) ? sourceRoot : dir,config);
+      return { source: 'storybook', base, stories: root ? await buildFingerprints(root,enriched) : enriched };
     } catch (error) {
       return { error: 'Storybook is unavailable. ' + error.message, restartable: !!command && !child && !starting && !noApp };
     }
@@ -126,7 +243,7 @@ export function createComponents({ dir, getManifest, freePort, log, noApp, shell
     let own = await readOwn();
     const config = getManifest().components;
     if (config?.gallery && config.storybook && !checkComponentsConfig(config).length) {
-      const gallery = withoutCollisions(galleryStories(config),getManifest());
+      const gallery = enrichStories(withoutCollisions(galleryStories(config),getManifest()),dir,config);
       own = { source:'gallery', ...(own.base && {base:own.base}), stories:[...gallery,...(own.stories || [])], ...(own.error && {ownError:own.error}) };
     }
     if (!includeExternal || !getManifest().components?.sources?.length) return own;
@@ -145,7 +262,7 @@ export function createComponents({ dir, getManifest, freePort, log, noApp, shell
     }
     return entry.result;
   }
-  return { update, catalog, staticRoot, external, restart: start, close() { stopCommand(); external.close(); } };
+  return { update, catalog, staticRoot, external, restart: start, close() { clearTimeout(timer);watcher?.close();stopCommand(); external.close(); } };
 }
 
 function withoutCollisions(stories, manifest) {

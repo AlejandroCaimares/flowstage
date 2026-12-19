@@ -1,7 +1,7 @@
 // Flowstage host: loads flowstage.json, owns shared state (device, theme, tweaks), routes between views.
 import { createLint } from './lint.js';
 import { h, debounce } from './util.js';
-import { COMPONENT_DEVICE, isComponentId } from './components-core.js';
+import { parseComponentDevice, isComponentId } from './components-core.js';
 import { componentCatalog } from './components-data.js';
 import { deviceTable } from './devices.js';
 import { mountPrototype } from './prototype.js';
@@ -79,7 +79,7 @@ ctx.url = (p, device, tweaks, variant = null, settings = ctx.prefs) => {
 ctx.usesKey = (p, key) => p != null && new RegExp(`\\{${key}\\}`).test(p);
 
 /** A device by id; with none, the manifest's default device (the per-app picker lives in Prototype). */
-ctx.device = (id) => id === COMPONENT_DEVICE.id ? COMPONENT_DEVICE : ctx.realDevice || ctx.devices[id] || ctx.devices[ctx.manifest.defaults?.device] || ctx.devices['iphone-16'];
+ctx.device = (id) => parseComponentDevice(id) || ctx.realDevice || ctx.devices[id] || ctx.devices[ctx.manifest.defaults?.device] || ctx.devices['iphone-16'];
 
 ctx.env = (device, extra) => {
   const d = device || ctx.device();
@@ -118,6 +118,9 @@ function loadPrefs() {
     presentFrame: saved.presentFrame ?? true, // Present mode: the device body around the app, or the app alone
     paletteRecent: saved.paletteRecent,
     canvasLayers: ctx.prefs.canvasLayers ?? saved.canvasLayers,
+    componentSize: ctx.prefs.componentSize ?? saved.componentSize ?? "fit",
+    componentSizes: ctx.prefs.componentSizes ?? saved.componentSizes ?? {},
+    componentGroup: ctx.prefs.componentGroup ?? saved.componentGroup ?? "type",
     componentLayers: ctx.prefs.componentLayers ?? saved.componentLayers,
     canvasPage: ctx.prefs.canvasPage ?? saved.canvasPage,
     dockMode: ctx.prefs.dockMode ?? saved.dockMode, // left dock: the tab's own panel or Layers (dock-layers.js)

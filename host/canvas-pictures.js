@@ -1,7 +1,7 @@
 // Ask for nearby pictures first, then fill the rest of the page at the server's capture concurrency.
 export const shotName = (id, theme) => `${String(id).replace(/[^\w@-]/g, '_')}.${String(theme).replace(/[^\w-]/g, '_')}`;
 
-export function canvasPictures(ctx, onPicture, pictureArgs) {
+export function canvasPictures(ctx, onPicture, pictureArgs, onPictureSize) {
   const concurrency = ctx.manifest.canvas?.concurrency || 3;
   let epoch = 0, running = 0, queue = [], closed = false;
   function pump() {
@@ -16,10 +16,13 @@ export function canvasPictures(ctx, onPicture, pictureArgs) {
   async function take(card, version, revision) {
     running++;
     const theme = ctx.prefs.theme;
+    const deviceId=card.frame.device.id, measurePicture=card.measurePicture;
+    const tweaks=JSON.stringify((pictureArgs ? pictureArgs(card) : ctx.prefs.tweaks) || {});
     const url = (ext) => ctx.static
       ? `__fs/shots/${shotName(card.screen.id, theme)}${ext}`
       : `__fs/shot${ext}?screen=${encodeURIComponent(card.screen.id)}&theme=${encodeURIComponent(theme)}`
-        + `&tweaks=${encodeURIComponent(JSON.stringify((pictureArgs ? pictureArgs(card) : ctx.prefs.tweaks) || {}))}&v=${version}`;
+        + `&tweaks=${encodeURIComponent(tweaks)}&v=${version}`
+        + (card.screen.controls ? `&device=${encodeURIComponent(deviceId)}${measurePicture ? "&fit=1" : ""}` : "");
     const img = new Image(card.frame.outerW, card.frame.outerH);
     img.alt = '';
     img.draggable = false;
@@ -40,6 +43,10 @@ export function canvasPictures(ctx, onPicture, pictureArgs) {
     try {
       const info = await (await fetch(url('.json'))).json();
       if (!current()) return;
+      if (card.measurePicture && info.w && info.h) {
+        onPictureSize?.(card,[info.w,info.h]);
+        img.width=card.frame.outerW; img.height=card.frame.outerH;
+      }
       card.rects = { ...Object.fromEntries((info.targets || []).map((t) => [t.name, { x: t.x, y: t.y }])), ...(info.rects || {}) };
     } catch {}
     if (current()) onPicture(card);

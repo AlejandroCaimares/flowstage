@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { checkComponentsConfig } from '../host/components-core.js';
 import { checkTokensConfig } from '../host/tokens-core.js';
 import { checkManifestType, isDesignSystem } from '../host/docs-core.js';
@@ -12,6 +13,7 @@ export function checkManifest(m) {
   const errs = [], warns = [];
   if (!m || typeof m !== 'object') return { errs: ['Manifest is not an object'], warns };
   errs.push(...checkManifestType(m));
+  if (m.library?.sourceRoot !== undefined && (typeof m.library.sourceRoot !== 'string' || !path.isAbsolute(m.library.sourceRoot))) errs.push('library.sourceRoot must be an absolute local folder');
   // A design system is the opposite of an app: there is no app to run and no screens or flows to review. Only the
   // design-system bits below (tokens, components, grids, present) apply. An app manifest is unchanged.
   const designSystem = isDesignSystem(m);
