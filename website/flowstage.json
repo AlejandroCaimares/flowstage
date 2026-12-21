@@ -1,0 +1,293 @@
+{
+  "name": "Flowstage website",
+  "logo": "app/logo.svg",
+  "app": {
+    "serve": "./app",
+    "start": "/"
+  },
+  "defaults": {
+    "device": "laptop",
+    "theme": "light"
+  },
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "prototype": {
+    "responsive": true
+  },
+  "tweaks": [
+    {
+      "key": "headline",
+      "label": "Hero copy",
+      "type": "segmented",
+      "options": [
+        { "value": "agents", "label": "Figma for agents" },
+        { "value": "original", "label": "Original" }
+      ],
+      "default": "agents"
+    },
+    {
+      "key": "design",
+      "label": "Design",
+      "type": "segmented",
+      "options": [
+        { "value": "soft", "label": "Soft" },
+        { "value": "blue", "label": "Full blue" },
+        { "value": "classic", "label": "Classic" }
+      ],
+      "default": "classic"
+    },
+    {
+      "key": "hero",
+      "label": "Hero",
+      "type": "segmented",
+      "options": [
+        {
+          "value": "preview",
+          "label": "Interactive preview"
+        },
+        {
+          "value": "real",
+          "label": "Real product"
+        },
+        {
+          "value": "showcase",
+          "label": "Showcase"
+        }
+      ],
+      "default": "showcase"
+    },
+    {
+      "key": "view",
+      "label": "Workspace view",
+      "type": "segmented",
+      "options": [
+        "canvas",
+        "prototype",
+        "flow"
+      ],
+      "default": "flow"
+    }
+  ],
+  "screens": [
+    {
+      "id": "home",
+      "title": "Homepage",
+      "path": "/"
+    },
+    {
+      "id": "prototype",
+      "title": "Explore Italy",
+      "path": "?view=prototype#demo"
+    },
+    {
+      "id": "detail",
+      "title": "Lake details",
+      "path": "?view=detail#demo"
+    },
+    {
+      "id": "trip",
+      "title": "Itinerary",
+      "path": "?view=trip#demo"
+    },
+    {
+      "id": "flow",
+      "title": "Replay",
+      "path": "?view=flow#demo"
+    },
+    {
+      "id": "install",
+      "title": "Install",
+      "path": "/install.html"
+    },
+    {
+      "id": "docs",
+      "title": "Quickstart",
+      "path": "/docs.html"
+    },
+    {
+      "id": "agents",
+      "title": "For agents",
+      "path": "/agents.html"
+    },
+    {
+      "id": "mobile",
+      "title": "Mobile",
+      "path": "/",
+      "device": "iphone-16"
+    },
+    {
+      "id": "agent-handoff",
+      "title": "Agent handoff",
+      "path": "/?feature=agents#product"
+    },
+    {
+      "id": "pricing",
+      "title": "Pricing",
+      "path": "/#pricing"
+    },
+    {
+      "id": "impact",
+      "title": "Compare tools",
+      "path": "/#impact"
+    },
+    {
+      "id": "setup",
+      "title": "Install from the homepage",
+      "path": "?setup=1#setup"
+    },
+    {
+      "id": "features",
+      "title": "Design system walkthrough",
+      "path": "?feature=system#product"
+    },
+    {
+      "id": "compare",
+      "title": "Compare design tools",
+      "path": "/compare.html"
+    },
+    {
+      "id": "vs-figma",
+      "title": "Flowstage vs Figma",
+      "path": "/compare-figma.html"
+    },
+    {
+      "id": "vs-claude-design",
+      "title": "Flowstage vs Claude Artifacts",
+      "path": "/compare-claude-design.html"
+    },
+    {
+      "id": "vs-magicpath",
+      "title": "Flowstage vs MagicPath",
+      "path": "/compare-magicpath.html"
+    },
+    {
+      "id": "vs-magic-patterns",
+      "title": "Flowstage vs Magic Patterns",
+      "path": "/compare-magic-patterns.html"
+    },
+    {
+      "id": "vs-subframe",
+      "title": "Flowstage vs Subframe",
+      "path": "/compare-subframe.html"
+    },
+    {
+      "id": "vs-paper",
+      "title": "Flowstage vs Paper",
+      "path": "/compare-paper.html"
+    },
+    {
+      "id": "faq",
+      "title": "Setup questions",
+      "path": "?section=faq#faq"
+    }
+  ],
+  "canvas": {
+    "sections": [
+      {
+        "title": "Try the product",
+        "screens": [
+          "home",
+          "prototype",
+          "detail",
+          "trip",
+          "flow"
+        ]
+      },
+      {
+        "title": "Get started",
+        "screens": [
+          "install",
+          "docs",
+          "agents",
+          "mobile"
+        ]
+      },
+      {
+        "title": "Homepage sections",
+        "screens": [
+          "impact",
+          "setup",
+          "features",
+          "faq"
+        ]
+      },
+      {
+        "title": "Compare",
+        "screens": [
+          "compare",
+          "vs-figma",
+          "vs-claude-design",
+          "vs-magicpath",
+          "vs-magic-patterns",
+          "vs-subframe",
+          "vs-paper"
+        ]
+      }
+    ]
+  },
+  "flows": [
+    {
+      "id": "tour",
+      "title": "From canvas to installation",
+      "steps": [
+        {
+          "title": "Explore the real canvas",
+          "hold": 1500
+        },
+        {
+          "title": "Open the prototype",
+          "do": {
+            "cmd": "showWorkspace",
+            "args": {
+              "view": "prototype"
+            }
+          },
+          "hold": 2300
+        },
+        {
+          "title": "Choose a lake",
+          "do": {
+            "cmd": "showWorkspace",
+            "args": {
+              "view": "detail"
+            }
+          },
+          "hold": 2300
+        },
+        {
+          "title": "Build the itinerary",
+          "do": {
+            "cmd": "showWorkspace",
+            "args": {
+              "view": "trip"
+            }
+          },
+          "hold": 2300
+        },
+        {
+          "title": "See all three screens",
+          "do": {
+            "cmd": "showWorkspace",
+            "args": {
+              "view": "canvas"
+            }
+          },
+          "hold": 2300
+        },
+        {
+          "title": "Get the installation command",
+          "tap": "install"
+        }
+      ]
+    }
+  ],
+  "grids": [
+    {
+      "screen": "home",
+      "x": "hero",
+      "title": "Compare hero versions"
+    }
+  ]
+}

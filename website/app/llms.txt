@@ -1,0 +1,47 @@
+# Flowstage
+
+> Local, MIT-licensed prototyping CLI for apps that run in a browser. Requires Node.js 22+ and npm.
+
+## Quickstart
+npm install -g https://github.com/AlejandroCaimares/flowstage/archive/refs/heads/main.tar.gz
+flowstage init my-app --stack html
+flowstage dev my-app --open
+
+## Documentation
+- [Flowstage – Interactive prototyping for real apps](http://localhost:4577/app/): Prototype your running web app in device frames, map screens on a canvas and replay user flows. Free, open source and local.
+- [Install Flowstage](http://localhost:4577/app/install.html): Run Flowstage locally with Node.js 22 or newer and npm. Create your first prototype in two steps.
+- [Flowstage quickstart](http://localhost:4577/app/docs.html): Connect an existing web app, map its screens and play a flow in your local workspace.
+- [Flowstage for coding agents](http://localhost:4577/app/agents.html): Give Codex, Claude Code or Cursor a local workspace to build and test user flows.
+- [Compare Flowstage with design tools](http://localhost:4577/app/compare.html): Flowstage runs your app locally, maps its screens and replays interactions across devices.
+- [Flowstage vs Figma](http://localhost:4577/app/compare-figma.html): Review the running checkout in Flowstage and replay failures after every fix. Compare that with implementing a Figma frame through MCP.
+- [Flowstage vs Claude Artifacts](http://localhost:4577/app/compare-claude-design.html): Compare Claude Artifacts with Flowstage’s three views. Try a prototype, inspect the canvas and replay a journey across devices.
+- [Flowstage vs MagicPath](http://localhost:4577/app/compare-magicpath.html): Run an open-source prototype locally with your coding agent and review every change in Git. See how Flowstage compares with MagicPath.
+- [Flowstage vs Magic Patterns](http://localhost:4577/app/compare-magic-patterns.html): Replay a customer order and a barista’s response together in Flowstage. Compare this workflow with Magic Patterns.
+- [Flowstage vs Subframe](http://localhost:4577/app/compare-subframe.html): Check live screens for token violations in Flowstage and send fixes to your agent. Compare visual editing in Subframe.
+- [Flowstage vs Paper](http://localhost:4577/app/compare-paper.html): Use Flowstage to test a layout across devices and share a playable journey. Compare the workflow with Paper.
+- [Agent instructions](https://github.com/AlejandroCaimares/flowstage/raw/refs/heads/main/skills/flowstage/SKILL.md)
+- [Manifest](https://github.com/AlejandroCaimares/flowstage/raw/refs/heads/main/docs/manifest.md)
+
+## Common questions
+Do I need to download Flowstage? You can try the demo here or open a published review link in your browser. To create a workspace on your computer, install the CLI with npm. A desktop app is optional.
+
+What do I need to run it? Use Node.js 22 or newer, npm and a modern browser. The Flowstage CLI has zero runtime package dependencies. Your own app still needs its usual dependencies. Screenshots use Chrome, and video export also needs ffmpeg.
+
+How do I bring in our design system? Keep token files in tokens/ or point flowstage.json at their location. Connect Storybook or a component gallery, then place Markdown guides in docs/. For a standalone workspace, run flowstage init my-ui --design-system to create Tokens, Components and Docs pages.
+
+Can I use tokens from Figma or CSS? Yes. Flowstage reads Figma variables exports, DTCG, Tokens Studio, Style Dictionary and CSS custom properties. Run flowstage tokens --live from your project to compare the token files with the running app.
+
+How do I check whether the app follows our design system? Open Lint in the workspace to scan previews for hardcoded colors, spacing and type. Review the suggested tokens, then send the changes you want to your coding agent.
+
+How do I use Flowstage with my coding agent? Install the CLI, run flowstage install-skill and select your agent. Restart the agent and ask it to map your app’s screens and play a flow. To request changes, press C, pin a comment and choose Send to agent.
+
+Can I use an existing app? Yes. Point flowstage.json at your development server. Give each screen a URL and load the bridge to record interactions. React, Vue, Svelte, Next.js, Expo web and Flutter web are all supported.
+
+Can I review a flow across multiple devices? Yes. Put a customer app and a staff dashboard on separate surfaces in one flow. If they share data, you can follow the same order from a phone to a laptop.
+
+Can teammates leave feedback without installing anything? Yes. Share a hosted workspace or publish a review link. Reviewers can pin comments in the browser. Some hosts save feedback directly, while static copies let reviewers send back a comments file.
+
+Is Flowstage free? Yes. Flowstage is open source under the MIT license. You can run it locally without a subscription. Your chosen hosting provider or coding agent may charge separately.
+
+## Verification
+Run flowstage check my-app. With the server running, use flowstage shot '#/canvas' --port PORT with the printed port. Inspect the screenshot and console errors.

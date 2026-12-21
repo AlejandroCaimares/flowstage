@@ -10,7 +10,7 @@ export function createBoardStore(ctx) {
   let dirty = false, saving = false, held = false, writingVariants = false, refreshWanted = false, timer, readToken = 0;
   const changed = (source) => ctx.view?.onBoard?.(source);
   const enabled = () => ctx.manifest.canvas?.render !== 'app';
-  const editable = () => enabled() && canWrite && valid && !ctx.static && !writingVariants;
+  const editable = () => enabled() && canWrite && valid && !ctx.static && !ctx.design?.isDev() && !writingVariants;
   const diskToast = 'The board changed on disk; reloaded.';
 
   function accept(data, { preserve = false } = {}) {

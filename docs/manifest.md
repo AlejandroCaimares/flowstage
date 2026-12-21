@@ -508,6 +508,22 @@ Add these optional fields to a `components.catalog` entry.
 
 The Code tab shows a bounded excerpt with line numbers. The location link opens the project Code page. File contents are restricted to the local host. For unmapped components, Flowstage can use a Storybook import path or a unique repository discovery match. Specs read the rendered element in same-origin previews. Mark the representative element with `data-fs-spec` for accurate measurements. Other previews still show declared props and token references when available.
 
+### Dev Mode and developer handoff
+
+Use **</>** on the bottom toolbar in Prototype, on a live Canvas board or in a paused Flow. Switch between **Design** and **Dev** in the inspector header to keep the current selection. Hover for dimensions, click to pin, then hold Option or Alt and point at another layer to measure. Double-click to inspect a nested element. Esc moves up and Enter moves down. Inspection needs the bridge and a DOM. Refresh any app-owned copy of the bridge to pick up component labels and live variables.
+
+Give each instance a stable, unique target and mark its component root. For example, Brew uses `<button data-fs="place" data-fs-component="PrimaryButton">` with the catalog entry `gallery:PrimaryButton`. A full catalog ID also works. **Component** lists the entry's file, symbol, stylesheet, declared screens and recorded steps that tap that target. A framework name alone is a hint. **Inspect** pairs each detected binding with its CSS variable and rendered value. Click a token name, variable or value to copy it. Nested layers retain the reference to their closest component. **Tokens** compares live CSS variables with file tokens by name and separates value suggestions from declared references. **Code** generates CSS from the browser snapshot and offers a Markdown summary.
+
+**Copy link** captures the screen or flow step, selected layer and theme on the current host. A Canvas selection opens in a focused Prototype. For example, [Brew's order button](#/prototype?screen=cart&solo=auto&dev=1&layer=%5Bdata-fs%3D%22place%22%5D) uses a stable target. DOM paths can change when an app is rebuilt. A localhost link works on the host machine.
+
+**Build screens with an agent** opens a screen picker and prompt preview. The current screen starts selected when known. Add instructions and copy the prompt for any coding agent. The prompt includes screen links, catalog entries, tap targets, token references and the inspected layer's bindings when available. Links point to the current host. Local project owners can also use **Send to agent** to create one task for the selected screens. A listening agent or an agent processing `flowstage tasks` picks it up. Shared copies offer copying only.
+
+Choose **Share → Developer handoff**, select **Export ZIP** or **Publish page** and enter an optional version label. Both open in Dev Mode at the shared view and include the static app build, project manifest, available tokens, docs and board assets. Comments default to off. Including comments adds a snapshot without live sync.
+
+For **Publish page**, select a hosting provider, review access and choose **Publish handoff**. Copy the link once the deployment finishes. Publishing replaces the current page on that provider. If you keep an existing access code, earlier recipients can use it. From the CLI, use `flowstage publish . --to netlify --handoff --handoff-version v1` and optionally `--include-comments`.
+
+Local design previews, browser-only tweak choices, private code browsing and external Storybook servers are excluded. Verify the exported copy before sharing. Dev Mode is an inspection interface and does not provide access control. The local preview follows the newest export. Keep the downloaded ZIP for each release.
+
 ### Component library categories
 
 The optional `components.catalog` maps stable gallery or Storybook IDs to entries. A `primitive` is a general-purpose control or display element, a `product` component knows about your app's data, and a `block` combines pieces into a larger task. Unassigned previews keep their source group. To classify a project preview, open **Details**, choose its library category and save.
@@ -710,6 +726,8 @@ An image’s `hotspots` array uses fractional item coordinates. Each hotspot has
 When two people change different items, Flowstage keeps both edits. For changes to the same item, Flowstage reloads the item and reapplies compatible fields. It shows **Changed by …** for fields that the other person already changed.
 
 ### Import Figma frames
+
+For local two-way exchange, use **Share → Connect to Figma** and the [Flowstage development plugin](../figma-plugin/README.md). Send editable screens to a Figma design file, review linked edits as drafts, or import reference frames as a new project. The local connection requires no manifest field.
 
 From Projects, choose **New from Figma…**, or run `flowstage figma import <file-url> [--frames ids] [--into dir] [--stack react|html|vue|next]`. For an existing web project, Flowstage adds a board page with the imported screens. You choose the stack for a new project: Flowstage recommends React with Vite and says why (Home preselects it; the CLI asks, or uses it with `--yes` or when not interactive). In an existing app the app decides, and a different `--stack` is refused. Its screens show **Waiting for the agent** until their source tasks are done.
 

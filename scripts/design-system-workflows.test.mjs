@@ -179,7 +179,7 @@ test('Brew detail pages resolve their declared source symbols, stylesheets and s
   }
   const entry=manifest.components.catalog['gallery:PrimaryButton'];
   const uses=screenReferences(manifest,{entry},[{id:'cart'}]);
-  assert.equal(uses.length,4);
+  assert.deepEqual(uses.map(s=>s.id).sort(),['cart','item','kiosk-item','queue-new','queue-preparing','queue-ready','status-ready']);
   assert.equal(uses.find(s=>s.id==='cart').origin,'Detected');
   assert.equal(uses.find(s=>s.id==='item').origin,'Declared');
 });

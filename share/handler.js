@@ -86,6 +86,14 @@ input:focus{outline:none;border-color:#2563eb;box-shadow:0 0 0 3px #e6efff}butto
       }
     }
 
+    // A previous project publish on this same host may still have private
+    // comments in storage. Handoffs only serve the exported comments.json.
+    if (cfg.handoff && ['/__fs/comments', '/__fs/sync', '/__fs/room'].includes(p)) {
+      return json({ ok: false, error: 'Snapshot only.' }, 404);
+    }
+    if (cfg.handoff && p === '/__fs/session') return json({ local: false, hosting: false, live: false, room: false });
+    if (cfg.handoff && p === '/__fs/live') return json({ ok: true, comments: false });
+
     // ---------- the live room: who is here, cursors, follow (Cloudflare) ----------
     if (p === '/__fs/room') return room ? room(req) : json({ ok: false, error: 'No live room on this host.' }, 404);
     if (p === '/__fs/session') return json({ local: false, hosting: true, live: true, room: !!room, name: null });

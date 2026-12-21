@@ -1,0 +1,50 @@
+{
+  "color": {
+    "$type": "color",
+    "text": { "$value": "#18181e", "$description": "Headings and body copy" },
+    "sub": { "$value": "#676772", "$description": "Place area, dates and supporting copy" },
+    "muted": { "$value": "#73747e", "$description": "Search placeholder" },
+    "surface": { "$value": "#ffffff" },
+    "soft": { "$value": "#f4f4f6", "$description": "Search field" },
+    "line": { "$value": "#ececf0", "$description": "Hairlines between trip events" },
+    "accent": { "$value": "#18181e", "$description": "Primary action" },
+    "star": { "$value": "#faab24", "$description": "Rating" },
+    "danger": { "$value": "#ff4056", "$description": "Saved destination" }
+  },
+  "space": {
+    "$type": "dimension",
+    "xs": { "$value": "4px" },
+    "sm": { "$value": "8px" },
+    "md": { "$value": "12px" },
+    "lg": { "$value": "16px" },
+    "xl": { "$value": "24px" },
+    "xxl": { "$value": "32px" }
+  },
+  "radius": {
+    "$type": "dimension",
+    "sm": { "$value": "12px" },
+    "md": { "$value": "15px" },
+    "lg": { "$value": "22px" },
+    "pill": { "$value": "999px" }
+  },
+  "font": {
+    "family": {
+      "display": { "$type": "fontFamily", "$value": "Georgia, serif" },
+      "base": { "$type": "fontFamily", "$value": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", Inter, \"Segoe UI\", Roboto, sans-serif" }
+    },
+    "size": {
+      "$type": "dimension",
+      "body": { "$value": "13px" },
+      "label": { "$value": "15px" },
+      "title": { "$value": "26px" },
+      "heading": { "$value": "32px" },
+      "web-title": { "$value": "44px" }
+    },
+    "weight": {
+      "$type": "fontWeight",
+      "regular": { "$value": 400 },
+      "strong": { "$value": 590 },
+      "bold": { "$value": 670 }
+    }
+  }
+}

@@ -61,50 +61,53 @@ const $ = (s) => document.querySelector(s);
 const money = (n) => '$' + n.toFixed(2);
 const total = (items) => items.reduce((a, i) => a + i.price, 0);
 const drink = (id) => DRINKS.find((d) => d.id === id);
-const cup = (d, size = 44) => `<span class="cup" style="--h:${d.hue};width:${size}px;height:${size}px"><svg viewBox="0 0 24 24" width="${size * 0.5}" height="${size * 0.5}"><path d="M5 8h12v6a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z M17 10h1.5a2.5 2.5 0 0 1 0 5H17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M8 3c0 1.5 1.5 1.5 1.5 3M12 3c0 1.5 1.5 1.5 1.5 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>`;
+const cup = (d, size = 44) => `<span data-fs-component="Cup" class="cup" style="--h:${d.hue};width:${size}px;height:${size}px"><svg viewBox="0 0 24 24" width="${size * 0.5}" height="${size * 0.5}"><path d="M5 8h12v6a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z M17 10h1.5a2.5 2.5 0 0 1 0 5H17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M8 3c0 1.5 1.5 1.5 1.5 3M12 3c0 1.5 1.5 1.5 1.5 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>`;
 const soldOut = (id) => id === 'coldbrew' && tweak('soldOut', false);
 let toastT;
 function toast(msg) { const t = $('#toast'); if (!t) return; t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2200); }
 
 // ---------- components: the UI the screens share, in the app's own plain-JS idiom ----------
 function backBar(title) {
-  return `<header class="bar"><button class="back" data-fs="back" onclick="go('#/menu')" aria-label="Back">‹</button><span>${title}</span><span></span></header>`;
+  return `<header data-fs-component="BackBar" class="bar"><button class="back" data-fs="back" onclick="go('#/menu')" aria-label="Back">‹</button><span>${title}</span><span></span></header>`;
 }
-function emptyState(message) { return `<p class="empty">${message}</p>`; }
+function emptyState(message) { return `<p data-fs-component="EmptyState" class="empty">${message}</p>`; }
 function drinkRow(d, { out = false } = {}) {
-  return `<li class="${out ? 'out' : ''}" data-fs="drink-${d.id}" onclick="openDrink('${d.id}')">
+  return `<li data-fs-component="DrinkRow" class="${out ? 'out' : ''}" data-fs="drink-${d.id}" onclick="openDrink('${d.id}')">
     ${cup(d)}
     <div class="grow"><b>${d.name}</b><span>${out ? 'Sold out today' : d.blurb}</span></div>
     <span class="price">${money(d.price)}</span>
   </li>`;
 }
 function orderLine(item, { size = 40, price = true, milkLabel = true } = {}) {
-  return `<li>${cup(drink(item.id), size)}<div class="grow"><b>${drink(item.id).name}</b><span>${item.size} · ${item.milk}${milkLabel ? ' milk' : ''}</span></div>${price ? `<span>${money(item.price)}</span>` : ''}</li>`;
+  return `<li data-fs-component="OrderLine">${cup(drink(item.id), size)}<div class="grow"><b>${drink(item.id).name}</b><span>${item.size} · ${item.milk}${milkLabel ? ' milk' : ''}</span></div>${price ? `<span>${money(item.price)}</span>` : ''}</li>`;
 }
 function orderBar(s) {
-  return `<button class="cartbar" data-fs="cart-bar" onclick="go('#/cart')"><span class="badge">${s.cart.length}</span><span class="grow">View order</span><b>${money(total(s.cart))}</b></button>`;
+  return `<button data-fs-component="OrderBar" class="cartbar" data-fs="cart-bar" onclick="go('#/cart')">${brewBadge({ text: s.cart.length, count: true })}<span class="grow">View order</span><b>${money(total(s.cart))}</b></button>`;
 }
 function sizeControl() {
-  return `<div class="seg">${Object.keys(SIZES).map((z) => `<button class="${pick.size === z ? 'on' : ''}" data-fs="size-${z}" onclick="setPick('size','${z}')">${z}<small>${SIZES[z] ? '+' + money(SIZES[z]) : ''}</small></button>`).join('')}</div>`;
+  return `<div data-fs-component="SizeControl" class="seg">${Object.keys(SIZES).map((z) => `<button class="${pick.size === z ? 'on' : ''}" data-fs="size-${z}" onclick="setPick('size','${z}')">${z}<small>${SIZES[z] ? '+' + money(SIZES[z]) : ''}</small></button>`).join('')}</div>`;
 }
 function milkControl() {
-  return `<div class="opts">${MILKS.map((m) => `<button class="${pick.milk === m ? 'on' : ''}" data-fs="milk-${m.toLowerCase()}" onclick="setPick('milk','${m}')"><i></i>${m}</button>`).join('')}</div>`;
+  return `<div data-fs-component="MilkControl" class="opts">${MILKS.map((m) => `<button class="${pick.milk === m ? 'on' : ''}" data-fs="milk-${m.toLowerCase()}" onclick="setPick('milk','${m}')"><i></i>${m}</button>`).join('')}</div>`;
 }
 function statusRing(o) {
-  return `<div class="ring ${o.status}" data-fs="status">${o.status === 'ready' ? '✓' : cup(drink(o.items[0].id), 96)}</div>`;
+  return `<div data-fs-component="StatusRing" class="ring ${o.status}" data-fs="status">${o.status === 'ready' ? '✓' : cup(drink(o.items[0].id), 96)}</div>`;
 }
 function statusTrack(index) {
-  return `<ol class="track">${['Received', 'Preparing', 'Ready'].map((t, n) => `<li class="${n <= index ? 'on' : ''}"><i></i>${t}</li>`).join('')}</ol>`;
+  return `<ol data-fs-component="StatusTrack" class="track">${['Received', 'Preparing', 'Ready'].map((t, n) => `<li class="${n <= index ? 'on' : ''}"><i></i>${t}</li>`).join('')}</ol>`;
 }
 function ticket(o, kind) {
-  return `<article class="ticket ${kind}" data-fs="order-${o.id}">
+  return `<article data-fs-component="Ticket" class="ticket ${kind}" data-fs="order-${o.id}">
     <header><b>#${o.id} · ${o.name}</b><span>${new Date(o.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></header>
     <ul>${o.items.map((i) => `<li>${drink(i.id).name} <span>${i.size} · ${i.milk}</span></li>`).join('')}</ul>
-    ${kind === 'new' ? `<button class="primary sm" data-fs="start-${o.id}" onclick="advance(${o.id})">Start</button>` : kind === 'preparing' ? `<button class="primary sm ok" data-fs="ready-${o.id}" onclick="advance(${o.id})">Mark ready</button>` : `<span class="done">Waiting for pickup</span>`}
+    ${kind === 'ready' ? '<span class="done">Waiting for pickup</span>' : primaryButton({
+      label: kind === 'new' ? 'Start' : 'Mark ready', fs: (kind === 'new' ? 'start-' : 'ready-') + o.id,
+      action: `advance(${o.id})`, small: true, ok: kind === 'preparing',
+    })}
   </article>`;
 }
 function primaryButton({ label, fs, action, disabled = false, small = false, ok = false }) {
-  return `<button class="primary${small ? ' sm' : ''}${ok ? ' ok' : ''}" data-fs="${fs}"${disabled ? ' disabled' : ''} onclick="${action}">${label}</button>`;
+  return `<button data-fs-component="PrimaryButton" class="primary${small ? ' sm' : ''}${ok ? ' ok' : ''}" data-fs="${fs}"${disabled ? ' disabled' : ''} onclick="${action}">${label}</button>`;
 }
 
 // ---------- screens ----------
@@ -118,7 +121,7 @@ function menu(s, r) {
   <div class="screen menu">
     <header class="top">
       <div><p class="eyebrow">Good morning${s.name ? ', ' + s.name : ''}</p><h1>What are we brewing?</h1></div>
-      <button class="avatar" aria-label="Account">${(s.name || 'B')[0]}</button>
+      ${brewAvatar({ name: s.name || 'B', account: true })}
     </header>
     ${loyalty ? `<div class="stamps" data-fs="stamps"><div><b>7 of 9 stamps</b><span>2 more for a free drink</span></div><div class="dots">${'<i class="on"></i>'.repeat(7)}${'<i></i>'.repeat(2)}</div></div>` : ''}
     <div class="chips"><span class="on">Coffee</span><span>Tea</span><span>Seasonal</span><span>Pastries</span></div>
@@ -170,7 +173,7 @@ function cart(s) {
     ${backBar('Your order')}
     <div class="body">
       ${items.length ? `<ul class="lines">${items.map((i) => orderLine(i)).join('')}</ul>` : emptyState('Nothing here yet.')}
-      <label class="field"><span>Name for the cup</span><input data-fs="name" placeholder="e.g. Sam" value="${s.name || ''}" oninput="setName(this.value)"></label>
+      ${brewTextField({ label: 'Name for the cup', placeholder: 'e.g. Sam', value: s.name, cart: true })}
       <div class="sum"><span>Pickup</span><b>Brew · Main St</b></div>
       <div class="sum"><span>Ready in about</span><b>${tweak('wait', 6)} min</b></div>
       <div class="sum total"><span>Total</span><b>${money(total(items))}</b></div>
@@ -191,7 +194,7 @@ window.placeOrder = () => {
 
 function status(s, r) {
   const o = s.orders.find((x) => String(x.id) === r.arg) || s.orders[s.orders.length - 1];
-  if (!o) return `<div class="screen"><p class="empty">No order.</p></div>`;
+  if (!o) return `<div class="screen">${emptyState('No order.')}</div>`;
   const i = STATUS.indexOf(o.status);
   const titles = ['We got your order', 'Your drink is being made', 'Ready for pickup'];
   return `

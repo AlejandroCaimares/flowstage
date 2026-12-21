@@ -1,3 +1,4 @@
+import { attachFigmaLink } from './figma-link.mjs';
 import http from 'node:http';
 import { gzip } from 'node:zlib';
 import { promisify } from 'node:util';
@@ -391,6 +392,10 @@ async function dev(args) {
         let same = false;
         try { const o = new URL(req.headers.origin).host; same = o === req.headers.host || o === String(req.headers['x-forwarded-host'] || '').split(',')[0].trim(); } catch {} // a tunnel may forward its public host
         if (!same) { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Cross-site request refused.'); }
+      }
+      if (p === '/__fs/link' && req.method === 'POST') {
+        if (!isLocalWorkspaceRequest(req, local)) return json(403, { error: 'Local workspace only.' });
+        return json(200, issueLink());
       }
       if (p === '/__fs/code' || p === '/__fs/code/match') {
         res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1249,6 +1254,12 @@ async function dev(args) {
               if (body.repo) argv.push('--repo', String(body.repo));
               if (body.app) argv.push('--app', path.resolve(dir, String(body.app)));
               if (body.pictures) argv.push('--pictures');
+              if (body.handoff) {
+                if (typeof body.handoff.hash !== 'string') throw Error('Missing Dev Mode link.');
+                argv.push('--handoff=' + body.handoff.hash);
+                if (body.handoff.version) argv.push('--handoff-version=' + String(body.handoff.version).slice(0, 64));
+                if (body.comments === true) argv.push('--include-comments');
+              }
             }
           } catch (e) { return json(400, { ok: false, error: e.message }); }
           const job = jobs[to] = { to, kind: body.action === 'login' ? 'login' : body.action === 'unpublish' ? 'unpublish' : 'publish', running: true, log: [], at: Date.now() };
@@ -1291,8 +1302,8 @@ async function dev(args) {
         let origin = null;
         try { origin = execFileSync('git', ['-C', dir, 'remote', 'get-url', 'origin'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
         return json(200, {
-          jobs,
-          sites: Object.fromEntries(Object.entries(rec.sites || {}).map(([to, x]) => [to, { url: x.url || null, code: x.code || null, live: !!x.live, locked: !!x.locked, comments: x.comments ?? null, answering: x.answering ?? null, at: x.at, repo: x.repo || null }])),
+          jobs, handoffSupported: true,
+          sites: Object.fromEntries(Object.entries(rec.sites || {}).map(([to, x]) => [to, { url: x.url || null, handoff: x.handoff || null, code: x.code || null, live: !!x.live, locked: !!x.locked, comments: x.comments ?? null, answering: x.answering ?? null, at: x.at, repo: x.repo || null }])),
           githubRepo: rec.sites?.github?.repo || (origin && !/gitlab/i.test(origin) ? origin : null),
           gitlabRepo: rec.sites?.gitlab?.repo || (origin && /gitlab/i.test(origin) ? origin : null),
         });
@@ -1302,7 +1313,7 @@ async function dev(args) {
         if (req.method === 'POST') {
           if (exporting) return json(409, { ok: false, error: 'An export is already running.' });
           const body = JSON.parse((await readBody(req)) || '{}');
-          exporting = exportProject(dir, { app: body.app || null, pictures: body.pictures === undefined ? undefined : !!body.pictures, comments: body.comments !== false, zip: true });
+          exporting = exportProject(dir, { handoff: body.handoff, app: body.app || null, pictures: body.pictures === undefined ? undefined : !!body.pictures, comments: body.comments !== false, zip: true });
           try { lastExport = await exporting; return json(200, { ok: true, ...exportInfo(lastExport) }); }
           catch (e) { return json(400, { ok: false, error: e.message, code: e.code || null }); }
           finally { exporting = null; }
@@ -1403,6 +1414,10 @@ async function dev(args) {
     }
   };
   const server = http.createServer(handle);
+  const issueLink = attachFigmaLink(server, {
+    id: crypto.createHash('sha256').update(dir).digest('hex').slice(0, 20),
+    name: manifest.name || path.basename(dir),
+  });
   setInterval(() => broadcast('ping'), 25000).unref();
   // Tabs that stopped answering (closed, asleep) leave after 15 s.
   setInterval(() => { for (const [id, x] of peers) if (Date.now() - x.seen > (x.kind === 'agent' ? 600000 : 15000)) { peers.delete(id); broadcast('leave', { id }); phonesLeft(); } }, 5000).unref();
@@ -1980,7 +1995,10 @@ async function exportProject(dir, opts = {}) {
     try { entry = entry || new URL(String(a.url).replaceAll('{port}', '1')).pathname.replace(/^\/+/, ''); } catch {}
   }
   const inside = insideDir;
-  const out = path.resolve(opts.out || defaultOut(dir, appSrc));
+  const handoff = typeof opts.handoff?.hash === 'string' && /^#\/(prototype|canvas|flow)\b/.test(opts.handoff.hash);
+  const output = defaultOut(dir, appSrc);
+  const releaseDir = insideDir(path.join(dir, '.flowstage'), appSrc) ? output + '-handoffs' : path.join(dir, '.flowstage', 'handoffs');
+  const out = path.resolve(opts.out || (handoff ? path.join(releaseDir, String(Date.now())) : output));
   if (!fs.existsSync(appSrc)) throw new Error(`The app folder ${appSrc} does not exist${a.serve ? '' : ' (build the app first)'}.`);
   const managedOutput = opts.managed && inside(out, path.join(dir, '.flowstage')) && !inside(appSrc, path.join(dir, '.flowstage'));
   if (inside(appSrc, out) || inside(dir, out) || (inside(out, appSrc) && !managedOutput)) throw new Error(`--out ${out} overlaps the project or the app; pick another folder.`);
@@ -2026,6 +2044,10 @@ async function exportProject(dir, opts = {}) {
   if (opts.pictures) em.canvas = { ...(em.canvas || {}), render: 'image' };
   em.__static = true;
   em.__exported = new Date().toISOString();
+  delete em.__handoff;
+  if (handoff) {
+    em.__handoff = { hash: opts.handoff.hash, version: String(opts.handoff.version || '').trim().slice(0, 64) || em.__exported.slice(0, 16).replace('T', ' ') + ' UTC' };
+  }
   em.__check = checkManifest(em);
   if (board.board) {
     const pages = board.board.pages.filter((page) => page.kind !== 'code');
@@ -2045,7 +2067,7 @@ async function exportProject(dir, opts = {}) {
       loaded.files = loaded.files.filter((f) => f.name !== rel);
     }
     const t = projectTokens(dir, m, loaded);
-    if (t.tokens.size) {
+    if (t.tokens.size || handoff) {
       const payload = tokensPayload(t, m.tokens?.cssPrefix || '');
       const fig = createFigma({ dir, getManifest: () => m, token: () => null });
       const fx = await fig.tokens().catch(() => null);
@@ -2067,6 +2089,8 @@ async function exportProject(dir, opts = {}) {
     const store = await readComments(dir);
     nComments = store.comments.length;
     await fsp.writeFile(path.join(out, '__fs', 'comments.json'), JSON.stringify(store));
+  } else if (handoff) {
+    await fsp.writeFile(path.join(out, '__fs', 'comments.json'), JSON.stringify(emptyStore()));
   }
   await fsp.writeFile(path.join(out, EXPORT_MARK), JSON.stringify({ project: m.name || null, from: dir, at: em.__exported }, null, 2) + '\n');
 
@@ -2085,7 +2109,7 @@ async function exportProject(dir, opts = {}) {
     catch (e) { throw new Error(`zip failed (${e.message.split('\n')[0]}). The folder is ready; zip it by hand.`); }
   }
 
-  return { out, zip: zipped, size: await dirSize(out), zipSize: zipped ? (await fsp.stat(zipped)).size : 0, hostFiles, appFiles, comments: nComments, pictures: shots, preview, name: m.name || null };
+  return { out, zip: zipped, size: await dirSize(out), zipSize: zipped ? (await fsp.stat(zipped)).size : 0, hostFiles, appFiles, comments: nComments, pictures: shots, preview, handoff: em.__handoff, name: m.name || null };
 }
 
 async function exportCmd(args) {

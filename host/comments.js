@@ -73,7 +73,7 @@ function liveStore(ctx, key) {
 // ---------- the module ----------
 export function createComments(ctx) {
   const m = () => ({ ...ctx.manifest, screens: [...(ctx.manifest.screens || []), ...(ctx.components.data?.stories || [])] });
-  const key = 'flowstage:comments:' + (ctx.manifest.name || 'project');
+  const key = 'flowstage:comments:' + (ctx.manifest.name || 'project') + (ctx.manifest.__handoff ? ':' + ctx.manifest.__exported : '');
   const backend = ctx.static ? (ctx.liveComments ? liveStore(ctx, key) : staticStore(key)) : devStore(ctx);
   let store = emptyStore();
   let me = null;

@@ -1,0 +1,14 @@
+{
+  "color": {
+    "$type": "color",
+    "text": { "$value": "#ffffff" },
+    "sub": { "$value": "#c8c8d7" },
+    "muted": { "$value": "#dddddd" },
+    "surface": { "$value": "#17171d" },
+    "soft": { "$value": "#303039" },
+    "line": { "$value": "#39393f" },
+    "accent": { "$value": "#ffffff" },
+    "star": { "$value": "#faab24" },
+    "danger": { "$value": "#ff4056" }
+  }
+}

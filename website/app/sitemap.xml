@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>http://localhost:4577/app/</loc></url>
+  <url><loc>http://localhost:4577/app/install.html</loc></url>
+  <url><loc>http://localhost:4577/app/docs.html</loc></url>
+  <url><loc>http://localhost:4577/app/agents.html</loc></url>
+  <url><loc>http://localhost:4577/app/compare.html</loc></url>
+  <url><loc>http://localhost:4577/app/compare-figma.html</loc></url>
+  <url><loc>http://localhost:4577/app/compare-claude-design.html</loc></url>
+  <url><loc>http://localhost:4577/app/compare-magicpath.html</loc></url>
+  <url><loc>http://localhost:4577/app/compare-magic-patterns.html</loc></url>
+  <url><loc>http://localhost:4577/app/compare-subframe.html</loc></url>
+  <url><loc>http://localhost:4577/app/compare-paper.html</loc></url>
+</urlset>

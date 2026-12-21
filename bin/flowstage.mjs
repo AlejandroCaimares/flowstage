@@ -94,6 +94,7 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
   flowstage serve [folder] [--port 4500] [--open]
       Serve a shared copy locally, to look at it before sharing.
   flowstage publish [dir] --to cloudflare|netlify|vercel|github|gitlab [--code <code> | --open | --new-code] [--name <site>] [--pictures] [--app <build>]
+      Add --handoff [--handoff-version <label>] [--include-comments] for a Dev Mode snapshot without live comment sync.
       Put the shared copy online and print its link and access code. Comments people leave there save on the host
       (cloudflare, netlify, vercel). github and gitlab can't check a code, so the copy is encrypted with it (12 characters, or your own
       --code "passphrase"); --open skips that. Uses the host's own CLI (npx) with your login.

@@ -1,0 +1,52 @@
+.search,.date,.event,.location{display:flex;align-items:center}
+.phone h4{font-size:26px;letter-spacing:-.06em;font-weight:670;margin:5px 0 10px}
+.search{gap:7px;background:#f4f4f6;color:#73747e;font-size:13px;width:100%;height:36px;border:none;border-radius:12px;padding:0 10px}
+.phone strong{display:block;margin:19px 0 10px;font-size:15px;font-weight:630}
+.place{background-size:cover;background-position:center;width:100%;height:143px;border-radius:15px;margin-bottom:12px;color:white;text-align:left;padding:72px 12px 8px;transition:filter .2s}
+.place:hover,.add:hover{filter:brightness(1.1);color:white}
+.place b{display:block;font-size:18px;letter-spacing:-.04em}
+.place span,.location,.date{font-size:12px}
+.place svg,.location svg,.date svg{width:14px;margin-right:4px}
+.p1 .status{color:white}
+.photo{margin:-36px -17px 15px;height:280px;background:center/cover;display:flex;justify-content:space-between;padding:45px 15px 0;border-radius:0 0 22px 22px}
+.photo button{width:33px;height:33px;background:#fffe;border-radius:50%}
+.photo [aria-pressed=true] svg{color:#ff4056;fill:currentColor}
+.p1 h4{margin-bottom:0;font-size:24px}
+.location,.date,.phone p{color:#676772}
+.location b{margin-left:auto;color:#faab24;margin-right:4px}
+.phone p{font-size:13px;margin-top:12px}
+.add{background:var(--ink);color:white;font-size:14px;font-weight:550;border-radius:13px;position:absolute;bottom:26px;left:16px;right:16px;height:41px}
+.p2 h4{margin-bottom:2px}
+.p2 strong{margin-top:25px}
+.event{gap:11px;border-top:1px solid #ececf0;width:100%;height:86px;text-align:left;font-size:18px;color:#747581}
+.event img{width:59px;height:59px;object-fit:cover;border-radius:12px}
+.event span{margin-right:auto;font-size:12px}
+.event b{display:block;color:var(--ink);font-size:14px;font-weight:590}
+[data-fs-theme=dark] .phone,[data-fs-theme=dark] .event b{background:#17171d;color:white}
+[data-fs-theme=dark] .search{background:#303039;color:#ddd}
+[data-fs-theme=dark] .location,[data-fs-theme=dark] .date,[data-fs-theme=dark] .phone p,[data-fs-theme=dark] .event{color:#c8c8d7;border-color:#39393f}
+[data-fs-theme=dark] .add,[data-fs-theme=dark] .phone:after{background:white;color:#12121b}
+[data-fs-theme=dark] .photo button{color:#16161b}
+[data-fs-theme=dark] .event b{background:none}
+
+
+/* Web (laptop) version of the same app: the phone layout widens into a reading column. */
+@media (min-width:720px){
+ body{background:#f7f7f9}
+ .phone{max-width:1120px;margin:0 auto;min-height:100vh;padding:56px 64px 96px;background:#fff}
+ .phone h4{font-size:44px;letter-spacing:-.055em;margin:16px 0 22px}
+ .phone strong{font-size:18px;margin:38px 0 18px}
+ .search{height:54px;font-size:15px;max-width:440px;border-radius:14px;padding:0 16px;margin-bottom:8px}
+ .place{height:320px;border-radius:20px;margin-bottom:22px;padding:0 28px 24px}
+ .place b{font-size:28px}
+ .place span{font-size:15px}
+ .photo{height:440px;margin:-56px -64px 30px;border-radius:0 0 28px 28px;padding:64px 44px 0}
+ .p1 h4{font-size:38px}
+ .phone p{font-size:17px;line-height:1.65;max-width:660px}
+ .location,.date{font-size:15px}
+ .add{position:static;display:inline-block;min-width:260px;height:54px;margin-top:28px;font-size:16px;border-radius:14px}
+ .event{height:108px;font-size:20px}
+ .event b{font-size:17px}
+ .event img{width:78px;height:78px}
+ [data-fs-theme=dark] body{background:#101015}
+}

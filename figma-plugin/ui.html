@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+*{box-sizing:border-box}body{font:12px/1.5 Inter,system-ui;color:var(--figma-color-text);background:var(--figma-color-bg);margin:18px}
+header,section{display:flex;align-items:center;gap:8px}header{justify-content:space-between;font-size:14px}
+p,small{color:var(--figma-color-text-secondary);overflow-wrap:anywhere}
+button,input,select{font:inherit;min-width:0;padding:9px;border-radius:7px;border:1px solid var(--figma-color-border);background:var(--figma-color-bg);color:inherit}
+input,select{flex:1}button{cursor:pointer;font-weight:550}button.primary{background:#295fe5;color:white;border-color:transparent}
+button:disabled{opacity:.5;cursor:default}article{border-top:1px solid var(--figma-color-border);margin-top:18px;padding-top:15px}
+#status{padding:10px;border-radius:8px;background:var(--figma-color-bg-secondary)}#status:empty{display:none}
+</style>
+<header><strong>Flowstage</strong><small id="state">Offline</small></header>
+<div id="pair">
+<p>In your local project, open Share → Connect to Figma. Paste the pairing code here.</p>
+<section><input id="code" placeholder="fs-4408-…" aria-label="Pairing code" type="password"><button id="connect" class="primary">Connect</button></section>
+</div>
+<div id="linked" hidden>
+<p id="project"></p>
+<article><b>From Flowstage</b><p id="preview">Choose screens in Flowstage to get started.</p>
+<button class="primary" disabled id="build">Create editable version</button></article>
+<article><b>To Flowstage</b><p>Review linked edits, save a project or add references to Canvas. Frame exports include layer specs and local variables.</p>
+<section><select id="scope"><option value="changes">Linked edits on page</option><option value="selection">Selection</option><option value="page">Current page</option><option value="file">Entire file</option></select><button id="send">Send for review</button></section></article>
+<article><button id="disconnect">Disconnect</button></article>
+</div>
+<p id="status" role="status"></p>
+<script>
+const $ = id => document.getElementById(id);
+let socket, project, packet, request;
+function statusText(text){ $('status').textContent = text }
+function linked(online){
+  $('pair').hidden=online; $('linked').hidden=!online;
+  $('state').textContent=online?'Connected':'Offline';
+  $('connect').disabled=false;
+  packet=null; $('build').disabled=true;
+  $('preview').textContent='Choose screens in Flowstage to get started.';
+}
+$('connect').onclick=()=>{
+  const match=/^fs-(44\d\d)-([a-f0-9]{48})$/.exec($('code').value.trim());
+  if(!match) return statusText('Use a pairing code from a project on ports 4400–4499.');
+  $('connect').disabled=true;
+  socket=new WebSocket('ws://localhost:'+match[1]+'/__fs/link/plugin/'+match[2]);
+  socket.onclose=()=>{ linked(false); statusText('Disconnected. Reconnect while the Flowstage window is open.') };
+  socket.onmessage=e=>{
+    const m=JSON.parse(e.data);
+    if(m.type==='link' && m.connected){
+      project=m.project; linked(true); $('project').textContent=project.name+' · localhost:'+match[1]; statusText('');
+    } else if(m.type==='project' && m.project.id===project.id){
+      packet=m;
+      $('preview').textContent=m.screens.length+' screens · '+m.tokens.length+' tokens · '+m.screens.map(s=>s.title).join(', ')+'. Adds a new version to this page. '+m.warnings.join(' ');
+      $('build').disabled=false;
+    }
+  };
+};
+$('disconnect').onclick=()=>socket.close();
+function run(action){
+  $('send').disabled=$('build').disabled=true;
+  statusText('Working…');
+  request=crypto.getRandomValues(new Uint32Array(4)).join('-');
+  parent.postMessage({pluginMessage:{request,action,project:project.id,scope:$('scope').value,data:action==='build'?packet:null}},'*');
+}
+$('build').onclick=()=>run('build');
+$('send').onclick=()=>run('review');
+window.onmessage=e=>{
+  if(!request || !e.data || !e.data.pluginMessage || e.data.pluginMessage.request!==request)return;
+  request=null;
+  const msg=e.data.pluginMessage;
+  $('send').disabled=false; $('build').disabled=!packet;
+  if(!project || msg.project!==project.id || socket.readyState!==1)return;
+  const raw=JSON.stringify(msg);
+  if(new Blob([raw]).size>32*1024*1024)return statusText('Over 32 MB. Send a smaller selection.');
+  socket.send(raw);
+  statusText(msg.message);
+};
+</script>

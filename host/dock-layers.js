@@ -13,7 +13,8 @@ export function createDockLayers(ctx) {
 
   const enabled = () => ctx.prefs.tweaks?.layersDock !== false;
   // Designing always shows Layers: the layer you pick lives in that tree.
-  const mode = () => (ctx.design?.isOpen() || ctx.prefs.dockMode === 'layers' ? 'layers' : 'sidebar');
+  let devSidebar = false;
+  const mode = () => ctx.design?.isDev() && devSidebar ? 'sidebar' : (ctx.design?.isOpen() || ctx.prefs.dockMode === 'layers' ? 'layers' : 'sidebar');
   const model = () => ctx.board?.value?.();
   // Before Canvas measures and saves its first layout, offer read-only screen navigation.
   let fallback;
@@ -49,7 +50,7 @@ export function createDockLayers(ctx) {
       selected: () => selection,
       select(id) {
         const item = pageOf(model())?.items.find((i) => i.id === id);
-        if (item?.type === 'screen') ctx.go(`#/prototype?screen=${encodeURIComponent(item.screen)}`);
+        if (item?.type === 'screen') ctx.go(`#/prototype?screen=${encodeURIComponent(item.screen)}${ctx.design.isDev() ? '&solo=auto&dev=1' : ''}`);
         else if (item?.type === 'section') ctx.go(canvasPageHash(pageOf(model())?.id || 'main', { section: id }));
       },
       commit: (before, next) => ctx.board.commit(before, next),
@@ -101,11 +102,14 @@ export function createDockLayers(ctx) {
     layers.refreshScreen(id);
   }
 
-  function set(m) { ctx.prefs.dockMode = m; ctx.savePrefs(); paint(); }
+  function set(m) {
+    if (ctx.design?.isDev()) { devSidebar = m === 'sidebar'; paint(); return; }
+    ctx.prefs.dockMode = m; ctx.savePrefs(); paint(); }
 
   /** Put the tabs at the top of a tab's left panel (called each time a view mounts). */
   function attach(aside) {
     detach();
+    devSidebar = false;
     side = aside;
     own = side.classList.contains('right') ? 'Flows' : 'States';
     const tab = (m, label) => h('button', { type: 'button', class: 'dl-tab', 'data-mode': m, onclick: () => set(m) }, label);

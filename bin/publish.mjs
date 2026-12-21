@@ -108,7 +108,17 @@ export async function publishCmd(args, deps) {
   const to = String(args.to || Object.keys(rec.sites || {})[0] || '');
   if (!HOSTS.includes(to)) throw new Error(`flowstage publish [dir] --to ${HOSTS.join('|')}   (--code <code> | --open, --name <site>)`);
   const prev = rec.sites[to] || {};
-  const live = LIVE.has(to);
+  // A handoff is a versioned snapshot, including any comments the owner opted in to.
+  let handoff = null;
+  if (args.handoff !== undefined) {
+    const hash = args.handoff === true ? '#/prototype?dev=1' : args.handoff;
+    if (typeof hash !== 'string' || !/^#\/(prototype|canvas|flow)(?:\/[^?#]*)?\?/.test(hash) ||
+        new URLSearchParams(hash.slice(hash.indexOf('?') + 1)).get('dev') !== '1') {
+      throw Error('Expected a Dev Mode link for --handoff.');
+    }
+    handoff = { hash, version: args['handoff-version'] };
+  }
+  const live = LIVE.has(to) && !handoff;
 
   // The access code: the one from last time (the link and code stay the same), a new one, yours, or none.
   // A static host can't check a code, so its copy is encrypted with it: 12 characters there (what stands between a stranger and the files), 6 where the host checks.
@@ -136,7 +146,12 @@ export async function publishCmd(args, deps) {
     vercel: `https://${site}.vercel.app/`,
   };
   const previewUrl = args['preview-url'] || prev.url || anticipated[to];
-  const { preview } = await exportProject(dir, { out: path.join(work, 'site'), app: args.app ? path.resolve(args.app) : null, pictures: args.pictures ? true : args['no-pictures'] ? false : undefined, comments: true, force: true, managed: true, live, protectedCopy: !!code, previewUrl, room: to === 'cloudflare' });
+  const { preview, handoff: release } = await exportProject(dir, {
+    out: path.join(work, 'site'), app: args.app ? path.resolve(args.app) : null,
+    pictures: args.pictures ? true : args['no-pictures'] ? false : undefined,
+    handoff, comments: !handoff || args['include-comments'] === true,
+    force: true, managed: true, live, protectedCopy: !!code, previewUrl, room: live && to === 'cloudflare',
+  });
 
   // The files are scrambled before they leave this computer; the same salt each time keeps people who unlocked it unlocked.
   const lockSalt = prev.lockSalt || newSalt();
@@ -144,9 +159,11 @@ export async function publishCmd(args, deps) {
     const r = await lockSite(path.join(work, 'site'), code, { salt: lockSalt, project: m.name || site, preview, previewUrl });
     console.log(c.dim(`  Locked ${r.files} files with the access code.`));
   }
-  const cfg = { project: m.name || site, site, codeHash: code ? sha(code) : null, ownerHash: sha(owner), preview };
+  const cfg = { project: m.name || site, site, codeHash: code ? sha(code) : null, ownerHash: sha(owner), preview, handoff: !!handoff };
   let url = prev.url || null;
-  const save = async (extra) => { rec.sites[to] = { ...prev, ...rec.sites[to], name: site, code, owner, url, live, locked, lockSalt, at: new Date().toISOString(), ...extra }; await writePublished(dir, rec); };
+  const save = async (extra) => { rec.sites[to] = { ...prev, ...rec.sites[to], name: site, code, owner, url, live, locked, lockSalt,
+    handoff: release ? { version: release.version } : null,
+    ...(handoff && { comments: null, answering: null }), at: new Date().toISOString(), ...extra }; await writePublished(dir, rec); };
 
   try {
   if (to === 'cloudflare') {

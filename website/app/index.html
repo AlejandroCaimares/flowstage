@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en" data-design="classic"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flowstage – Interactive prototyping for real apps</title><meta name="description" content="Prototype your running web app in device frames, map screens on a canvas and replay user flows. Free, open source and local.">
+<meta property="og:title" content="Flowstage – Interactive prototyping for real apps"><meta property="og:description" content="Prototype your running web app in device frames, map screens on a canvas and replay user flows. Free, open source and local."><meta property="og:type" content="website">
+<link rel="canonical" href="http://localhost:4577/app/"><meta property="og:url" content="http://localhost:4577/app/"><meta property="og:image" content="http://localhost:4577/app/brew.webp">
+<link rel="preload" as="font" type="font/ttf" href="instrument-serif-italic.ttf" crossorigin><script src="theme.js?v=5716105ec5e7"></script><link rel="icon" href="logo.svg"><link rel="stylesheet" href="site.css?v=91e5d109f932"><link id="gradient-css" rel="stylesheet" media="not all" href="gradient.css?v=7cfa0d5239dd"><link rel="stylesheet" href="scenes.css?v=d1393753634f"><link rel="stylesheet" href="workspace/app/screens.css?v=d51360fb8504"><link rel="stylesheet" href="preview.css?v=e454774018ed"><script defer src="workspace/app/screens.js?v=bd8a7906b8f1"></script><script defer src="preview.js?v=69228bc6b038"></script><script defer src="showcase.js?v=a707072fd490"></script>
+<script type="application/ld+json">[{"@context":"https://schema.org","@type":"SoftwareApplication","description":"Prototype your running web app in device frames, map screens on a canvas and replay user flows. Free, open source and local.","name":"Flowstage","applicationCategory":"DeveloperApplication","operatingSystem":"Cross-platform","offers":{"@type":"Offer","price":0,"priceCurrency":"USD"},"sameAs":"https://github.com/AlejandroCaimares/flowstage"},{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Do I need to download Flowstage?","acceptedAnswer":{"@type":"Answer","text":"You can try the demo here or open a published review link in your browser. To create a workspace on your computer, install the CLI with npm. A desktop app is optional."}},{"@type":"Question","name":"What do I need to run it?","acceptedAnswer":{"@type":"Answer","text":"Use Node.js 22 or newer, npm and a modern browser. The Flowstage CLI has zero runtime package dependencies. Your own app still needs its usual dependencies. Screenshots use Chrome, and video export also needs ffmpeg."}},{"@type":"Question","name":"How do I bring in our design system?","acceptedAnswer":{"@type":"Answer","text":"Keep token files in tokens/ or point flowstage.json at their location. Connect Storybook or a component gallery, then place Markdown guides in docs/. For a standalone workspace, run flowstage init my-ui --design-system to create Tokens, Components and Docs pages."}},{"@type":"Question","name":"Can I use tokens from Figma or CSS?","acceptedAnswer":{"@type":"Answer","text":"Yes. Flowstage reads Figma variables exports, DTCG, Tokens Studio, Style Dictionary and CSS custom properties. Run flowstage tokens --live from your project to compare the token files with the running app."}},{"@type":"Question","name":"How do I check whether the app follows our design system?","acceptedAnswer":{"@type":"Answer","text":"Open Lint in the workspace to scan previews for hardcoded colors, spacing and type. Review the suggested tokens, then send the changes you want to your coding agent."}},{"@type":"Question","name":"How do I use Flowstage with my coding agent?","acceptedAnswer":{"@type":"Answer","text":"Install the CLI, run flowstage install-skill and select your agent. Restart the agent and ask it to map your app’s screens and play a flow. To request changes, press C, pin a comment and choose Send to agent."}},{"@type":"Question","name":"Can I use an existing app?","acceptedAnswer":{"@type":"Answer","text":"Yes. Point flowstage.json at your development server. Give each screen a URL and load the bridge to record interactions. React, Vue, Svelte, Next.js, Expo web and Flutter web are all supported."}},{"@type":"Question","name":"Can I review a flow across multiple devices?","acceptedAnswer":{"@type":"Answer","text":"Yes. Put a customer app and a staff dashboard on separate surfaces in one flow. If they share data, you can follow the same order from a phone to a laptop."}},{"@type":"Question","name":"Can teammates leave feedback without installing anything?","acceptedAnswer":{"@type":"Answer","text":"Yes. Share a hosted workspace or publish a review link. Reviewers can pin comments in the browser. Some hosts save feedback directly, while static copies let reviewers send back a comments file."}},{"@type":"Question","name":"Is Flowstage free?","acceptedAnswer":{"@type":"Answer","text":"Yes. Flowstage is open source under the MIT license. You can run it locally without a subscription. Your chosen hosting provider or coding agent may charge separately."}}]}]</script><script defer src="site.js?v=6ddcbc0d17bb"></script></head>
+<body id="top" class="home"><header><div class="wrap"><a class="brand" href="./"><img width="34" height="34" alt="" src="logo.svg">Flowstage</a><nav id="links">
+<details><summary>Product <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary><div><a href="./#demo">Interactive demo</a><a href="./#impact">Compare tools</a><a href="./#setup">Quick install</a><a href="./#product">How it works</a><a href="./#pricing">Pricing</a><a href="./#faq">FAQ</a></div></details>
+<a data-fs="compare" href="compare.html">Compare</a><a href="docs.html">Docs</a><a href="agents.html">For agents</a></nav>
+<a class="git" href="https://github.com/AlejandroCaimares/flowstage" target="_blank" rel="noopener"><img src="github.svg" width="19" height="19" alt="">GitHub</a>
+<button id="site-theme" data-fs="site-theme" aria-label="Dark mode" title="Toggle website theme" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="moon" d="M21 13a9 9 0 0 1-10-10 9 9 0 1 0 10 10Z"/><g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4M17.6 17.6 19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></g></svg></button>
+<a class="btn small" href="install.html">Install <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>
+<button id="menu" aria-label="Navigation" aria-controls="links" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8h18M3 16h18"/></svg></button></div></header><main><section class="intro">
+<h1>Figma for <em>your agents.</em></h1>
+<p>Your agents design user flows and prototypes in real code using your design system.<br> Try each change, leave feedback, and refine it together.</p>
+<div class="actions"><a data-fs="install" class="btn primary" href="install.html"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Install Flowstage</a><a class="btn" data-fs="star" href="https://github.com/AlejandroCaimares/flowstage" target="_blank" rel="noopener"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2.5l3 6 6.8 1-4.9 4.8 1.2 6.8-6.1-3.2-6.1 3.2 1.2-6.8-4.9-4.8 6.8-1z"/></svg> Star on GitHub</a></div></section>
+<section class="wrap" id="demo" aria-label="Interactive travel app demo">
+<div class="hint">Try it out!<svg viewBox="0 0 90 65"><path d="M80 3C87 39 39 47 44 23C50 9 69 40 14 55m7-13L12 55l16 4"/></svg></div>
+<div id="preview"></div>
+<div id="real-hero" hidden><div class="stage"><iframe id="workspace" width="1180" height="738" title="Flowstage workspace with the Roam travel app" allowfullscreen></iframe></div>
+<div class="workspace-note"><span>Live Flowstage workspace · Roam</span><button id="loop-control" data-fs="loop" hidden>Pause tour</button><a href="workspace/index.html#/flow/plan" target="_blank" rel="noopener">Open full screen ↗</a></div></div>
+</section>
+<section class="wrap" id="impact" aria-labelledby="impact-title">
+ <div class="impact-copy"><small>Compare tools</small>
+ <h2 id="impact-title">One workspace.<br><em>Every project.</em></h2>
+ <p>Run as many local projects as you like. Flowstage is free and open source. Your agent works directly in your repo without a design MCP server. Agent fees may apply separately.</p>
+ <a href="tour/index.html#/flow/order-latte?play=1" target="_blank" rel="noopener">Replay Brew · 12 steps on 2 devices ↗</a>
+ </div>
+ <div class="workflow-chart">
+ <div class="vendor-pills" role="group" aria-label="Compare Flowstage with"><button type="button" data-fs="compare-figma" data-vendor="figma" aria-pressed="true" aria-controls="workflow-figma"><img width="20" height="20" alt="" src="brands/figma.png">Figma</button><button type="button" data-fs="compare-claude-design" data-vendor="claude-design" aria-pressed="false" aria-controls="workflow-claude-design"><img width="20" height="20" alt="" src="brands/claude-design.png">Claude Artifacts</button><button type="button" data-fs="compare-magicpath" data-vendor="magicpath" aria-pressed="false" aria-controls="workflow-magicpath"><img width="20" height="20" alt="" src="brands/magicpath.png">MagicPath</button><button type="button" data-fs="compare-magic-patterns" data-vendor="magic-patterns" aria-pressed="false" aria-controls="workflow-magic-patterns"><img width="20" height="20" alt="" src="brands/magic-patterns.png">Magic Patterns</button><button type="button" data-fs="compare-subframe" data-vendor="subframe" aria-pressed="false" aria-controls="workflow-subframe"><img width="20" height="20" alt="" src="brands/subframe.png">Subframe</button><button type="button" data-fs="compare-paper" data-vendor="paper" aria-pressed="false" aria-controls="workflow-paper"><img width="20" height="20" alt="" src="brands/paper.png">Paper</button></div>
+ <div aria-live="polite"><div class="workflow-result" id="workflow-figma" >
+ <div class="plan-match">
+ <div class="plan-heading"><strong>Figma plans</strong><span>USD / month</span></div>
+ <div class="plan-columns">
+ <div class="plan-col local">
+ <div class="plan-value"><b>$0</b><i aria-hidden="true" style="--level:0%"></i></div>
+ <strong><img width="17" height="17" alt="" src="logo.svg">Flowstage</strong>
+ <span>No design MCP required</span></div>
+ <div class="plan-col">
+ <div class="plan-value"><b>$0</b><i aria-hidden="true" style="--level:0%"></i></div>
+ <strong><img width="17" height="17" alt="" src="brands/figma.png">Starter</strong>
+ <span>20 metered MCP reads/month</span></div>
+ <div class="plan-col">
+ <div class="plan-value"><b>$12</b><i aria-hidden="true" style="--level:60%"></i></div>
+ <strong><img width="17" height="17" alt="" src="brands/figma.png">Pro · Dev seat</strong>
+ <span>200 reads/day<small class="billing">Dev seat · billed annually</small></span></div>
+ </div>
+ 
+ </div>
+ <p class="code-first-note">Figma Design starts with frames. Flowstage is AI-native and starts with your running code. On Figma Professional, the Dev seat can view and comment on Design files. Editing the canvas requires a $16/month Full seat, billed annually.</p>
+ <a class="full-comparison" href="compare-figma.html">Flowstage vs Figma →</a></div><div class="workflow-result" id="workflow-claude-design" hidden>
+ <div class="feature-match">
+ <table><caption>Review a prototype</caption>
+ <thead><tr><th scope="col">Feature</th><th scope="col">Flowstage</th><th scope="col">Claude Artifacts</th></tr></thead>
+ <tbody><tr><th scope="row">Canvas</th><td><span class="included" aria-label="Included">✓</span></td><td><span class="included" aria-label="Included">✓</span></td></tr>
+ <tr><th scope="row">Interactive prototype</th><td><span class="included" aria-label="Included">✓</span></td><td><span class="included" aria-label="Included">✓</span></td></tr>
+ <tr><th scope="row">Built-in cross-device replay</th><td><span class="included" aria-label="Included">✓</span></td><td>Undocumented</td></tr></tbody></table>
+ </div>
+ 
+ <a class="full-comparison" href="compare-claude-design.html">Flowstage vs Claude Artifacts →</a></div><div class="workflow-result" id="workflow-magicpath" hidden>
+ <div class="plan-match">
+ <div class="plan-heading"><strong>MagicPath plans</strong><span>USD / month</span></div>
+ <div class="plan-columns">
+ <div class="plan-col local">
+ <div class="plan-value"><b>$0</b><i aria-hidden="true" style="--level:0%"></i></div>
+ <strong><img width="17" height="17" alt="" src="logo.svg">Flowstage</strong>
+ <span>No design MCP required</span></div>
+ <div class="plan-col">
+ <div class="plan-value"><b>$0</b><i aria-hidden="true" style="--level:0%"></i></div>
+ <strong><img width="17" height="17" alt="" src="brands/magicpath.png">Free</strong>
+ <span>50 external agent calls/week</span></div>
+ <div class="plan-col">
+ <div class="plan-value"><b>$7</b><i aria-hidden="true" style="--level:35%"></i></div>
+ <strong><img width="17" height="17" alt="" src="brands/magicpath.png">Builder</strong>
+ <span>Unlimited external agent calls<small class="billing">Billed annually</small></span></div>
+ </div>
+ 
+ </div>
+ 
+ <a class="full-comparison" href="compare-magicpath.html">Flowstage vs MagicPath →</a></div><div class="workflow-result" id="workflow-magic-patterns" hidden>
+ <div class="plan-match">
+ <div class="plan-heading"><strong>Magic Patterns plans</strong><span>USD / month</span></div>
+ <div class="plan-columns">
+ <div class="plan-col local">
+ <div class="plan-value"><b>$0</b><i aria-hidden="true" style="--level:0%"></i></div>
+ <strong><img width="17" height="17" alt="" src="logo.svg">Flowstage</strong>
+ <span>No design MCP required</span></div>
+ <div class="plan-col">
+ <div class="plan-value"><b>$0</b><i aria-hidden="true" style="--level:0%"></i></div>
+ <strong><img width="17" height="17" alt="" src="brands/magic-patterns.png">Free</strong>
+ <span>Monthly credits</span></div>
+ <div class="plan-col">
+ <div class="plan-value"><b>$20</b><i aria-hidden="true" style="--level:100%"></i></div>
+ <strong><img width="17" height="17" alt="" src="brands/magic-patterns.png">Starter</strong>
+ <span>Shared workspace credits<small class="billing">Per workspace · billed monthly</small></span></div>
+ </div>
+ 
+ </div>
+ 
+ <a class="full-comparison" href="compare-magic-patterns.html">Flowstage vs Magic Patterns →</a></div><div class="workflow-result" id="workflow-subframe" hidden>
+ <div class="plan-match">
+ <div class="plan-heading"><strong>Subframe plans</strong><span>USD / month</span></div>
+ <div class="plan-columns">
+ <div class="plan-col local">
+ <div class="plan-value"><b>$0</b><i aria-hidden="true" style="--level:0%"></i></div>
+ <strong><img width="17" height="17" alt="" src="logo.svg">Flowstage</strong>
+ <span>Unlimited local projects</span></div>
+ <div class="plan-col">
+ <div class="plan-value"><b>$0</b><i aria-hidden="true" style="--level:0%"></i></div>
+ <strong><img width="17" height="17" alt="" src="brands/subframe.png">Free</strong>
+ <span>1 project</span></div>
+ <div class="plan-col">
+ <div class="plan-value"><b>$20</b><i aria-hidden="true" style="--level:100%"></i></div>
+ <strong><img width="17" height="17" alt="" src="brands/subframe.png">Pro</strong>
+ <span>Unlimited projects<small class="billing">Per editor · billed monthly</small></span></div>
+ </div>
+ 
+ </div>
+ 
+ <a class="full-comparison" href="compare-subframe.html">Flowstage vs Subframe →</a></div><div class="workflow-result" id="workflow-paper" hidden>
+ <div class="plan-match">
+ <div class="plan-heading"><strong>Paper plans</strong><span>USD / month</span></div>
+ <div class="plan-columns">
+ <div class="plan-col local">
+ <div class="plan-value"><b>$0</b><i aria-hidden="true" style="--level:0%"></i></div>
+ <strong><img width="17" height="17" alt="" src="logo.svg">Flowstage</strong>
+ <span>No design MCP required</span></div>
+ <div class="plan-col">
+ <div class="plan-value"><b>$0</b><i aria-hidden="true" style="--level:0%"></i></div>
+ <strong><img width="17" height="17" alt="" src="brands/paper.png">Free</strong>
+ <span>100 MCP calls/week</span></div>
+ <div class="plan-col">
+ <div class="plan-value"><b>$16</b><i aria-hidden="true" style="--level:80%"></i></div>
+ <strong><img width="17" height="17" alt="" src="brands/paper.png">Pro</strong>
+ <span>1 million calls/week<small class="billing">Per editor · billed annually</small></span></div>
+ </div>
+ 
+ </div>
+ 
+ <a class="full-comparison" href="compare-paper.html">Flowstage vs Paper →</a></div></div>
+ </div></section>
+ <section id="setup" class="wrap"><div><small>Quick install</small><h2>Run <em>locally.</em></h2>
+ <p>Use Node.js 22 or newer and npm. Flowstage has zero runtime dependencies.</p><a href="install.html">Full installation guide →</a></div>
+ <div class="terminal"><div class="choices"><button data-fs="setup-0" aria-pressed="true">Terminal</button><button data-fs="setup-1" aria-pressed="false">Codex</button><button data-fs="setup-2" aria-pressed="false">Claude Code</button><button data-fs="setup-3" aria-pressed="false">Cursor</button></div>
+ <section ><div class="code"><pre><code>npm install -g https://github.com/AlejandroCaimares/flowstage/archive/refs/heads/main.tar.gz
+flowstage init my-app --stack html
+flowstage dev my-app --open</code></pre><button aria-label="Copy command"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg></button></div><p>Creates a new my-app folder and opens the workspace in your browser.</p></section><section hidden><div class="code"><pre><code>npm install -g https://github.com/AlejandroCaimares/flowstage/archive/refs/heads/main.tar.gz
+flowstage install-skill --agent codex</code></pre><button aria-label="Copy command"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg></button></div><p>Restart your agent and ask it to prototype your app with Flowstage.</p></section><section hidden><div class="code"><pre><code>npm install -g https://github.com/AlejandroCaimares/flowstage/archive/refs/heads/main.tar.gz
+flowstage install-skill --agent claude</code></pre><button aria-label="Copy command"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg></button></div><p>Restart your agent and ask it to prototype your app with Flowstage.</p></section><section hidden><div class="code"><pre><code>npm install -g https://github.com/AlejandroCaimares/flowstage/archive/refs/heads/main.tar.gz
+flowstage install-skill --agent cursor</code></pre><button aria-label="Copy command"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 9h12v12H9zM5 15H3V3h12v2"/></svg></button></div><p>Restart your agent and ask it to prototype your app with Flowstage.</p></section></div></section>
+ <section class="wrap product" id="product"><small>How it works</small><h2>From first tap to <em>final review.</em></h2>
+ <div class="showcase"><div class="chapters"><article><h3><button data-clip="prototype" data-fs="clip-prototype" aria-expanded="true" aria-controls="about-prototype"><span>01</span>Live prototypes</button></h3>
+ <div id="about-prototype" class="description"><div><strong>Try every state</strong><p>Open a running app in phone, tablet and laptop frames. Change the data or theme and tap through it yourself.</p></div></div></article><article><h3><button data-clip="canvas" data-fs="clip-canvas" aria-expanded="false" aria-controls="about-canvas"><span>02</span>Canvas</button></h3>
+ <div id="about-canvas" class="description"><div><strong>See how screens connect</strong><p>Arrange states on a board. Follow the arrows from each tap target to the screen it opens, including errors and alternate paths.</p></div></div></article><article><h3><button data-clip="brew" data-fs="clip-brew" aria-expanded="false" aria-controls="about-brew"><span>03</span>Cross-device flows</button></h3>
+ <div id="about-brew" class="description"><div><strong>Play both sides of a journey</strong><p>Record a sequence across devices and replay it step by step. Follow a latte from a customer’s phone to the barista’s queue and back.</p></div></div></article><article><h3><button data-clip="system" data-fs="clip-system" aria-expanded="false" aria-controls="about-system"><span>04</span>Design systems</button></h3>
+ <div id="about-system" class="description"><div><strong>Follow a token into the app</strong><p>Explore Tokens and Components, check the usage guidelines in Docs, then run Lint to spot hardcoded values.</p></div></div></article><article><h3><button data-clip="sharing" data-fs="clip-sharing" aria-expanded="false" aria-controls="about-sharing"><span>05</span>Sharing & review</button></h3>
+ <div id="about-sharing" class="description"><div><strong>Bring reviewers into the app</strong><p>Export a playable copy or publish a review link. Pin comments to elements and track sign-off by screen.</p></div></div></article><article><h3><button data-clip="agents" data-fs="clip-agents" aria-expanded="false" aria-controls="about-agents"><span>06</span>Agent handoff</button></h3>
+ <div id="about-agents" class="description"><div><strong>Send feedback to a connected agent</strong><p>Pin a comment on the running app and send it to your agent with the screen and element context.</p></div></div></article><a id="try-brew" target="_blank" rel="noopener" href="tour/index.html#/prototype?apps=phone">Open Brew ↗</a></div>
+ <div class="cinema"><div class="theatre" data-guide-version="1658f076bd78"><iframe title="Interactive Brew workspace" id="live-tour" width="1120" height="700"></iframe>
+ <span class="demo-pointer" aria-hidden="true"><svg viewBox="0 0 24 26"><path d="M2 2L21 15L12 16L7 24Z"/></svg></span></div>
+ <button id="resume-demo" data-fs="resume-demo" hidden>Resume demo</button></div>
+ </div></section>
+ <section id="pricing" class="wrap" aria-labelledby="pricing-title">
+ <div class="pricing-card"><div><small>Pricing</small><h2 id="pricing-title">Free forever.</h2>
+ <p>Flowstage is open source under the MIT license. Run unlimited projects locally with your own coding agent.</p>
+ <a data-fs="install" class="btn primary" href="install.html"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Install Flowstage</a></div><div class="pricing-price"><strong>$0</strong><span>Flowstage license</span></div></div>
+ </section>
+<section id="faq" class="wrap"><h2>Common <em>questions</em></h2>
+<details><summary>Do I need to download Flowstage? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary><p>You can try the demo here or open a published review link in your browser. To create a workspace on your computer, install the CLI with npm. A desktop app is optional.</p><a href="#setup">See installation options →</a></details>
+<details><summary>What do I need to run it? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary><p>Use Node.js 22 or newer, npm and a modern browser. The Flowstage CLI has zero runtime package dependencies. Your own app still needs its usual dependencies. Screenshots use Chrome, and video export also needs ffmpeg.</p><a href="install.html">Install Flowstage →</a></details>
+<details><summary>How do I bring in our design system? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary><p>Keep token files in tokens/ or point flowstage.json at their location. Connect Storybook or a component gallery, then place Markdown guides in docs/. For a standalone workspace, run flowstage init my-ui --design-system to create Tokens, Components and Docs pages.</p><a href="https://github.com/AlejandroCaimares/flowstage/blob/main/docs/manifest.md#tokens">Configure tokens and components →</a></details>
+<details><summary>Can I use tokens from Figma or CSS? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary><p>Yes. Flowstage reads Figma variables exports, DTCG, Tokens Studio, Style Dictionary and CSS custom properties. Run flowstage tokens --live from your project to compare the token files with the running app.</p><a href="https://github.com/AlejandroCaimares/flowstage/blob/main/docs/manifest.md#figma">Connect Figma →</a></details>
+<details><summary>How do I check whether the app follows our design system? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary><p>Open Lint in the workspace to scan previews for hardcoded colors, spacing and type. Review the suggested tokens, then send the changes you want to your coding agent.</p><a href="?feature=system#product">Watch the design system demo →</a></details>
+<details><summary>How do I use Flowstage with my coding agent? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary><p>Install the CLI, run flowstage install-skill and select your agent. Restart the agent and ask it to map your app’s screens and play a flow. To request changes, press C, pin a comment and choose Send to agent.</p><a href="agents.html">Set up your agent →</a></details>
+<details><summary>Can I use an existing app? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary><p>Yes. Point flowstage.json at your development server. Give each screen a URL and load the bridge to record interactions. React, Vue, Svelte, Next.js, Expo web and Flutter web are all supported.</p><a href="docs.html">Connect your app →</a></details>
+<details><summary>Can I review a flow across multiple devices? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary><p>Yes. Put a customer app and a staff dashboard on separate surfaces in one flow. If they share data, you can follow the same order from a phone to a laptop.</p><a href="?feature=brew#product">See a cross-device flow →</a></details>
+<details><summary>Can teammates leave feedback without installing anything? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary><p>Yes. Share a hosted workspace or publish a review link. Reviewers can pin comments in the browser. Some hosts save feedback directly, while static copies let reviewers send back a comments file.</p><a href="?feature=sharing#product">See sharing options →</a></details>
+<details><summary>Is Flowstage free? <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></summary><p>Yes. Flowstage is open source under the MIT license. You can run it locally without a subscription. Your chosen hosting provider or coding agent may charge separately.</p><a href="https://github.com/AlejandroCaimares/flowstage/blob/main/LICENSE">Read the license →</a></details>
+</section></main><footer><div class="wrap"><div class="close"><h2>What will you <em>prototype?</em></h2>
+ <div class="actions"><a data-fs="install" class="btn primary" href="install.html"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg> Install Flowstage</a><a class="btn" data-fs="star" href="https://github.com/AlejandroCaimares/flowstage" target="_blank" rel="noopener"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2.5l3 6 6.8 1-4.9 4.8 1.2 6.8-6.1-3.2-6.1 3.2 1.2-6.8-4.9-4.8 6.8-1z"/></svg> Star on GitHub</a></div></div>
+ <div class="links"><div><a class="brand" href="./"><img width="34" height="34" alt="" src="logo.svg">Flowstage</a><p>Open source. Runs locally.<br>Built for you and your coding agent.</p></div>
+ <div><strong>Product</strong><a href="./#demo">Interactive demo</a><a href="./#setup">Quick install</a><a href="./#product">Features</a><a href="./#faq">FAQ</a></div>
+ <div><strong>Resources</strong><a href="docs.html">Documentation</a><a href="agents.html">For agents</a><a href="llms.txt">llms.txt</a><a href="https://github.com/AlejandroCaimares/flowstage">GitHub ↗</a></div>
+ <div><strong><a href="compare.html">Compare all →</a></strong><a href="compare-figma.html">vs Figma</a><a href="compare-claude-design.html">vs Claude Artifacts</a><a href="compare-magicpath.html">vs MagicPath</a><a href="compare-magic-patterns.html">vs Magic Patterns</a><a href="compare-subframe.html">vs Subframe</a><a href="compare-paper.html">vs Paper</a></div></div>
+ <svg class="wordmark" viewBox="0 0 1000 229" aria-hidden="true"><text x="-9" y="173" textLength="992" lengthAdjust="spacingAndGlyphs">Flowstage</text></svg>
+ <div class="legal"><a href="https://github.com/AlejandroCaimares/flowstage/blob/main/LICENSE">© 2026 Flowstage · MIT license</a><a href="#top">Back to top ↑</a></div></div></footer></body></html>

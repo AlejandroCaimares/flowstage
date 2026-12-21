@@ -16,6 +16,7 @@
 //   props: { 'css-property' | 'text': { from, to } }   // to may be "var(--token)"
 // }
 import { h, debounce } from './util.js';
+import { createDevPanel, devHash } from './dev-mode.js';
 import { zoomControls } from './zoom-controls.js';
 import { onAnyReady, onAnyEvent } from './frame.js';
 import { newId, placeOf, hashOf } from './comments-core.js';
@@ -51,7 +52,18 @@ const pos3 = (v) => (END.includes(v) ? 2 : v === 'center' ? 1 : START.includes(v
 const FLEX3 = ['flex-start', 'center', 'flex-end'];
 
 export function createDesign(ctx) {
-  let open = false;
+  let open = false, dev = false, pending = null;
+  const devPanel = createDevPanel(ctx);
+  const link = () => devHash(sel && anchorFor(sel.L, sel.snap), sel?.snap.selector, ctx.prefs.theme, location.hash);
+  async function restoreLayer(L) {
+    if (!pending || !L?.f.bridge || (pending.surface && L.f.surfaceId !== pending.surface) || (L.opts.enabled && !L.opts.enabled()) || (pending.screen && L.opts.screen?.() !== pending.screen)) return;
+    const request = pending;
+    pending = null;
+    const snap = await L.f.rpc('editSelect', { selector: request.selector, reveal: true }, 3000).catch(() => null);
+    if (!dev || !L.el.isConnected || sel) return;
+    if (snap) select(L, snap);
+    else ctx.toast('Layer unavailable in this build. Select a layer on the screen.');
+  }
   let edits = [];
   let sel = null;          // { L, snap }
   let past = [], future = [], lastKey = null, lastT = 0;
@@ -126,11 +138,13 @@ export function createDesign(ctx) {
     }).catch(() => {});
   }
   onAnyReady((f) => {
-    if (ctx.route?.name === 'capture' || !enabled()) return; // pictures show the code, not previews
-    sendTo(f);
+    if (ctx.route?.name === 'capture' || (!enabled() && !dev)) return; // pictures show the code, not previews
+    if (enabled()) sendTo(f);
     const L = overlayOf(f);
     if (open && L) { f.rpc('editMode', { on: true }).catch(() => {}); treeSoon(); checkBridge(L); }
+    if (dev && sel && !sel.L.el.isConnected) select(null, null);
     if (sel && sel.L.f === f) reselect();
+    else if (dev) restoreLayer(L);
   });
   onAnyEvent((f, m) => {
     const L = overlayOf(f);
@@ -177,7 +191,7 @@ export function createDesign(ctx) {
       while (next) { const p = next; next = null; await f.rpc('editHover', p, 1500).catch(() => {}); }
       busy = false;
     };
-    el.addEventListener('pointermove', (e) => { if (!open || !f.bridge || (opts.enabled && !opts.enabled())) return; next = pt(e); if (!busy) hover(); });
+    el.addEventListener('pointermove', (e) => { if (!open || !f.bridge || (opts.enabled && !opts.enabled())) return; next = { ...pt(e), component: dev }; if (!busy) hover(); });
     el.addEventListener('pointerleave', () => { next = null; hov.hidden = true; if (open && f.bridge) f.rpc('editHover', {}).catch(() => {}); });
     el.addEventListener('pointerdown', (e) => { if (open) e.stopPropagation(); }); // not a canvas pan
     el.addEventListener('click', async (e) => {
@@ -185,7 +199,7 @@ export function createDesign(ctx) {
       e.stopPropagation(); e.preventDefault();
       if (opts.enabled && !opts.enabled()) return ctx.toast(opts.why || 'Pause first to design.');
       if (!f.bridge) return ctx.toast('This app has no Flowstage bridge, so there is nothing to select. Load the bridge in the app to design on it.', 'error', 6000);
-      const snap = await f.rpc('editPick', pt(e), 3000).catch(() => null);
+      const snap = await f.rpc('editPick', { ...pt(e), component: dev && e.detail < 2 }, 3000).catch(() => null);
       if (snap && snap.canvas) return ctx.toast('This app draws on a canvas: there are no layers to select here.', 'info', 5000);
       L.closed.clear(); // the tree opens down to what was clicked
       select(L, snap);
@@ -217,6 +231,14 @@ export function createDesign(ctx) {
     if (!open) { L.hov.hidden = L.box.hidden = L.meas.hidden = true; return; }
     const k = scaleOf(L);
     place(L.hov, m.hov, k);
+    if (dev && m.hov) {
+      const label = h('span', { class: 'ds-tag' }, [m.hoverName?.slice(0, 32), Math.round(m.hov.w) + ' × ' + Math.round(m.hov.h)].filter(Boolean).join('  ·  '));
+      const edge = Math.min(105 * k, L.f.device.w / 2);
+      label.style.left = Math.max(edge - m.hov.x, Math.min(m.hov.w / 2, L.f.device.w - edge - m.hov.x)) + 'px';
+      L.hov.replaceChildren(label);
+      L.hov.style.setProperty('--k', Math.min(k, 3));
+      L.hov.classList.toggle('above', m.hov.y > 32 * k);
+    }
     if (sel && sel.L === L && m.sel) {
       place(L.box, m.sel, Math.min(k, 3));
       L.tag.textContent = `${Math.round(m.sel.w)} × ${Math.round(m.sel.h)}`;
@@ -257,6 +279,7 @@ export function createDesign(ctx) {
   }
   function syncOverlay(L) {
     L.el.classList.toggle('on', open);
+    if (!dev) L.hov.replaceChildren();
     if (!open) L.hov.hidden = L.box.hidden = L.meas.hidden = true;
     paintBadge(L);
   }
@@ -287,7 +310,9 @@ export function createDesign(ctx) {
   /** The app reloaded under the selection: find the same layer again. */
   async function reselect() {
     if (!sel) return;
-    const snap = await sel.L.f.rpc('editSelect', { selector: sel.snap.selector }, 2000).catch(() => null);
+    const current = sel;
+    const snap = await current.L.f.rpc('editSelect', { selector: current.snap.selector }, 2000).catch(() => null);
+    if (current !== sel) return;
     if (snap) { sel.snap = snap; paintPanel(); treeSoon(true); } else select(null, null);
   }
   /** Select a change's layer: in an app on stage if it is there, else go to where it was made. */
@@ -413,7 +438,7 @@ export function createDesign(ctx) {
   // ---------- tokens ----------
   function lintMatcher() {
     if (lintModel?.manifest !== ctx.manifest) {
-      const data = fetch('__fs/tokens', { cache: 'no-store' })
+      const data = fetch(ctx.static ? '__fs/tokens.json' : '__fs/tokens', { cache: 'no-store' })
         .then((r) => r.ok ? r.json() : null).catch(() => null);
       lintModel = { manifest: ctx.manifest, data, modes: new Map() };
     }
@@ -686,17 +711,34 @@ export function createDesign(ctx) {
   }
 
   // ---------- the inspector ----------
+  function modeSwitch() {
+    if (!enabled()) return h('strong', null, 'Dev Mode');
+    return h('div', { class: 'inspect-switch', role: 'group', 'aria-label': 'Inspector mode' },
+      ...['Design', 'Dev'].map((label, index) => h('button', {
+        'data-fs': 'inspect-' + label.toLowerCase(), 'aria-pressed': String(dev === !!index),
+        onclick: () => setOpen(true, !!index),
+      }, label)));
+  }
   async function paintPanel() {
     const selection = sel, theme = ctx.prefs.theme, manifest = ctx.manifest;
-    const [toks, match] = sel ? await Promise.all([tokens(), lintMatcher()]) : [[], lintMatch];
+    const [toks, match] = sel ? await Promise.all([dev ? [] : tokens(), lintMatcher()]) : [[], lintMatch];
     if (sel !== selection || ctx.prefs.theme !== theme || ctx.manifest !== manifest) return;
     lintMatch = match;
+    if (dev) {
+      if (!lintModel) lintMatcher();
+      const model = await lintModel?.data;
+      if (!dev || sel !== selection) return;
+      return devPanel(panel, sel?.snap, {
+        screen: sel?.L.opts.screen?.(), name: sel && nameOf(sel.L), modeSwitch, link, model, match, close: () => setOpen(false),
+        source: () => jumpToSource(sel.snap), nav,
+      });
+    }
     const keep = focusOf();
     const scrollTop = panel.querySelector('.ds-body')?.scrollTop || 0;
     panel.replaceChildren();
     panel.append(
       ...[ctx.rightTabs?.('design')].filter(Boolean),
-      h('header', null, h('div', { class: 'ds-tabs' }, h('span', { class: 'on' }, 'Design')), h('div', { class: 'grow' }),
+      h('header', null, modeSwitch(), h('div', { class: 'grow' }),
         h('button', { class: 'ds-ib', title: 'Undo (⌘Z)', disabled: !past.length, onclick: undo, html: I.undo }),
         h('button', { class: 'ds-ib', title: 'Redo (⇧⌘Z)', disabled: !future.length, onclick: redo, html: I.redo }),
         h('button', { class: 'ds-ib', onclick: () => setOpen(false), html: I.close, title: 'Close Design (D)' })),
@@ -734,7 +776,7 @@ export function createDesign(ctx) {
       const { file, line } = data.candidates[0];
       let page = ctx.board.value()?.pages.find((candidate) => candidate.kind === 'code' && !candidate.archived);
       // No Code page yet: add a saved one (owner, 2026-12-12), so the next jump and the Pages list find it.
-      if (!page && ctx.manifest.canvas?.render !== 'app' && ctx.board.editable?.()) {
+      if (!dev && !page && ctx.manifest.canvas?.render !== 'app' && ctx.board.editable?.()) {
         const before = ctx.board.value();
         const next = addPage(before, 'code');
         ctx.board.commit(before, next.board);
@@ -1083,11 +1125,37 @@ export function createDesign(ctx) {
   document.addEventListener('pointerup', () => { if (pan) { pan = null; document.documentElement.classList.remove('ds-panning'); } }, true);
 
   // ---------- open / close ----------
-  function setOpen(v) {
-    v = !!v && enabled();
-    if (open === v) return;
+  window.addEventListener('fs-flow', ({ detail }) => {
+    if (dev && detail.ready && detail.busy < 0 && !detail.playing) {
+      if (pending) live().forEach(restoreLayer);
+      else if (sel) reselect();
+    }
+  });
+  function setDev(v, params) {
+    setOpen(v, v);
+    if (!v) return;
+    if (params?.get('layer')) {
+      pending = { surface: params.get('surface'), screen: params.get('screen'), selector: params.get('layer') };
+      live().forEach(restoreLayer);
+    }
+  }
+  function setOpen(v, inspect = dev) {
+    v = !!v && (inspect || enabled());
+    const nextDev = v && inspect;
+    if (open === v && dev === nextDev) return;
+    if (dev !== nextDev) {
+      dev = nextDev;
+      pending = null;
+      document.documentElement.classList.toggle('dev-mode', dev);
+      const [path, query] = location.hash.split('?');
+      const q = new URLSearchParams(query);
+      q.delete('layer');
+      if (dev) q.set('dev', '1'); else q.delete('dev');
+      ctx.setHash((path || '#/prototype') + (q.size ? '?' + q : ''));
+    }
     open = v;
     document.documentElement.classList.toggle('designing', open);
+    if (dev) { closeTokens(); ctx.view?.closeProps?.(); }
     if (open) ctx.comments?.setOpen(false);
     if (!open) { closeTokens(); if (sel?.L.f.bridge) sel.L.f.rpc('editClear').catch(() => {}); sel = null; }
     for (const L of overlays) { syncOverlay(L); if (L.f.bridge) L.f.rpc('editMode', { on: open }).catch(() => {}); }
@@ -1103,6 +1171,7 @@ export function createDesign(ctx) {
   }
 
   window.addEventListener('keydown', (e) => {
+    if (ctx.share?.isOpen() || document.querySelector('.build-dialog[open]')) return;
     if (!open) {
       // Zoom keys work without Design mode too (Prototype and Flow; Canvas has its own).
       const t = /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
@@ -1113,7 +1182,7 @@ export function createDesign(ctx) {
       return;
     }
     const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
-    if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z') && !typing) { e.preventDefault(); e.stopImmediatePropagation(); if (e.shiftKey) redo(); else undo(); return; }
+    if (!dev && (e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z') && !typing) { e.preventDefault(); e.stopImmediatePropagation(); if (e.shiftKey) redo(); else undo(); return; }
     if ((e.metaKey || e.ctrlKey) && stageEl() && ['=', '+', '-', '0'].includes(e.key)) { e.preventDefault(); e.stopImmediatePropagation(); if (e.key === '0') zoomReset(); else zoomBy(e.key === '-' ? 1 / 1.25 : 1.25); return; }
     if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === 'Escape') {
@@ -1134,6 +1203,25 @@ export function createDesign(ctx) {
 
   paintPanel();
   return {
+    setDev, isDev: () => dev, devLink: link,
+    sendPreview: f => sendTo(f),
+    async importFigma(rows) {
+      remember(null);
+      for (const { layer: s, screen, prop, from, to } of rows) {
+        const variant = screen.variant ?? null;
+        let edit = drafts().find(e => e.selector === s.selector && e.route === s.route && e.variant === variant && e.scope === 'screen');
+        if (!edit) {
+          edit = { id: newId('e'), selector: s.selector, scope: 'screen', variant, route: s.route, path: s.path,
+            label: s.label, target: s.target, anchor: { view: 'prototype', screen: screen.id }, rect: s.rect,
+            device: ctx.device(screen.device).id, theme: ctx.prefs.theme, author: ctx.comments?.author() || null,
+            created: new Date().toISOString(), props: {} };
+          edits.push(edit);
+        }
+        edit.props[prop] = { from: edit.props[prop]?.from ?? from, to };
+        edit.updated = new Date().toISOString();
+      }
+      await changed(true);
+    },
     sourceHint: (frame) => frame && sel?.L.f === frame ? sel.snap.source : null,
     load, layer, removeLayer(el) {
       const overlay = [...overlays].find((entry) => entry.el === el);

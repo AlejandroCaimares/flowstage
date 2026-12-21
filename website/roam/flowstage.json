@@ -1,0 +1,134 @@
+{
+  "name": "Roam",
+  "app": {
+    "serve": "./app",
+    "start": "#/explore"
+  },
+  "logo": "logo.svg",
+  "defaults": {
+    "device": "iphone-16",
+    "theme": "light"
+  },
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "tokens": {
+    "files": [
+      "tokens/*.json"
+    ],
+    "modes": {
+      "dark": "tokens/roam.dark.tokens.json"
+    }
+  },
+  "prototype": {
+    "surfaces": [
+      {
+        "id": "phone",
+        "label": "Roam app",
+        "path": "#/explore"
+      },
+      {
+        "id": "web",
+        "label": "Web",
+        "device": "laptop",
+        "path": "#/explore"
+      }
+    ]
+  },
+  "screens": [
+    {
+      "id": "explore",
+      "title": "Explore",
+      "path": "#/explore",
+      "links": [
+        {
+          "target": "trip-0",
+          "to": "lake"
+        }
+      ]
+    },
+    {
+      "id": "lake",
+      "title": "Destination",
+      "path": "#/destination",
+      "links": [
+        {
+          "target": "add",
+          "to": "trip"
+        }
+      ]
+    },
+    {
+      "id": "trip",
+      "title": "My trip",
+      "path": "#/trip"
+    },
+    {
+      "id": "web-lake",
+      "title": "Destination · Web",
+      "device": "laptop",
+      "path": "#/destination"
+    }
+  ],
+  "canvas": {
+    "sections": [
+      {
+        "title": "Plan a trip",
+        "screens": [
+          "explore",
+          "lake",
+          "trip",
+          "web-lake"
+        ]
+      }
+    ]
+  },
+  "flows": [
+    {
+      "id": "plan",
+      "title": "Plan a trip to the Dolomites",
+      "steps": [
+        {
+          "on": "phone",
+          "title": "Explore Italy",
+          "say": "Find a weekend getaway on your phone.",
+          "hold": 1200
+        },
+        {
+          "on": "phone",
+          "title": "Open Lago di Braies",
+          "tap": "trip-0",
+          "hold": 1400
+        },
+        {
+          "on": "phone",
+          "title": "Save the lake",
+          "tap": "save",
+          "hold": 1100
+        },
+        {
+          "on": "web",
+          "title": "Plan the trip on the web",
+          "tap": "add",
+          "say": "Review the three-day itinerary on a larger screen.",
+          "hold": 2200
+        }
+      ],
+      "surfaces": [
+        {
+          "id": "phone",
+          "device": "iphone-16",
+          "label": "Roam app",
+          "path": "#/explore"
+        },
+        {
+          "id": "web",
+          "device": "laptop",
+          "label": "Web",
+          "path": "#/destination"
+        }
+      ]
+    }
+  ]
+}

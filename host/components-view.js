@@ -18,6 +18,10 @@ import { pageLayout } from './page-layout.js';
 import { pageComments } from './page-comments.js';
 import { COMPONENT, pageTree } from './page-tree.js';
 
+const SEARCH = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7" cy="7" r="4.25"/><path d="m10 10 3.5 3.5"/></svg>';
+const TB_SEARCH = '<svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="7" cy="7" r="4.25"/><path d="m10 10 3.5 3.5"/></svg>';
+const CLOSE = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+
 export function createComponentsView(ctx, { pageId, refreshProps }) {
   const catalog = ctx.components;
   const status = h('p', { class: 'muted', role: 'status' });
@@ -31,8 +35,10 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
   const el = h('div', { class: 'tk-view cp-view', hidden: true },
     h('header', { class: 'tk-head' }, h('div', { class: 'tk-title' }, h('h1', null, 'Components'), status, usageNote), help),
     h('div', { class: 'tk-body' }, nav, main));
-  let scheduler, hovered=null;
-  const layout = pageLayout(ctx, el, { change: () => selected?.el, onViewChange:()=>scheduler?.schedule(),
+  const searchBar = h('div', { class: 'tk-searchbar', role: 'search', hidden: true }); // the Board's search: opened from the toolbar
+  el.append(searchBar);
+  let scheduler, hovered=null, searchOpen=false, focusSearch=false;
+  const layout = pageLayout(ctx, el, { change: () => selected?.el, onViewChange:()=>{scheduler?.schedule();paintSearchBar();ctx.renderTopbar?.();},
     navigateView:view=>ctx.go(browser.indexHash(view,search)) });
   main.addEventListener('transitionend',()=>scheduler?.schedule());
   const notice = h('div', { class: 'pgl-notice', role: 'status', hidden: true });
@@ -59,14 +65,45 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
       if (card) option.hidden=card.el.hidden;
     }
     status.textContent = visible.length+' of '+cards.length+' match';
-    const count=jump.querySelector('.cp-match-count');
-    if(count) count.textContent=status.textContent;
+    for (const count of [jump.querySelector('.cp-match-count'), searchBar.querySelector('.cp-match-count')]) {
+      if (count) count.textContent = status.textContent;
+    }
     for (const group of main.querySelectorAll('[data-component-group]')) sizeGroup(group);
     layout.reflow();
     scheduler?.schedule();
     refreshTree();
     return visible;
   }
+  // ---------- search (Board): a floating bar from the toolbar ----------
+  function searchInput() {
+    const input=h('input',{class:'tk-search',type:'search',value:search,placeholder:'Search components…','aria-label':'Search components','data-fs':'board-search',
+      oninput:()=>{search=input.value;filterBoard();history.replaceState(null,'',browser.indexHash('board',search));ctx.renderTopbar?.();},
+      onkeydown:e=>{if(e.key==='Enter'){const card=filterBoard()[0];if(card){setSelection(card);layout.focus(card.el);}}}});
+    return input;
+  }
+  function paintSearchBar() {
+    searchBar.hidden = !searchOpen || layout.mode() !== 'board' || el.classList.contains('cp-browsing');
+    if (searchBar.hidden) return;
+    const typing = searchBar.contains(document.activeElement) && document.activeElement.classList.contains('tk-search');
+    searchBar.replaceChildren(
+      h('label', { class: 'tk-searchbox' }, h('span', { html: SEARCH, 'aria-hidden': 'true' }), searchInput()),
+      h('span', { class: 'cp-match-count', role: 'status' }, status.textContent),
+      h('button', { type: 'button', class: 'tk-copy', title: 'Close (Esc)', 'aria-label': 'Close search', html: CLOSE, onclick: () => toggleSearch(false) }));
+    if (typing || focusSearch) { searchBar.querySelector('.tk-search')?.focus(); focusSearch = false; }
+  }
+  function toggleSearch(on = !searchOpen) {
+    searchOpen = on; focusSearch = on;
+    paintSearchBar();
+    ctx.renderTopbar?.(); // the toolbar's Search button shows whether it is open
+  }
+  function toolbarItems() {
+    if (layout.mode() !== 'board' || browseKey !== null || !cards.length) return [];
+    return [{ label: 'Search components', key: '/', icon: TB_SEARCH, pressed: searchOpen, dot: !!search.trim(), onclick: () => toggleSearch() }];
+  }
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && searchOpen && e.target.closest('.tk-searchbar')) { e.stopPropagation(); toggleSearch(false); return; }
+    if (e.key === '/' && !e.target.closest('input, textarea')) { e.preventDefault(); if (layout.mode() === 'board' && browseKey === null) toggleSearch(true); }
+  });
   function sizeGroup(group) {
     if(!group || !fit()) return;
     const width=Math.max(0,...[...group.querySelectorAll('.cp-card:not([hidden]) .cv-frame')].map(frame=>parseFloat(frame.style.width) || 0));
@@ -689,10 +726,7 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
         if (card) { setSelection(card); layout.focus(card.el); }
         picker.value='';
       };
-      const input=h('input',{type:'search',value:search,placeholder:'Search components…','aria-label':'Search components','data-fs':'board-search'});
-      input.oninput=()=>{search=input.value;filterBoard();history.replaceState(null,'',browser.indexHash('board',search));};
-      input.onkeydown=e=>{if(e.key==='Enter'){const card=filterBoard()[0];if(card){setSelection(card);layout.focus(card.el);}}};
-      jump.prepend(switcher('Size','componentSize',[['fit','Fit'],['fixed','320 × 180']]),groupSwitch(),input,h('span',{class:'cp-match-count',role:'status'}));
+      jump.prepend(switcher('Size','componentSize',[['fit','Fit'],['fixed','320 × 180']]),groupSwitch(),h('span',{class:'cp-match-count',role:'status'}));
       jump.append(picker);
     }
     el.dataset.size=fit()?'fit':'fixed';
@@ -736,13 +770,14 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
 
   main.addEventListener('scroll', () => { scheduler?.schedule(); ctx.comments.rescale(); ctx.design.rescale(); }, { passive: true });
   return {
-    el, onComments, selectedStory: () => selected,
+    el, onComments, toolbarItems, selectedStory: () => selected,
     expandStory(id) { const card=lookup(id); if (!active || !card?.set) return false; card.set.expand(true); return true; },
     open(params) {
       if (el.dataset.layout !== layout.mode()) layout.sync();
       const query=params || new URLSearchParams(location.hash.split('?')[1]);
       focusId=query.get('focus');
       search=query.get('q') || '';
+      paintSearchBar();
       const view=query.get('view');
       const next=query.get('component') || (!focusId && (view==='grid' || view==='list') ? view : null);
       if (active && data && currentPage === pageId() && browseKey===next) { if (params && focusId) focus(focusId); if(browseKey!==null) {browser.clear();browser.show(data,browseKey);} else filterBoard(); return; }

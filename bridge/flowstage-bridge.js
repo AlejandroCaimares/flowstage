@@ -791,7 +791,7 @@
       // The app drew itself again (innerHTML, a keyed list): the same element is a new node now.
       if (selEl && !selEl.isConnected && selPath) { try { selEl = document.querySelector(selPath); } catch (e) { selEl = null; } }
       if (hovEl && !hovEl.isConnected) hovEl = null;
-      post({ event: 'editRects', sel: rectPlain(selEl), hov: hovEl && hovEl !== selEl ? rectPlain(hovEl) : null });
+      post({ event: 'editRects', hoverName: hovEl && (hovEl.getAttribute('data-fs-component') || hovEl.getAttribute('data-fs') || layerName(hovEl, kindOfEl(hovEl, getComputedStyle(hovEl)))), sel: rectPlain(selEl), hov: hovEl && hovEl !== selEl ? rectPlain(hovEl) : null });
     });
   }
   window.addEventListener('scroll', sendRects, true);
@@ -841,7 +841,19 @@
     return out;
   }
   /** The value written for a property (the last rule wins, roughly): "var(--brand)", "16px"; '' if nothing says. */
-  function declaredOf(rules, prop) {
+  function declarationParts(value) {
+    var parts = [], start = 0, depth = 0;
+    for (var i = 0; i <= value.length; i++) {
+      if (value[i] === '(') depth++;
+      if (value[i] === ')') depth--;
+      if (!depth && (i === value.length || /\s/.test(value[i]))) {
+        if (i > start) parts.push(value.slice(start, i));
+        start = i + 1;
+      }
+    }
+    return parts;
+  }
+  function declaredOf(rules, prop, cs) {
     var names = [prop].concat(SIDES[prop] || []);
     if (/^padding-/.test(prop)) names.push('padding');
     if (prop === 'background-color') names.push('background');
@@ -849,12 +861,26 @@
     for (var i = rules.length - 1; i >= 0; i--) {
       for (var j = 0; j < names.length; j++) {
         var v = rules[i].getPropertyValue(names[j]);
+        if (v && names[j] === 'padding' && prop !== 'padding') {
+          // CSSOM leaves longhands empty for a shorthand containing var().
+          var values = declarationParts(v);
+          var sides = [values[0], values[1] || values[0], values[2] || values[0], values[3] || values[1] || values[0]];
+          return sides[['padding-top', 'padding-right', 'padding-bottom', 'padding-left'].indexOf(prop)] || '';
+        }
+        if (v && names[j] === 'border' && cs) {
+          // Test each term independently. A border color variable has no bearing on width or style.
+          return declarationParts(v).find(function (part) {
+            var ref = varRe.exec(part);
+            var raw = ref ? cs.getPropertyValue(ref[1]).trim() : part;
+            return raw && CSS.supports(prop, raw);
+          }) || '';
+        }
         if (v) return v.trim();
       }
     }
     return '';
   }
-  var varRe = /var\(\s*(--[\w-]+)/;
+  var varRe = /^var\(\s*(--[\w-]+)\s*(?:,[\s\S]*)?\)$/;
   var INHERITS = { color: 1, 'font-family': 1, 'font-size': 1, 'font-weight': 1, 'line-height': 1, 'letter-spacing': 1, 'text-align': 1, 'text-transform': 1 };
 
   // ---------- edit: tokens = the CSS custom properties the app's stylesheets define ----------
@@ -961,13 +987,14 @@
       for (var i = 0, a = el.parentElement; a && i < 12; i++, a = a.parentElement) {
         if (!up[i]) up[i] = rulesFor(a);
         var d = declaredOf(up[i], p);
-        if (d) return d;
+        if (d && d !== 'inherit' && d !== 'unset') return d;
       }
       return '';
     };
     EDIT_PROPS.forEach(function (p) {
       styles[p] = computedOf(cs, p);
-      var d = declaredOf(rules, p) || (INHERITS[p] ? inherited(p) : '');
+      var d = declaredOf(rules, p, cs) || (INHERITS[p] ? inherited(p) : '');
+      if (INHERITS[p] && (d === 'inherit' || d === 'unset')) d = inherited(p);
       if (d) declared[p] = d;
       var m = varRe.exec(d);
       if (m) tokens[p] = m[1];
@@ -978,6 +1005,11 @@
     var fsChain = [];
     for (var b = el; b && b !== document.body; b = b.parentElement) { var nm = b.getAttribute && b.getAttribute('data-fs'); if (nm) fsChain.push(nm); }
     return {
+      variables: Object.fromEntries(Object.values(tokens).map(function (key) { return [key, cs.getPropertyValue(key).trim()]; })),
+      component: el.closest('[data-fs-component]')?.getAttribute('data-fs-component'),
+      componentRoot: el.hasAttribute('data-fs-component'),
+      role: el.getAttribute('role') || el.localName, ariaLabel: el.getAttribute('aria-label'),
+      disabled: el.matches(':disabled,[aria-disabled="true"]'),
       label: labelOf(el), crumbs: crumbs, children: el.children.length,
       selector: uniquePath(el), route: routeKey(), path: location.pathname + location.search + location.hash,
       target: el.getAttribute('data-fs') || null, within: fsChain.slice(el.getAttribute('data-fs') ? 1 : 0, 4),
@@ -1034,6 +1066,8 @@
   }
   function layerName(el, kind) {
     var fsName = el.getAttribute('data-fs');
+    var component = el.getAttribute('data-fs-component');
+    if (component) return component + (fsName ? ' · ' + fsName : '');
     if (fsName) return fsName;
     var comp = ownComponent(el);
     if (comp) return comp;
@@ -1236,14 +1270,18 @@
   }
 
   ops.editMode = function (m) { editOn = !!m.on; if (!editOn) { setSel(null); hovEl = null; } else sendRects(); return true; };
+  function inspectAt(m) {
+    var el = pickAt(m.x, m.y);
+    return m.component && el ? el.closest('[data-fs-component],button,input,select,textarea,a[href],[role="button"]') || el : el;
+  }
   ops.editHover = function (m) {
-    var el = m.x == null ? null : pickAt(m.x, m.y);
+    var el = m.x == null ? null : inspectAt(m);
     hovEl = el && el !== document.documentElement && el !== document.body ? el : null;
     sendRects();
     return hovEl ? { rect: rectPlain(hovEl), label: labelOf(hovEl) } : null;
   };
   ops.editPick = function (m) {
-    var el = pickAt(m.x, m.y);
+    var el = inspectAt(m);
     if (!el || el === document.documentElement || el === document.body) { setSel(null); sendRects(); return null; }
     if (el.tagName === 'CANVAS') { setSel(null); sendRects(); return { canvas: true }; }
     setSel(el); hovEl = null; sendRects();
@@ -1267,9 +1305,76 @@
   ops.editSelect = function (m) {
     var el = null;
     try { el = m.selector ? document.querySelector(m.selector) : null; } catch (e) {}
+    if (el && m.reveal) el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     setSel(el); sendRects();
     return el ? snapshot(el) : null;
   };
+  // The snapshot carries measured layout and named CSS references. Never include
+  // scripts, event handlers, form values typed by a user, or source documents.
+  ops.figmaSnapshot = function () {
+    var count = 0, warnings = [], live = {};
+    function box(r, parent) {
+      return { x: r.left - parent.left, y: r.top - parent.top, w: r.width, h: r.height };
+    }
+    function visit(el, parent, depth) {
+      if (el.matches('script,style,noscript,link,template,iframe,[data-fs-private]')) return;
+      var r = el.getBoundingClientRect(), cs = getComputedStyle(el);
+      if (!r.width || !r.height || cs.visibility === 'hidden' || +cs.opacity === 0) return;
+      if (++count > 3000 || depth > 60) throw new Error('Screen exceeds the Figma layer limit.');
+      var s = snapshot(el), name = el.getAttribute('data-fs-component');
+      Object.assign(live, s.variables);
+      var n = { name: name || s.target || el.getAttribute('aria-label') || el.classList[0] || el.localName,
+        component: name, target: s.target, selector: s.selector, label: s.label, route: s.route, path: s.path,
+        rect: s.rect, box: box(r, parent), tokens: s.tokens, fill: cs.backgroundColor, opacity: +cs.opacity,
+        radius: parseFloat(cs.borderTopLeftRadius) || 0, stroke: cs.borderTopColor, weight: parseFloat(cs.borderTopWidth),
+        clip: /hidden|clip|scroll|auto/.test(cs.overflow), children: [] };
+      if (el.localName === 'svg') {
+        var clone = el.cloneNode(true);
+        clone.querySelectorAll('script,foreignObject,image,use').forEach(function (child) { child.remove(); });
+        [clone].concat(Array.from(clone.querySelectorAll('*'))).forEach(function (node) {
+          Array.from(node.attributes).forEach(function (attr) {
+            if (/^on|href$/i.test(attr.name) || /url\(\s*[^#]/i.test(attr.value)) node.removeAttribute(attr.name);
+          });
+        });
+        n.svg = clone.outerHTML.replace(/currentColor/gi, cs.color);
+        return n;
+      }
+      if (el.localName === 'img' || el.localName === 'canvas') {
+        try {
+          var canvas = document.createElement('canvas');
+          canvas.width = Math.min(1600, Math.ceil(r.width * 2));
+          canvas.height = Math.min(1600, Math.ceil(r.height * 2));
+          canvas.getContext('2d').drawImage(el, 0, 0, canvas.width, canvas.height);
+          n.png = canvas.toDataURL().split(',')[1];
+        } catch (_) { warnings.push('Image unavailable on ' + n.name); }
+      }
+      function addText(text, bounds) {
+        if (!text || !bounds.width) return;
+        n.children.push({ name: text.slice(0, 48), text: text, box: box(bounds, r), fill: cs.color,
+          size: parseFloat(cs.fontSize), bold: +cs.fontWeight, line: parseFloat(cs.lineHeight) || bounds.height,
+          tokens: s.tokens, editable: s.text != null });
+      }
+      if (el.localName === 'input' && el.type !== 'password') {
+        var inset = parseFloat(cs.paddingLeft) || 0;
+        addText(el.defaultValue || el.placeholder, { left: r.left + inset, top: r.top + (r.height - parseFloat(cs.fontSize)) / 2, width: r.width - 2 * inset, height: parseFloat(cs.fontSize) });
+      }
+      for (var child of el.childNodes) {
+        if (child.nodeType === 1) {
+          var layer = visit(child, r, depth + 1);
+          if (layer) n.children.push(layer);
+        } else if (child.nodeType === 3 && child.textContent.trim() && el.localName !== 'textarea') {
+          var range = document.createRange();
+          range.selectNodeContents(child);
+          addText(child.textContent.trim().replace(/\s+/g, ' '), range.getBoundingClientRect());
+        }
+      }
+      return n;
+    }
+    var tree = visit(document.body, { left: 0, top: 0 }, 0);
+    if (!tree) throw new Error('No rendered body found.');
+    return { tree: tree, live: live, warnings: warnings, width: innerWidth, height: innerHeight, background: getComputedStyle(document.documentElement).backgroundColor };
+  };
+
   ops.editSnap = function () {
     if (selEl && !selEl.isConnected && selPath) { try { selEl = document.querySelector(selPath); } catch (e) {} }
     return selEl && selEl.isConnected ? snapshot(selEl) : null;

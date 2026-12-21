@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "id": "main",
+      "name": "Plan a trip",
+      "kind": "board",
+      "items": [
+        {"id": "s-explore", "type": "screen", "x": 0, "y": 0, "screen": "explore"},
+        {"id": "s-lake", "type": "screen", "x": 490, "y": 0, "screen": "lake"},
+        {"id": "s-trip", "type": "screen", "x": 980, "y": 0, "screen": "trip"},
+        {"id": "s-web-lake", "type": "screen", "x": 1470, "y": 7, "screen": "web-lake"}
+      ]
+    },
+    {
+      "id": "compact",
+      "name": "Plan a trip · Compact",
+      "kind": "board",
+      "items": [
+        {"id": "c-explore", "type": "screen", "x": 0, "y": 0, "screen": "explore"},
+        {"id": "c-lake", "type": "screen", "x": 490, "y": 0, "screen": "lake"},
+        {"id": "c-trip", "type": "screen", "x": 980, "y": 0, "screen": "trip"},
+        {"id": "c-web-lake", "type": "screen", "x": 47, "y": 1020, "screen": "web-lake"}
+      ]
+    },
+    {"id": "tokens", "name": "Tokens", "kind": "tokens", "items": []}
+  ]
+}

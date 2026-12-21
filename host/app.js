@@ -91,7 +91,10 @@ ctx.env = (device, extra) => {
 };
 
 // ---------- prefs ----------
-function prefsKey() { return 'flowstage:' + (ctx.manifest.name || location.port); }
+function prefsKey() {
+  const id = ctx.manifest.name || location.port;
+  return 'flowstage:' + id + (ctx.manifest.__handoff ? ':' + ctx.manifest.__exported : '');
+}
 function loadPrefs() {
   const m = ctx.manifest;
   let saved = {};
@@ -355,6 +358,12 @@ ctx.go = (hash, replace) => {
 };
 /** Update the hash without remounting the view. */
 ctx.setHash = (hash) => {
+  if (ctx.design?.isDev()) {
+    const [path, query] = hash.split('?');
+    const params = new URLSearchParams(query);
+    params.set('dev', '1');
+    hash = path + '?' + params;
+  }
   if (ctx.present) {
     const current = route().params;
     const [base, query] = hash.split('?');
@@ -376,7 +385,8 @@ function onRoute() {
     else { ctx.present = true; presentChrome(true); } // the view below mounts already presenting
   }
   if (ctx.present) { paintPresentBackground(); bgControl?.paint(); }
-  if (same) { ctx.view.onParams(r.params); return; }
+  if (ctx.design?.isDev()) ctx.design.setDev(false);
+  if (same && !r.params.has('dev')) { ctx.view.onParams(r.params); return; }
   mountView(r);
 }
 
@@ -414,17 +424,22 @@ async function mountView(r) {
   if (side) $('#dock-left').append(side);
   // Prototype and Flow share the dock. Canvas manages its own Layers panel.
   if (side && r.name !== 'canvas') ctx.dockLayers?.attach(side); else ctx.dockLayers?.detach();
+  if (!ctx.present && r.params.get('dev') === '1' && canInspect(r.name)) ctx.design.setDev(true, r.params);
   renderTopbar();
 }
 
 // ---------- top bar ----------
 let tweaks = null;
+function canInspect(name) {
+  return ['prototype', 'canvas', 'flow'].includes(name) && ctx.view?.designTool?.() !== false &&
+    ctx.manifest.canvas?.render !== 'app' && ctx.manifest.type !== 'design-system';
+}
 function renderTopbar() {
   const m = ctx.manifest;
   const bar = $('#topbar');
   bar.innerHTML = '';
   const name = current?.name;
-  const tab = (id, label) => h('a', { class: 'tab' + (name === id ? ' on' : ''), href: '#/' + id }, label);
+  const tab = (id, label) => h('a', { class: 'tab' + (name === id ? ' on' : ''), href: '#/' + id + (ctx.design?.isDev() ? '?dev=1' : '') }, label);
   const themes = m.themes || [];
   const themeSeg = themes.length > 1 ? h('div', { class: 'seg' }, ...themes.map((t) => h('button', { class: t === ctx.prefs.theme ? 'on' : '', onclick: () => ctx.setTheme(t) }, cap(t)))) : null;
   const controls = [
@@ -440,7 +455,7 @@ function renderTopbar() {
         ctx.lint.toggle();
       } }, 'Lint') : null,
     // Share: export a copy for other people (only where there is a dev server to write it).
-    ctx.share && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost sh-btn' + (ctx.share.isOpen() ? ' on' : ''), title: 'Share a copy', onclick: (e) => { ctx.share.toggle(e.currentTarget); renderTopbar(); },
+    ctx.share && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost sh-btn' + (ctx.share.isOpen() ? ' on' : ''), title: 'Share', 'aria-expanded': String(ctx.share.isOpen()), onclick: (e) => { ctx.share.toggle(e.currentTarget); renderTopbar(); },
       html: `${SHARE_ICON}<span>Share</span>` }) : null,
     // Open on device: a QR code for a phone on this Wi-Fi (this machine only; not for guests or a shared copy).
     ctx.deviceSheet && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost dv-btn' + (ctx.deviceSheet.isOpen() ? ' on' : ''), title: 'Open on a phone or tablet', onclick: (e) => { ctx.deviceSheet.toggle(e.currentTarget); renderTopbar(); },
@@ -537,6 +552,10 @@ function renderToolbar() {
   if (name === 'capture') return;
   const on = toolsOn();
   ctx.view?.onToolChange?.();
+  if (ctx.design?.isDev()) {
+    bar.append(h('kbd', null, '⌥'), ' + hover to measure　', h('kbd', null, 'Esc'), ' Parent　', h('kbd', null, 'Enter'), ' Child');
+    return;
+  }
   const nComments = ctx.comments ? ctx.comments.count('people') : 0;
   const nAgent = ctx.comments ? ctx.comments.count('agent') : 0;
   const nDesign = ctx.design ? ctx.design.count() : 0;
@@ -564,6 +583,8 @@ function renderToolbar() {
   ];
   const review = [
     ctx.design?.enabled() && ctx.view?.designTool?.() !== false ? tool('design', 'Design', 'D', ctx.design.icon, nDesign, `${nDesign} design ${nDesign === 1 ? 'change' : 'changes'} not in your code yet`) : null,
+    canInspect(name) ? h('button', { class: 'tb-btn dev-entry', 'data-fs': 'dev-mode', 'data-tb': 'Dev Mode',
+      'aria-label': 'Dev Mode', onclick: () => { ctx.view?.setSectionTool?.(false); ctx.view?.setAnnotationTool?.(null); ctx.design.setDev(true); } }, '</>') : null,
     ctx.comments ? tool('comments', 'Comments', 'C', ctx.comments.icon, nComments, `${nComments} open ${nComments === 1 ? 'comment' : 'comments'}`) : null,
     ctx.comments && !ctx.static ? tool('agent', 'Ask agent', 'A', ctx.comments.agentIcon, nAgent, `${nAgent} open ${nAgent === 1 ? 'task' : 'tasks'} for the agent`) : null,
     hasTweaks() ? tool('tweaks', 'Tweaks', 'T', TB_ICONS.tweaks) : null,
@@ -685,6 +706,7 @@ ctx.reloadProject = async () => {
 async function loadManifest() {
   const m = await (await fetch(ctx.static ? '__fs/manifest.json' : '__fs/manifest', { cache: 'no-store' })).json();
   if (m.__error) { ctx.manifest = { name: 'Flowstage', app: {}, __error: m.__error }; renderErrors(); return false; }
+  if (ctx.static && !location.hash && m.__handoff?.hash) history.replaceState(null, '', m.__handoff.hash);
   ctx.manifest = m;
   ctx.components.invalidate();
   ctx.devices = deviceTable(m);
