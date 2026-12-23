@@ -2986,6 +2986,32 @@ button.dv-row:hover, .dv-jump:hover { background: var(--bg2); box-shadow: 0 0 0 
 .fs-figma .ff-status { margin-right:auto; font-size:11px; opacity:.75 }
 .fs-figma .paired { color:#169464 }
 .fs-figma p,.fs-figma small { display:block; line-height:1.55; opacity:.74; margin:6px 0 14px }
-.fs-figma input[readonly],.fs-figma select { min-width:0; flex:1; background:transparent; color:inherit; border:1px solid var(--line); border-radius:8px; padding:9px; font:inherit }
+.fs-figma input[readonly] { min-width:0; flex:1; background:transparent; color:inherit; border:1px solid var(--line); border-radius:8px; padding:9px; font:inherit }
 .fs-figma label { display:flex; align-items:baseline; gap:8px; overflow-wrap:anywhere }
 .fs-figma .ff-info:not(:empty) { margin-top:14px; padding:12px; border-radius:9px; background:#8881; overflow-wrap:anywhere }
+
+.fs-figma .ff-scope { flex: 1; min-width: 0; }
+.fs-figma .ff-scope button { width: 100%; color: inherit; height: 34px; }
+.fs-figma > button:last-child { margin-top: 12px; color: var(--sub); background: transparent; border-color: transparent; }
+.fs-figma .ff-inbox:not(:empty) { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
+.fs-figma .ff-inbox .ff-row { justify-content: space-between; overflow-wrap: anywhere; }
+.fs-figma .ff-inbox label { padding: 9px 10px; background: var(--bg2); border-radius: 9px; margin-bottom: 8px; }
+.fs-figma .ff-refresh:not(:empty) { margin-top: 14px; }
+.fs-figma .ff-refresh > button { display:block; margin-top:10px; }
+.fs-figma .ff-other { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.fs-figma a.btn[download] { color: var(--text); text-decoration: none; }
+.fs-figma .ff-other summary { cursor: pointer; color:var(--sub); }
+.fs-figma .ff-import-options { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.fs-figma .ff-import-options p { flex-basis:100%; margin:6px 0; }
+.fs-figma .ff-inbox label small { margin: 3px 0 0; font-size: 12px; }
+.fs-figma [hidden] { display:none; }
+.fs-figma .ff-file { overflow-wrap:anywhere; }
+.fs-figma .fs-menu { max-width: min(420px, 85vw); }
+.fs-figma .fs-menu-lab { overflow:hidden; text-overflow:ellipsis; }
+.fs-figma .ff-decision { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin:12px 0; overflow-wrap:anywhere }
+.fs-figma .ff-decision > :is(strong,small) { grid-column:1/-1; margin:0; }
+.fs-figma .ff-decision button { padding:10px; border:1px solid var(--line); color:inherit; background:var(--bg); border-radius:9px; font:inherit; text-align:left; cursor:pointer; overflow-wrap:anywhere }
+.fs-figma .ff-decision button b { display:block; margin-bottom:5px; font-size:12px }
+.fs-figma .ff-decision button[aria-pressed=true] { border-color:var(--accent,#2563eb); background:color-mix(in srgb,var(--accent,#2563eb) 9%, transparent) }
+.fs-figma .ff-newer { display:flex; align-items:center; gap:10px; padding:12px 0; }
+.fs-figma .ff-other .ff-row { margin-top:10px; justify-content:space-between }

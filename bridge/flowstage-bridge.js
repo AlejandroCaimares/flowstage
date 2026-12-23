@@ -287,7 +287,7 @@
     if (!elements.length && root !== document.body && (root.textContent.trim() || root.matches('canvas,svg,img'))) elements.push(root);
     elements.forEach(function (el) {
       var r = el.getBoundingClientRect(), css = getComputedStyle(el);
-      if (!r.width || !r.height || css.visibility === 'hidden' || css.display === 'none') return;
+      if (!r.width || !r.height || css.visibility === 'hidden' || css.display === 'none' || css.opacity === '0') return;
       left = Math.min(left, r.left); top = Math.min(top, r.top);
       right = Math.max(right, r.right, r.left + el.scrollWidth + el.clientLeft);
       bottom = Math.max(bottom, r.bottom, r.top + el.scrollHeight + el.clientTop);
@@ -689,6 +689,7 @@
   // code; the person sends the edits to their agent, which writes them into the code in whatever stack it uses.
   var edits = [];          // [{ id, selector, scope: 'all'|'screen', route, props: { 'css-prop': { to }, text: { to } } }]
   var editStyleEl = null;
+  var variantOriginals = new Map();
   var textOriginals = new Map(); // element -> { orig: its text before an edit, set: the text the edit put there }
   var editOn = false, selEl = null, selPath = null, hovEl = null, applied = 0, applying = false;
   /** Select an element (null clears). Its selector is kept, so a redraw that replaces it finds it again. */
@@ -724,13 +725,15 @@
     try {
       var list = editsHere(), css = '', n = 0;
       // Text: put back what an earlier edit changed (unless the app has written something new there since), then apply.
+      var previous = variantOriginals;
+      variantOriginals = new Map();
       var before = textOriginals;
       textOriginals = new Map();
       list.forEach(function (e) {
         var decl = [];
         Object.keys(e.props).forEach(function (k) {
           var v = e.props[k] && e.props[k].to;
-          if (k === 'text' || v == null || v === '') return;
+          if (k === 'text' || k === 'data-fs-variant' || v == null || v === '') return;
           decl.push(k + ':' + String(v).replace(/[{};]/g, '') + ' !important');
         });
         var hit = [];
@@ -738,6 +741,15 @@
         if (!hit.length) return;
         n += Object.keys(e.props).length; // counted like the host counts them: one per changed property
         if (decl.length) css += e.selector + '{' + decl.join(';') + '}\n';
+        var variant = e.props['data-fs-variant'];
+        if (variant && hit.length === 1 && variant.path === location.pathname + location.search + location.hash) {
+          var el = hit[0], current = el.getAttribute('data-fs-variant'), old = previous.get(el);
+          var original = old && current === old.set ? old.orig : current;
+          if (original && original === variant.from && variant.component === el.getAttribute('data-fs-component')) {
+            variantOriginals.set(el, { orig: original, set: variant.to });
+            if (current !== variant.to) el.setAttribute('data-fs-variant', variant.to);
+          }
+        }
         var t = e.props.text;
         if (t && t.to != null) hit.forEach(function (el) {
           if (!onlyText(el)) return;
@@ -746,6 +758,9 @@
           textOriginals.set(el, { orig: orig, set: t.to });
           if (el.textContent !== t.to) el.textContent = t.to;
         });
+      });
+      previous.forEach(function (w, el) {
+        if (!variantOriginals.has(el) && el.isConnected && el.getAttribute('data-fs-variant') === w.set) el.setAttribute('data-fs-variant', w.orig);
       });
       before.forEach(function (w, el) { if (!textOriginals.has(el) && el.isConnected && el.textContent === w.set) el.textContent = w.orig; });
       if (css) {
@@ -774,7 +789,7 @@
       if (applying) return;
       for (var i = 0; i < list.length; i++) { var t = list[i].target; if (t === editStyleEl || (t.parentNode && t.parentNode === editStyleEl)) continue; reapplySoon(); treeDirty(); return; }
     });
-    var watchDom = function () { mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style'] }); };
+    var watchDom = function () { mo.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'data-fs-variant'] }); };
     if (document.documentElement) watchDom(); else document.addEventListener('DOMContentLoaded', watchDom);
   }
   window.addEventListener('hashchange', reapplySoon);
@@ -1065,7 +1080,7 @@
     return null;
   }
   function layerName(el, kind) {
-    var fsName = el.getAttribute('data-fs');
+    var fsName = el.getAttribute('data-fs-name') || el.getAttribute('data-fs');
     var component = el.getAttribute('data-fs-component');
     if (component) return component + (fsName ? ' · ' + fsName : '');
     if (fsName) return fsName;
@@ -1316,6 +1331,46 @@
     function box(r, parent) {
       return { x: r.left - parent.left, y: r.top - parent.top, w: r.width, h: r.height };
     }
+    // Record authored sizing intent separately from the rendered rectangle.
+    // A computed width alone cannot distinguish a fluid column from a fixed one.
+    function geometry(el,cs,s,r) {
+      var display=cs.display, grid=display==='grid' || display==='inline-grid';
+      var flex=display==='flex' || display==='inline-flex';
+      var edges=['Top','Right','Bottom','Left'], px=function(v){return parseFloat(v)||0;};
+      var widths=edges.map(function(k){return px(cs['border'+k+'Width']);});
+      var padding=edges.map(function(k,i){return px(cs['padding'+k])+widths[i];});
+      var corners=['TopLeft','TopRight','BottomRight','BottomLeft'].map(function(k){
+        var v=cs['border'+k+'Radius'];
+        return Math.min(Math.min(r.width,r.height)/2,px(v)*(v.endsWith('%')?Math.min(r.width,r.height)/100:1));
+      });
+      var floating=/^(absolute|fixed)$/.test(cs.position);
+      var rules=floating?rulesFor(el):[];
+      function pin(a,b) {
+        var start=declaredOf(rules,a),end=declaredOf(rules,b);
+        return end && end!=='auto' ? (start && start!=='auto'?'STRETCH':'MAX'):'MIN';
+      }
+      var result={grow:+cs.flexGrow,align:cs.alignSelf,floating:floating,
+        anchorX:pin('left','right'),anchorY:pin('top','bottom'),
+        fluidX:/(%|vw)$/.test(s.declared.width || ''),fluidY:/(%|vh)$/.test(s.declared.height || ''),
+        block:!s.declared.width && /^(block|flex|grid|list-item)$/.test(display)};
+      if(flex || grid) {
+        var row=grid || cs.flexDirection==='row';
+        if(cs.direction==='ltr' && (grid || (cs.flexWrap==='nowrap' && (row || cs.flexDirection==='column')))) {
+          result.layout={mode:row?'HORIZONTAL':'VERTICAL',grid:grid,padding:padding,
+            gap:px(row?cs.columnGap:cs.rowGap),align:cs.alignItems,justify:cs.justifyContent};
+        }
+      }
+      if(widths.some(Boolean)) {
+        result.widths=widths;
+        result.stroke=cs['border'+edges[widths.findIndex(Boolean)]+'Color'];
+      }
+      if(corners.some(Boolean))result.corners=corners;
+      if(cs.boxShadow!=='none')result.shadow=cs.boxShadow;
+      if(cs.backgroundImage.startsWith('linear-gradient('))result.gradient=cs.backgroundImage;
+      if(cs.overflowY==='auto' || cs.overflowY==='scroll')result.scrollY=el.scrollHeight>el.clientHeight+1;
+      if(cs.overflowX==='auto' || cs.overflowX==='scroll')result.scrollX=el.scrollWidth>el.clientWidth+1;
+      return result;
+    }
     function visit(el, parent, depth) {
       if (el.matches('script,style,noscript,link,template,iframe,[data-fs-private]')) return;
       var r = el.getBoundingClientRect(), cs = getComputedStyle(el);
@@ -1323,11 +1378,15 @@
       if (++count > 3000 || depth > 60) throw new Error('Screen exceeds the Figma layer limit.');
       var s = snapshot(el), name = el.getAttribute('data-fs-component');
       Object.assign(live, s.variables);
-      var n = { name: name || s.target || el.getAttribute('aria-label') || el.classList[0] || el.localName,
+      var n = { name: el.getAttribute('data-fs-name') || name || s.target || el.getAttribute('aria-label') || el.classList[0] || el.localName,
         component: name, target: s.target, selector: s.selector, label: s.label, route: s.route, path: s.path,
+        spec: el.hasAttribute('data-fs-spec'), disabled: s.disabled,
+        variant: el.getAttribute('data-fs-variant'), swapProp: el.getAttribute('data-fs-swap-prop'), visibleProp: el.getAttribute('data-fs-visible-prop'),
         rect: s.rect, box: box(r, parent), tokens: s.tokens, fill: cs.backgroundColor, opacity: +cs.opacity,
         radius: parseFloat(cs.borderTopLeftRadius) || 0, stroke: cs.borderTopColor, weight: parseFloat(cs.borderTopWidth),
         clip: /hidden|clip|scroll|auto/.test(cs.overflow), children: [] };
+      n.geometry=geometry(el,cs,s,r);
+      if(n.geometry.corners)n.radius=n.geometry.corners[0];
       if (el.localName === 'svg') {
         var clone = el.cloneNode(true);
         clone.querySelectorAll('script,foreignObject,image,use').forEach(function (child) { child.remove(); });
@@ -1352,7 +1411,9 @@
         if (!text || !bounds.width) return;
         n.children.push({ name: text.slice(0, 48), text: text, box: box(bounds, r), fill: cs.color,
           size: parseFloat(cs.fontSize), bold: +cs.fontWeight, line: parseFloat(cs.lineHeight) || bounds.height,
-          tokens: s.tokens, editable: s.text != null });
+          family:cs.fontFamily, italic:cs.fontStyle==='italic', spacing:parseFloat(cs.letterSpacing)||0,
+          align:cs.textAlign, transform:cs.textTransform, decoration:cs.textDecorationLine,
+          tokens: s.tokens, editable: s.text != null, textProp: el.getAttribute('data-fs-text-prop') });
       }
       if (el.localName === 'input' && el.type !== 'password') {
         var inset = parseFloat(cs.paddingLeft) || 0;
@@ -1364,8 +1425,17 @@
           if (layer) n.children.push(layer);
         } else if (child.nodeType === 3 && child.textContent.trim() && el.localName !== 'textarea') {
           var range = document.createRange();
-          range.selectNodeContents(child);
-          addText(child.textContent.trim().replace(/\s+/g, ' '), range.getBoundingClientRect());
+          var content=child.textContent, trimmed=content.trim();
+          var start=content.indexOf(trimmed);
+          range.setStart(child,start);
+          range.setEnd(child,start+trimmed.length);
+          var bounds=range.getBoundingClientRect();
+          addText(trimmed.replace(/\s+/g, ' '), bounds);
+          // An inline element owns the next run. Keep the measured word space
+          // clear even when Figma substitutes a wider typeface.
+          if(bounds.width && child.nextSibling && child.nextSibling.nodeType===1 &&
+            cs.direction==='ltr' && getComputedStyle(child.nextSibling).display==='inline' &&
+            range.getClientRects().length===1) n.children[n.children.length-1].inlineEnd=true;
         }
       }
       return n;

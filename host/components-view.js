@@ -121,7 +121,7 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
   function rememberSize(card,size) {
     card.measured=true;
     card.measurePicture=false;
-    ctx.prefs.componentSizes[card.screen.id]={size,hash:card.screen.builtHash};
+    ctx.prefs.componentSizes[card.screen.id]={size,hash:card.screen.builtHash,v:2};
     ctx.savePrefs();
   }
   async function measureCard(card) {
@@ -198,7 +198,7 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
 
   function cardOf(screen) {
     const saved=ctx.prefs.componentSizes[screen.id];
-    const cached=Array.isArray(saved) ? saved : saved?.hash===screen.builtHash ? saved?.size : undefined;
+    const cached=saved?.v===2 && saved?.hash===screen.builtHash ? saved.size : undefined;
     const d = fit() ? componentDevice(screen.entry?.size || cached) : {...COMPONENT_DEVICE};
     const f = createFrame({ device: d, theme: ctx.prefs.theme, chrome: false, defer: true, readyTimeout: ctx.manifest.app?.readyTimeout,
       onEvent(_, msg) {

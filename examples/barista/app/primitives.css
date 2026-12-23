@@ -45,5 +45,5 @@
 .pr-stage [role=tabpanel] { font-size:12px; margin-top:6px; }
 .brew-block { gap:12px; }
 .brew-block :is(.seg,.track,.lines) { width:min(100%,320px); margin:0; }
-.brew-block .primary.sm { width:min(100%,320px); }
+.brew-block .primary[data-fs-variant^="Size=Compact,"] { width:min(100%,320px); }
 .pr-stage .empty { margin:0; padding:0; } .pr-symbol { font-size:22px; color:var(--sub); }

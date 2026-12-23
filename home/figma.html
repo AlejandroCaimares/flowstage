@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>New from Figma · Flowstage</title>
+<link rel="icon" href="flowstage.svg">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light dark;--line:light-dark(#dedee4,#43434a);--sub:light-dark(#636370,#b6b6c0)}
+body{margin:0;background:light-dark(#f6f6f8,#1c1c21);color:light-dark(#18181c,#f5f5fa);font:14px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}
+main{width:min(460px,94vw);padding:28px;background:light-dark(white,#26262c);border:1px solid var(--line);border-radius:20px;box-shadow:0 6px 22px #15153909}
+header,div{display:flex;align-items:center;gap:8px}header{font-size:16px;font-weight:650}
+h1{font-size:24px;letter-spacing:-.6px;margin:22px 0 4px}
+p{color:var(--sub);margin:5px 0;overflow-wrap:anywhere}label{display:block;font-weight:550;margin:16px 0 6px}
+button,input{border:1px solid var(--line);border-radius:9px;font:inherit;padding:9px 12px;background:transparent;color:inherit;min-width:0}
+input{width:100%}button{cursor:pointer;font-weight:550}button:disabled{opacity:.55;cursor:default}
+button[type=submit]{width:100%;background:#2563eb;color:white;border:none;margin-top:22px;padding:11px}
+#status:not(:empty){margin-top:14px}a{color:inherit}
+</style>
+<main>
+<header><img src="flowstage.svg" width="28" alt="">Flowstage</header>
+<h1>New project from Figma</h1>
+<form hidden>
+<p id="summary"></p>
+<label for="name">Project name</label><input id="name" required maxlength="120">
+<label for="parent">Save inside</label>
+<div><input id="parent" list="locations" required placeholder="Flowstage projects folder"><button type="button" id="pick">Browse</button></div>
+<datalist id="locations"></datalist>
+<p id="mode"></p>
+<button type="submit">Create and open project</button>
+</form>
+<p role="status" id="status">Waiting for the Figma plugin…</p>
+<a href="/" hidden>Open Projects</a>
+</main>
+<script type="module" src="figma-start.js"></script>
+</html>

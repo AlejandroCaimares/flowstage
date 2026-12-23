@@ -1,3 +1,5 @@
+import { editableSession } from './figma-update.mjs';
+import { figmaPackage } from './figma-package.mjs';
 import { attachFigmaLink } from './figma-link.mjs';
 import http from 'node:http';
 import { gzip } from 'node:zlib';
@@ -205,6 +207,7 @@ async function dev(args) {
     noApp: args['no-app'], shellFree: !!project?.remote, onBuildChange: () => broadcast('app'), log: (message) => console.log(c.dim('  ' + message)) });
   process.on('exit', components.close);
   // Figma (C6): the token stays in this process; only file keys, cached data and local picture paths leave it.
+  const editable=editableSession(dir);
   const figma = createFigma({ dir, getManifest: () => manifest, log: (message) => console.log(c.dim('  ' + message)) });
   process.on('exit', figma.close);
   const mcp = createMcp({ dir, getManifest: () => manifest });
@@ -393,9 +396,22 @@ async function dev(args) {
         try { const o = new URL(req.headers.origin).host; same = o === req.headers.host || o === String(req.headers['x-forwarded-host'] || '').split(',')[0].trim(); } catch {} // a tunnel may forward its public host
         if (!same) { res.writeHead(403, { 'Content-Type': 'text/plain' }); return res.end('Cross-site request refused.'); }
       }
+      if (p === '/__fs/figma/plugin.zip' && req.method === 'GET') {
+        if (!isLocalWorkspaceRequest(req, local)) return json(403, { error: 'Local workspace only.' });
+        const archive = await figmaPackage();
+        res.writeHead(200, { 'Content-Type':'application/zip', 'Cache-Control':'no-store',
+          'Content-Disposition':'attachment; filename="Flowstage-Figma.zip"', 'Content-Length':archive.length });
+        return res.end(archive);
+      }
       if (p === '/__fs/link' && req.method === 'POST') {
         if (!isLocalWorkspaceRequest(req, local)) return json(403, { error: 'Local workspace only.' });
-        return json(200, issueLink());
+        const saved = JSON.parse((await readBody(req, 1024)) || '{}');
+        if (saved?.fromHome && homePair) {
+          const key=homePair;
+          homePair=null;
+          return json(200,issueLink({project:linkId,key}));
+        }
+        return json(200, issueLink(saved || {}));
       }
       if (p === '/__fs/code' || p === '/__fs/code/match') {
         res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -949,6 +965,19 @@ async function dev(args) {
           }
         } catch (e) { return json(500, { error: e.message }); }
       }
+      if (req.method === 'POST' && p === '/__fs/figma/editable') {
+        if (!local) return json(403, { error: 'Only this computer can update editable screens.' });
+        try {
+          req.setEncoding('utf8');
+          const body=JSON.parse(await readBody(req,129*1024*1024));
+          const result=editable(body);
+          if(result.structure || result.restored) {
+            manifest=await readManifest(dir);
+            result.screens=manifest.screens;
+          }
+          return json(200,result);
+        } catch(error) { return json(400,{error:error.message}); }
+      }
       // Figma: set the file from a link, so the empty Tokens page can connect without editing flowstage.json.
       if (req.method === 'POST' && p === '/__fs/figma/connect') {
         if (!local) return json(403, { error: 'Only this computer can connect Figma.' });
@@ -1414,8 +1443,12 @@ async function dev(args) {
     }
   };
   const server = http.createServer(handle);
+  let homePair=process.env.FLOWSTAGE_FIGMA_PAIR;
+  delete process.env.FLOWSTAGE_FIGMA_PAIR;
+  if (homePair) setTimeout(()=>{homePair=null;},90000).unref();
+  const linkId=crypto.createHash('sha256').update(dir).digest('hex').slice(0,20);
   const issueLink = attachFigmaLink(server, {
-    id: crypto.createHash('sha256').update(dir).digest('hex').slice(0, 20),
+    id: linkId,
     name: manifest.name || path.basename(dir),
   });
   setInterval(() => broadcast('ping'), 25000).unref();

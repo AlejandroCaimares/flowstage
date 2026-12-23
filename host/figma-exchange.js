@@ -1,7 +1,11 @@
+import { validFigmaStyle, figmaStyleValue, variantDraft } from './figma-styles.js';
+import { COMPONENT_DEVICE, componentUrl, galleryStories } from './components-core.js';
+import { transfer } from './figma-wire.js';
+import { menu, closeMenu } from './menu.js';
 import { saveReferenceProject } from './figma-project.js';
 import { h, copyText } from './util.js';
 import { createFrame } from './frame.js';
-import { matchLive, parseColor, checkTokenEdit } from './tokens-core.js';
+import { matchLive, parseColor, applyTokenEdits, checkTokenEdit } from './tokens-core.js';
 import { uploadImage } from './annotation-ui.js';
 import { newId } from './comments-core.js';
 
@@ -12,26 +16,59 @@ const get = async path => {
   return r.json();
 };
 
-async function measure(ctx, screen) {
-  const device = ctx.device(screen.device);
+async function measure(ctx, screen, story) {
+  const device = story ? COMPONENT_DEVICE : ctx.device(screen.device);
   const f = createFrame({ device, theme: ctx.prefs.theme, chrome: false, interactive: false, defer: false, readyTimeout: 4000 });
   const box = h('div', { style: 'position:fixed;left:-20000px;top:0;pointer-events:none' }, f.el);
   document.body.append(box);
   try {
     const { path, tweaks, variant } = screen;
     const env = ctx.env(device, { frozen: true, tweaks: { ...ctx.prefs.tweaks, ...tweaks }, variant: variant ?? null });
-    if (!await f.load(ctx.url(path, device, tweaks, variant), env)) throw Error('App bridge unavailable');
+    if (story) env.catalogPreview=true;
+    const url=story ? componentUrl(story,null,p=>ctx.url(p,device),screen.props) : ctx.url(path,device,tweaks,variant);
+    if (!await f.load(url, env)) throw Error('App bridge unavailable');
     await ctx.design.sendPreview(f);
     await wait(250);
     return await f.rpc('figmaSnapshot', {}, 12000);
   } finally { f.destroy(); box.remove(); }
 }
 
-export async function collectProject(ctx, project, screens, report) {
+// Capture the real gallery states for components present in this export.
+function annotate(node, config, used, option) {
+  if (node.component) {
+    const name=node.component, set=config.sets?.[name];
+    used.add(name);
+    const axes={};
+    for (const part of (node.variant || '').split(',')) {
+      const [key,value]=part.split('=').map(v=>v.trim());
+      if (key && value && key!=='__proto__') axes[key]=value;
+    }
+    if (set) {
+      const axis=set.labels?.[set.axis] || set.axis;
+      const disabled=node.disabled && set.options.find(v=>String(v).toLowerCase()==='disabled');
+      axes[axis]=option ?? axes[axis] ?? (disabled || config.props?.[name]?.[set.axis] || set.options[0]);
+    } else if(node.disabled) axes.State='Disabled';
+    node.axes=axes;
+  }
+  for(const child of node.children || [])annotate(child,config,used);
+}
+function specimen(n,name){
+  if(n.spec || n.component===name)return n;
+  for(const child of n.children || []) {
+    const hit=specimen(child,name);
+    if(hit)return hit;
+  }
+}
+export async function collectProject(ctx, project, screens, report, includeGallery=false) {
   const model = await get('tokens');
+  const drafts = (await get('token-edits')).edits || [];
+  const tokens = applyTokenEdits(model.tokens || [], drafts).filter(t=>t.edit!=='delete');
   const pages = ctx.board.value()?.pages || [];
-  const data = { type: 'project', project, screens: [], tokens: model.tokens || [], modes: model.modes || [],
+  const data = { type: 'project', project, screens: [], tokens, modes: model.modes || [],
     theme: ctx.prefs.theme, warnings: [], bindings: {} };
+  const config=ctx.manifest.components || {}, used=new Set();
+  data.gallery=[];
+  data.library={};
   const live = {};
   for (const s of screens) {
     report('Reading ' + (s.title || s.id) + ' · ' + (data.screens.length + 1) + '/' + screens.length);
@@ -39,17 +76,43 @@ export async function collectProject(ctx, project, screens, report) {
       const shot = await measure(ctx, s);
       Object.assign(live, shot.live);
       delete shot.live;
+      annotate(shot.tree,config,used);
       const pos = pages.flatMap(p => p.items).find(i => i.screen === s.id);
       data.screens.push({ id: s.id, title: s.title || s.id, links: s.links || [], x: pos?.x, y: pos?.y, ...shot });
       data.warnings.push(...shot.warnings);
     } catch (e) { data.warnings.push(s.id + ' · ' + e.message); }
   }
   if (!data.screens.length) throw Error(data.warnings.join(' · ') || 'No screens available');
+  for(const name of used) if(Object.hasOwn(ctx.manifest.figma?.library || {},name)) data.library[name]=ctx.manifest.figma.library[name];
+  if (includeGallery && config.gallery && config.sets) {
+    const stories=galleryStories({...config,names:[...used].filter(name=>Object.hasOwn(config.sets,name))});
+    for(const story of stories) {
+      const name=story.title,set=config.sets[name];
+      for(const option of set.options) {
+        report('Reading '+name+' · '+option);
+        try {
+          const shot=await measure(ctx,{props:{...story.args,[set.axis]:option}},story);
+          const root=specimen(shot.tree,name);
+          if(!root) throw Error('Mark the preview with data-fs-spec.');
+          root.name=root.component=name;
+          root.target=null;
+          root.box.x=root.box.y=0;
+          annotate(root,config,new Set(),option);
+          data.gallery.push(root);
+          for(const [key,value] of Object.entries(shot.live))if(!Object.hasOwn(live,key))live[key]=value;
+        } catch(e) { data.warnings.push(name+' · '+option+' · '+e.message); }
+      }
+    }
+  }
   const matches = matchLive({ tokens: new Map(data.tokens.map(t => [t.path, t])) },
     Object.fromEntries(Object.entries(live).map(([k,v]) => [k, { [data.theme]: v }])), { prefix: model.cssPrefix });
   for (const m of matches.matched) if (m.by === 'name') data.bindings[m.name] = m.path;
   // Keep the active render (including brand overrides) separate from authored modes.
   data.active = Object.fromEntries(Object.entries(data.bindings).map(([key,path]) => [path, live[key]]));
+  for (const t of tokens) {
+    const draft = t.pending?.to;
+    if (draft) data.active[t.path] = draft.modes?.[data.theme] ?? draft.value ?? data.active[t.path];
+  }
   for (const t of data.tokens) if (t.type === 'color') {
     t.colors = Object.fromEntries(Object.entries({ ...t.modes, Rendered: data.active[t.path] || t.modes?.[data.theme] || t.value })
       .map(([k,v]) => [k, parseColor(v)]));
@@ -75,23 +138,32 @@ async function review(ctx, changes) {
       if (!t || typeof c.to !== 'string' || !(/^-?\d+(\.\d+)?(px)?$/.test(c.to) || parseColor(c.to))) continue;
       const value = c.mode ? t.modes?.[c.mode] : t.value;
       if (value == null || String(value) === c.to) continue;
-      const conflict = String(value) !== String(c.from) || pending.some(e => e.path === t.path);
+      const expected = c.resolveFrom ?? c.from;
+      const matches = String(value) === String(expected) || (t.type === 'color' && parseColor(value) &&
+        JSON.stringify(parseColor(value)) === JSON.stringify(parseColor(expected)));
+      const conflict = !!c.conflict || !matches || pending.some(e => e.path === t.path);
       const to = c.mode ? { modes: { [c.mode]: c.to } } : { value: typeof value === 'number' ? Number(c.to) : c.to };
-      results.push({ title: t.path + (c.mode ? ' · ' + c.mode : ''), from: value, to: c.to, conflict,
+      results.push({ title: t.path + (c.mode ? ' · ' + c.mode : ''), from: value, to: c.to, conflict, resolved: c.resolveFrom != null,
         token: { op: 'update', path: t.path, from: t, to } });
       continue;
     }
     const screen = ctx.manifest.screens.find(s => s.id === c.screen);
-    if (!screen || !['border-radius', 'text', 'background-color', 'color'].includes(c.prop) || typeof c.to !== 'string') continue;
-    if (c.prop === 'border-radius' ? !/^\d+(\.\d+)?px$/.test(c.to) : c.prop !== 'text' && !parseColor(c.to)) continue;
+    const variant = c.prop === 'data-fs-variant';
+    if (!screen || (!variant && !validFigmaStyle(c.prop,c.to))) continue;
     if (!captures.has(screen.id)) captures.set(screen.id, await measure(ctx, screen));
     const n = findLayer(captures.get(screen.id).tree, c.selector);
-    const txt = n?.children?.find(x => x.editable);
-    const value = n && ({ 'border-radius': n.radius + 'px', text: txt?.text, color: txt?.fill, 'background-color': n.fill })[c.prop];
+    if (variant) {
+      const draft = variantDraft(n,c);
+      if (draft) results.push({ ...draft, title: screen.title + ' / ' + n.component + ' · variant',
+        resolved: c.resolveFrom != null, conflict: draft.conflict || n.target !== c.target,
+        layer:n, screen, prop:c.prop });
+      continue;
+    }
+    const value = figmaStyleValue(n,c.prop);
     const equal = (a,b) => c.prop.includes('color') ? JSON.stringify(parseColor(a)) === JSON.stringify(parseColor(b)) : a === b;
     if (value != null && equal(value, c.to)) continue;
     results.push({ title: screen.title + ' / ' + (n?.name || 'Missing layer') + ' · ' + c.prop,
-      from: value, to: c.to, conflict: value == null || !equal(value, c.from) || n.target !== c.target,
+      from: value, to: c.to, resolved: c.resolveFrom != null, conflict: !!c.conflict || value == null || !equal(value, c.resolveFrom ?? c.from) || n.target !== c.target,
       layer: n, screen, prop: c.prop });
   }
   return results;
@@ -141,101 +213,337 @@ async function addPage(ctx, frames, name) {
   return page;
 }
 
-export async function openFigma(ctx) {
+export async function openFigma(ctx,fromHome=false) {
   const dialog = h('dialog', { class: 'fs-figma', onkeydown: e => e.stopPropagation() });
   const status = h('span', { class: 'ff-status' }, 'Connecting…');
   const info = h('div', { class: 'ff-info', role: 'status' });
-  const inbox = h('div');
+  const inbox = h('div',{class:'ff-inbox'});
   const button = (title, action, primary = false) => h('button', { class: 'btn' + (primary ? ' primary' : ''), onclick: async e => {
     const btn = e.currentTarget;
     btn.disabled = true;
     try { await action(btn); } catch (err) { info.textContent = err.message; }
-    finally { btn.disabled = btn === send && !connected; }
+    finally { btn.disabled = btn === send && !linked; }
   } }, title);
-  const screens = ctx.manifest.screens || [];
-  const scope = h('select', { 'aria-label': 'Screens to send' }, h('option', { value: '' }, 'All screens · ' + screens.length),
-    screens.map(s => h('option', { value: s.id }, s.title || s.id)));
-  const code = h('input', { readonly: true, 'aria-label': 'Figma pairing code', onclick: e => e.target.select() });
-  let socket, project, connected = false;
-  const send = button('Send to Figma', async () => {
-    const packet = await collectProject(ctx, project, screens.filter(s => !scope.value || scope.value === s.id), msg => {
-      if (!dialog.open || socket.readyState !== 1 || !connected) throw Error('Disconnected');
-      info.textContent = msg;
-    });
-    const data = JSON.stringify(packet);
-    if (new Blob([data]).size > 32 * 1024 * 1024) throw Error('Over 32 MB. Send a smaller selection.');
-    if (!connected || socket.readyState !== 1 || !dialog.open) throw Error('Disconnected');
-    socket.send(data);
-    info.textContent = packet.screens.length + (packet.screens.length === 1 ? ' screen sent for review. ' : ' screens sent for review. ') + packet.warnings.join(' ');
-  }, true);
+  let screens = ctx.manifest.screens || [];
+  let selected = '', socket, wire, project, timer, linked = false, sending = false;
+  const keyName = 'flowstage:figma:' + location.port;
+  const code = h('input', { readonly:true, 'aria-label':'Figma pairing code', onclick:e=>e.target.select() });
+  const scopeSlot = h('div', {class:'ff-scope'});
+  function chooseScreen(id) {
+    selected = id;
+    scopeSlot.replaceChildren(menu({
+      items: [{value:'',label:'All screens · '+screens.length},...screens.map(s=>({value:s.id,label:s.title||s.id}))],
+      value:id,title:'Screens to send',onPick:chooseScreen,
+    }));
+  }
+  chooseScreen('');
+  const responsive=h('input',{type:'checkbox',checked:true});
+  const gallery = h('input', { type:'checkbox' });
+  const auto = h('input', { type:'checkbox' });
+  const send = button('Send to Figma', async () => preview(false), true);
+  async function preview(automatic) {
+    if (!linked || sending || !dialog.open) return;
+    sending = send.disabled = true;
+    const active = wire;
+    try {
+      const packet = await collectProject(ctx,project,screens.filter(s=>!selected || selected===s.id),msg=>{
+        if (!dialog.open || wire!==active || !linked) throw Error('Disconnected');
+        info.textContent = msg;
+      },gallery.checked && !automatic);
+      if (!linked || !dialog.open || active !== wire || (automatic && !auto.checked)) return;
+      const complete=!automatic && !selected && packet.screens.length===ctx.manifest.screens.length &&
+        ctx.manifest.screens.every(s=>packet.screens.some(item=>item.id===s.id));
+      await active.send({...packet,automatic,complete,responsive:responsive.checked});
+      if (active !== wire) return;
+      info.textContent = packet.screens.length + (packet.screens.length === 1 ? ' screen sent for review. ' : ' screens sent for review. ') + packet.warnings.join(' ');
+    } catch(error) {
+      if(active===wire)throw error;
+    } finally { sending = false; send.disabled = !linked; }
+  }
+  const watch = () => {
+    clearInterval(timer);
+    if (auto.checked) timer = setInterval(async () => {
+      if (inbox.childElementCount || document.hidden) return;
+      try { await preview(true); } catch(e) { info.textContent=e.message; }
+    },20000);
+  };
+  const saveWatched=h('input',{type:'checkbox'});
+  const saveLabel=h('label',{hidden:true},saveWatched,'Auto-save watched text and style changes');
+  let watchedId;
+  function resetWatch() {
+    watchedId=null;
+    saveWatched.checked=false;
+    saveLabel.hidden=true;
+  }
+  auto.onchange=()=>{if(auto.checked)saveWatched.checked=false;watch();};
+  saveWatched.onchange=()=>{if(saveWatched.checked){auto.checked=false;watch();}};
   send.disabled = true;
-  const pairing = h('div', null, h('p', null, 'Open the Flowstage plugin in the destination file. Paste this code to pair while this window stays open.'),
-    h('div', { class: 'ff-row' }, code, button('Copy code', async () => {
-      info.textContent = await copyText(code.value) ? 'Code copied' : 'Select the code and copy it manually.';
+  const history=h('details',{class:'ff-other',hidden:true});
+  async function editableRequest(body) {
+    const response=await fetch('__fs/figma/editable',{method:'POST',body:JSON.stringify(body)});
+    const result=await response.json();
+    if(!response.ok) throw Error(result.error || 'Unable to compare screens.');
+    return result;
+  }
+  function updateScope(result) {
+    if(!result.screens)return;
+    screens=result.screens;
+    chooseScreen(screens.some(s=>s.id===selected)?selected:'');
+  }
+  let importSource;
+  async function inventory() {
+    if(!importSource || !linked || ctx.manifest.app?.serve!=='app')return;
+    const active=wire;
+    const result=await editableRequest({inventory:true,sourceId:importSource,frames:[]});
+    if(result.ids && linked && active===wire)await active.send({type:'inventory',project:project.id,ids:result.ids});
+  }
+  function displayHistory(entries=[]) {
+    history.hidden=!entries.length;
+    history.replaceChildren(h('summary',null,'Recent screen updates · '+entries.length));
+    for(const entry of entries) {
+      const row=h('div',{class:'ff-row'},h('span',null,entry.count+(entry.count===1?' screen':' screens')+' · '+new Date(entry.at).toLocaleTimeString()));
+      if(entry===entries[0])row.append(button('Undo latest',async()=>{
+        const result=await editableRequest({undo:entry.id});
+        saveWatched.checked=false;
+        updateScope(result);
+        displayHistory(result.history);
+        inventory().catch(()=>{});
+        ctx.view?.reload?.();
+        inbox.replaceChildren(button('Reload workspace',async()=>location.reload()));
+        info.textContent='Restored the previous screen data.';
+      }));
+      history.append(row);
+    }
+  }
+  if(ctx.manifest.app?.serve==='app')editableRequest({history:true}).then(r=>displayHistory(r.history)).catch(()=>{});
+  const pairing = h('div', null, h('p', null, 'Open Flowstage in the destination Figma file. Paste this code or reconnect a remembered file.'),
+    h('div', {class:'ff-row'},code,button('Copy code',async()=>{
+      info.textContent = await copyText(code.value) ? 'Code copied' : 'Select and copy the code manually.';
     })));
-  dialog.append(h('div', { class: 'ff-row' }, h('strong', null, 'Figma'), status,
-    h('button', { class: 'btn', 'aria-label': 'Close', onclick: () => dialog.close() }, '×')),
-    h('h2', null, ctx.manifest.name), pairing, h('div', { class: 'ff-row' }, scope, send),
-    h('p', null, 'Includes editable layers, mapped components, tokens and screen links. Each send creates a separate version.'),
-    inbox, info);
+  pairing.append(h('details',{class:'ff-other'},
+    h('summary',null,'Install or update the plugin'),
+    h('p',null,'Unzip the download into a permanent folder. In Figma Desktop, choose Plugins → Development → Import plugin from manifest… and select manifest.json.'),
+    h('a',{class:'btn',href:'__fs/figma/plugin.zip',download:'Flowstage-Figma.zip'},'Download Figma plugin')));
+  const file = h('p', {class:'ff-file'});
+  const controls = h('div',{hidden:true}, file,h('div',{class:'ff-row'},scopeSlot,send),
+    h('label',null,responsive,'Use Auto Layout on new screens and versions'),
+    ctx.manifest.components?.gallery && ctx.manifest.components?.sets ? h('label',null,gallery,'Include gallery states for new components') : null,
+    h('label',null,auto,'Refresh the preview every 20 seconds'),
+    saveLabel,
+    h('p',null,'Review updates in Figma. Automatic updates require permission in the plugin too.'));
+  const reset = button('Forget pairing',async()=>{
+    localStorage.removeItem(keyName);
+    if (linked) await wire.send({type:'forgot',project:project.id});
+    dialog.close();
+    await openFigma(ctx);
+  });
+  reset.hidden = true;
+  dialog.append(h('div', {class:'ff-row'},h('strong',null,'Figma'),status,
+    h('button',{class:'btn icon ghost','aria-label':'Close',onclick:()=>dialog.close()},'×')),
+    h('h2',null,ctx.manifest.name),pairing,controls,inbox,history,info,reset);
   document.body.append(dialog);
-  dialog.onclose = () => { socket?.close(); dialog.remove(); };
+  dialog.onclose = () => { clearInterval(timer); if (scopeSlot.querySelector('[aria-expanded=true]')) closeMenu(); wire?.cancel(); socket?.close(); dialog.remove(); };
   dialog.showModal();
   try {
-    const res = await fetch('__fs/link', { method: 'POST' });
+    const saved = localStorage.getItem(keyName);
+    const res = await fetch('__fs/link',{method:'POST',body:fromHome ? JSON.stringify({fromHome}) : saved || '{}'});
     const link = await res.json();
     if (!res.ok) throw Error(link.error);
     if (!dialog.open) return;
     project = link.project;
+    reset.hidden = !link.resumed;
     if (!/^44[0-9]{2}$/.test(location.port)) throw Error('Use a local port from 4400 through 4499 with the development plugin.');
     code.value = 'fs-' + location.port + '-' + link.key;
-    socket = new WebSocket(new URL('__fs/link/host/' + link.key, location.href).href.replace(/^http:/, 'ws:'));
-    socket.onclose = () => { connected = false; status.textContent = 'Disconnected'; send.disabled = true; };
-    socket.onmessage = async e => {
+    socket = new WebSocket(new URL('__fs/link/host/'+link.key+'/bound',location.href).href.replace(/^http:/,'ws:'));
+    const channel = id => transfer(socket,(verb,i,n)=>{ info.textContent=verb+' · '+i+'/'+n; },id);
+    wire = channel();
+    socket.onclose = () => {
+      receive({type:'link',connected:false});
+      status.textContent='Disconnected';
+      pairing.hidden=true;
+      info.replaceChildren(h('p',null,'Connection closed. If Flowstage was updated, restart the local server.'),
+        button('Reconnect',async()=>{ dialog.close(); await openFigma(ctx); }));
+    };
+    socket.onmessage = e => {
+      try { receive(wire.receive(e.data)); } catch(error) { info.textContent=error.message; }
+    };
+    let reviewNumber=0;
+    async function receive(m) {
       try {
-        const m = JSON.parse(e.data);
+        if (!m) return;
         if (m.type === 'link') {
-          connected = m.connected;
-          status.textContent = m.connected ? 'Connected' : 'Waiting for Figma';
-          status.classList.toggle('paired', m.connected);
-          pairing.hidden = m.connected;
-          send.disabled = !m.connected;
-          if (!m.connected) { inbox.replaceChildren(); info.textContent = ''; }
+          ++reviewNumber;
+          wire.cancel();
+          wire = channel(m.channel);
+          importSource=null;
+          linked = m.connected && /^[a-f0-9]{16}$/.test(m.channel);
+          status.textContent = linked ? 'Connected' : link.resumed ? 'Ready to reconnect' : 'Waiting for Figma';
+          status.classList.toggle('paired',linked);
+          controls.hidden = !linked;
+          pairing.hidden = linked;
+          send.disabled = !linked || sending;
+          if (!linked) { resetWatch();clearInterval(timer); auto.checked=false; inbox.replaceChildren(); info.textContent=''; file.textContent=''; }
+        } else if (!linked || !dialog.open) return;
+        else if (m.type === 'identity' && m.project === project.id) {
+          importSource=m.sourceId;
+          inventory().catch(()=>{});
+          file.textContent = [m.file,m.page].filter(Boolean).join(' / ');
+          if (m.remember) {
+            localStorage.setItem(keyName,JSON.stringify({project:project.id,key:link.key}));
+            reset.hidden = false;
+          }
+        } else if (m.type === 'forget' && m.project === project.id) {
+          localStorage.removeItem(keyName);
+          dialog.close();
+        } else if (m.type==='watchStopped' && m.project===project.id) {
+          resetWatch();
         } else if (m.type === 'result') info.textContent = m.message;
         else if (m.type === 'review' && m.project === project.id) {
+          if(m.watchId && m.watchId!==watchedId) {
+            resetWatch();
+            watchedId=m.watchId;
+          }
+          if(m.watchId && inbox.querySelector('input, .ff-decision')) {
+
+            const old=inbox.querySelector('.ff-newer');
+            old?.remove();
+            const newer=h('div',{class:'ff-newer'},h('strong',null,'Newer Figma changes available'),
+              button('Review latest',async()=>{
+                inbox.replaceChildren();
+                await receive(m);
+              }));
+            inbox.prepend(newer);
+            inbox.querySelectorAll('.ff-refresh button').forEach(b=>b.disabled=true);
+            info.textContent='Review the latest changes before applying.';
+            return;
+          }
+          const number=++reviewNumber, active=wire;
+          const current=()=>linked && active===wire && dialog.open && number===reviewNumber;
           info.textContent = 'Comparing with current project…';
           const rows = await review(ctx, m.changes);
           const frames = m.frames || [];
-          inbox.replaceChildren(h('h3', null, m.name + ' · ' + rows.length + (rows.length === 1 ? ' change' : ' changes')));
+          if (!current()) return;
+          if(!m.watchId)await active.send({type:'reviewed',project:project.id,count:rows.length,conflicts:rows.filter(r=>r.conflict).length});
+          if (!current()) return;
+          const count = frames.length ? frames.length + (frames.length===1?' reference':' references') :
+            rows.length + (rows.length===1?' change':' changes');
+          inbox.replaceChildren(h('div',{class:'ff-row'},h('strong',null,m.name + ' · ' + count),
+            button('Dismiss',async()=>{ inbox.replaceChildren(); info.textContent=''; })));
           for (const row of rows) {
-            row.pick = h('input', { type: 'checkbox', checked: !row.conflict, disabled: row.conflict });
+            row.pick = h('input', { type: 'checkbox', checked: !row.conflict && !row.resolved, disabled: row.conflict });
             inbox.append(h('label', null, row.pick, h('span', null, row.title, h('small', null,
-              (row.conflict ? 'Conflict · ' : '') + (row.from ?? 'Missing') + ' → ' + row.to))));
+              (row.conflict ? 'Conflict · ' : row.resolved ? 'Replace current value · ' : '') + (row.from ?? 'Missing') + ' → ' + row.to))));
           }
-          if (rows.some(r => !r.conflict)) inbox.append(button('Save selected drafts', async btn => {
+          if (rows.some(r => !r.conflict)) inbox.append(button('Save selected drafts', async () => {
             const selected = rows.filter(r => r.pick.checked && !r.conflict);
             if (!selected.length) throw Error('Select a change first.');
             const summary = r => [r.title, r.from, r.to, r.conflict, r.layer?.selector, r.screen?.id];
             const fresh = await review(ctx, m.changes);
+            if (!current()) return;
             if (JSON.stringify(fresh.map(summary)) !== JSON.stringify(rows.map(summary))) throw Error('Project changed. Send again to review.');
             await apply(ctx, selected);
-            btn.remove();
+            if (!current()) return;
+            inbox.replaceChildren();
+            await active.send({type:'drafts',project:project.id,count:selected.length});
             info.textContent = 'Saved for review in Design and Tokens. Source files unchanged.';
           }, true));
           if (frames.length) {
+            const options=h('div',{class:'ff-import-options'});
+            let updating=false;
+            if (ctx.manifest.app?.serve==='app') {
+              const panel=h('div', {class:'ff-refresh'});
+              inbox.append(panel);
+              const refresh=(options={})=>editableRequest({frames,sourceId:m.sourceId,scope:m.scope,missing:m.missing,...options});
+              try {
+                const plan=await refresh();
+                if(!linked || !panel.isConnected || number!==reviewNumber)return;
+                if(m.watchId && watchedId===m.watchId && plan.watchable) {
+                  saveLabel.hidden=false;
+                  if(saveWatched.checked && plan.rows.length && plan.rows.every(r=>r.safe) && !rows.length) {
+                    const result=await refresh({selected:plan.rows.map(r=>r.id),revision:plan.revision,safeOnly:true});
+                    if(!current())return;
+                    if(!result.updated)throw Error('Screen data changed. Review again.');
+                    displayHistory(result.history);
+                    if(number===reviewNumber)inbox.replaceChildren();
+                    ctx.view?.reload?.();
+                    info.textContent='Saved '+result.updated+(result.updated===1?' screen':' screens')+' · '+new Date().toLocaleTimeString();
+                    await active.send({type:'reviewed',project:project.id,message:info.textContent});
+                    return;
+                  }
+                }
+                if(m.watchId && !plan.rows.length)await active.send({type:'reviewed',project:project.id,count:0,conflicts:0,message:plan.notice});
+                updating=!!plan.notice;
+                if(plan.notice)panel.append(h('p',null,plan.notice));
+                if (!linked || !panel.isConnected) return;
+                if(plan.rows.length) {
+                  updating=true;
+                  panel.append(h('strong',null,'Update editable screens'),
+                    h('p',null,'Choose a value for each conflict or skip the screen. Screen, position and link changes require selection.'));
+                  const choices=[],resolutions={};
+                  const conflicts=plan.rows.reduce((n,row)=>n+(row.conflicts?.length||0)+(row.conflict?1:0),0);
+                  if(m.watchId)await active.send({type:'reviewed',project:project.id,count:plan.rows.length,conflicts});
+
+                  for(const row of plan.rows) {
+                    const pick=h('input',{type:'checkbox',disabled:!!row.conflict,checked:!row.conflict && !row.structural && !row.remove});
+                    panel.append(h('label',null,pick,h('span',null,row.title,h('small',null,
+                      row.conflict?'Skipped · '+row.conflict:row.summary), (row.details||[]).map(line=>h('small',null,line)))));
+                    if(row.conflict)continue;
+                    choices.push({pick,id:row.id});
+                    if(row.conflicts?.length) {
+                      const values=resolutions[row.id]=Array(row.conflicts.length).fill(null);
+                      row.conflicts.forEach((field,i)=>{
+                        const group=h('div',{class:'ff-decision',role:'group','aria-label':field.label},
+                          h('strong',null,field.label),h('small',null,'Last synced · '+field.base));
+                        for(const [key,label] of [['local','Flowstage'],['remote','Figma']]) {
+                          const option=h('button',{type:'button','aria-pressed':'false'},
+                            h('b',null,label),h('span',null,field[key]));
+                          option.onclick=()=>{
+                            values[i]=key;
+                            for(const item of group.querySelectorAll('button'))item.setAttribute('aria-pressed',String(item===option));
+                          };
+                          group.append(option);
+                        }
+                        group.hidden=!pick.checked;
+                        pick.addEventListener('change',()=>{group.hidden=!pick.checked;});
+                        panel.append(group);
+                      });
+                    }
+                  }
+                  if(choices.length)panel.append(button('Update selected screens',async()=>{
+                    const selected=choices.filter(c=>c.pick.checked).map(c=>c.id);
+                    if(!selected.length)throw Error('Select at least one screen.');
+                    if(selected.some(id=>resolutions[id]?.includes(null)))throw Error('Choose Flowstage or Figma for each conflict, or uncheck the screen.');
+                    const result=await refresh({selected,revision:plan.revision,resolutions});
+                    displayHistory(result.history);
+                    if(!current())return;
+                    if(!result.updated)throw Error('Project changed. Send frames again.');
+                    panel.replaceChildren(h('strong',null,result.updated+(result.updated===1?' screen updated':' screens updated')),
+                      button('Reload workspace',async()=>location.reload()));
+                    updateScope(result);
+                    inventory().catch(()=>{});
+                    info.textContent=result.structure?'Updated the project structure. Original references are preserved.':'Saved to app/screens.json. Original references are preserved.';
+                  },true));
+                }
+              } catch(error) {panel.append(h('p',null,'Screen comparison unavailable. '+error.message));}
+            }
+            if(!current())return;
+            inbox.append(updating?h('details',{class:'ff-other'},h('summary',null,'Other import options'),options):options);
             const names = frames.slice(0,5).map(f => f.name).join(' · ');
-            inbox.append(h('p', null, names + (frames.length > 5 ? ' and ' + (frames.length-5) + ' more' : '')));
+            options.append(h('p', null, names + (frames.length > 5 ? ' and ' + (frames.length-5) + ' more' : '')));
             if (window.showDirectoryPicker) {
-              inbox.append(button('Save as new Flowstage project', async () => {
+              options.append(button('Save editable project', async () => {
+                const folder = await saveReferenceProject(m.name,frames,m.variables,true,m.sourceId);
+                info.textContent = 'Saved ' + folder + ' with editable layers and original PNGs.';
+              },true),button('Save reference project', async () => {
                 const folder = await saveReferenceProject(m.name,frames,m.variables);
                 info.textContent = 'Saved ' + folder + '. Open this folder in Flowstage.';
-              }, true), h('p', null, 'Creates a folder with linked image screens, Canvas pages and layer specs. Includes local variables.'));
+              }), h('p', null, 'Editable projects use HTML for text and layouts. Both options keep the original images, layer specs and local variables.'));
             }
-            inbox.append(button('Add ' + frames.length + ' references to Canvas', async btn => {
+            options.append(button('Add ' + frames.length + (frames.length === 1 ? ' reference' : ' references') + ' to Canvas', async btn => {
               const page = await addPage(ctx, frames, m.name);
               btn.remove();
               info.textContent = 'Added “' + page.name + '” to Canvas.';
-              inbox.append(button('Send to agent', async action => {
+              options.append(button('Send to agent', async action => {
                 const author = ctx.comments.author() || null, at = new Date().toISOString();
                 const comment = {
                   id: newId(), anchor: { view: 'canvas', page: page.id }, author, created: at,
@@ -251,7 +559,11 @@ export async function openFigma(ctx) {
               }));
             }));
           }
-          info.textContent = rows.some(r => r.conflict) ? 'Conflicts are skipped. Compare the source and resend.' : 'Review before applying. Source files stay unchanged.';
+          if(m.watchId && !inbox.querySelector('.ff-refresh input')) {
+            const notice=inbox.querySelector('.ff-refresh p')?.textContent;
+            if(notice) {inbox.replaceChildren();info.textContent=notice;return;}
+          }
+          info.textContent = rows.some(r => r.conflict) ? 'Conflicts are skipped. Compare the source and resend.' : 'Review before applying.';
         }
       } catch (error) { info.textContent = error.message; }
     };

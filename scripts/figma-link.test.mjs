@@ -31,6 +31,7 @@ test('project link pairs only matching peers, relays large frames and expires on
   const status = await Promise.all([receive(host),receive(plugin)]);
   assert.ok(status.every(msg=>JSON.parse(msg).connected));
   await refused(connect('plugin',key));
+  assert.notEqual(issue({project:'brew',key}).key,key);
   for (const size of [1,126,65535,65536,1024*1024]) {
     const payload = 'a'.repeat(size);
     const incoming = receive(plugin);
@@ -44,6 +45,9 @@ test('project link pairs only matching peers, relays large frames and expires on
   host.close();
   await closed;
   await refused(connect('plugin',key));
+  assert.notEqual(issue({project:'other',key}).key,key);
+  assert.equal(issue({project:'brew',key}).key,key);
+  assert.notEqual(issue({project:'brew',key}).key,key);
 });
 
 test('Figma file creates valid, routable reference screens with page-local positions and safe filenames', () => {
@@ -69,7 +73,8 @@ test('plugin review carries layer specs, skips generated masters and isolates to
   const plugin = readFileSync(new URL('../figma-plugin/code.js',import.meta.url),'utf8');
   const messages = [];
   const bounds = {x:100,y:0,width:390,height:800};
-  const button = { id:'2:1', type:'INSTANCE', visible:true, name:'Checkout',absoluteBoundingBox:{...bounds,x:116,width:358},
+  const button = { id:'2:1', type:'INSTANCE', visible:true,
+    getMainComponentAsync:async()=>({id:'4:2',key:'designkey',name:'State=Active',variantProperties:{State:'Active'},parent:{type:'COMPONENT_SET',name:'Button',id:'4:0',key:'setkey'}}), name:'Checkout',absoluteBoundingBox:{...bounds,x:116,width:358},
     reactions:[{trigger:{type:'ON_CLICK'},actions:[{type:'NODE',destinationId:'1:2'}]}],
     getPluginData:()=>JSON.stringify({selector:'.cta',target:'place',radius:16}), cornerRadius:20 };
   const screen = { id:'1:1', type:'FRAME', visible:true, name:'Brew',x:100,y:0,width:390,height:800,
@@ -78,7 +83,7 @@ test('plugin review carries layer specs, skips generated masters and isolates to
   const variable = {id:'1',name:'radius/lg',variableCollectionId:'c',resolvedType:'FLOAT',valuesByMode:{a:24},
     getPluginData:()=>JSON.stringify({project:'brew',token:'radius.lg',base:[{id:'a',value:16,from:'16px'}]})};
   const page = { id:'p',name:'Page',children:[screen,{type:'COMPONENT',getPluginData:()=>JSON.stringify({component:'Button'})}] };
-  const figma = {currentPage:page,root:{name:'Brew',children:[page]},loadAllPagesAsync:async()=>{},base64Encode:b=>b.toString('base64'),
+  const figma = {currentPage:page,root:{name:'Brew',children:[page],getPluginData:()=> 'source-file'},loadAllPagesAsync:async()=>{},base64Encode:b=>b.toString('base64'),
     variables:{getLocalVariablesAsync:async()=>[variable],getLocalVariableCollectionsAsync:async()=>[{id:'c',name:'Store',defaultModeId:'a',modes:[{modeId:'a',name:'Light'}]}]},
     showUI(){},ui:{postMessage:m=>messages.push(m)}};
   vm.runInNewContext(plugin,{figma,__html__:''});
@@ -94,9 +99,100 @@ test('plugin review carries layer specs, skips generated masters and isolates to
   assert.equal(changes.length,2);
   assert.equal(changes[0].to,'20px');
   assert.equal(changes[1].to,'24px');
+  const icon={id:'2:2',type:'VECTOR',visible:true,absoluteBoundingBox:bounds,fills:[],getPluginData:()=>'',
+    vectorPaths:[{data:'M0 0 L10 10',windingRule:'NONZERO'}]};
+  const mask={id:'2:3',type:'GROUP',visible:true,absoluteBoundingBox:bounds,getPluginData:()=>'',
+    children:[{...icon,id:'2:4',isMask:true}],exportAsync:async options=>Buffer.from(options.format)};
+  screen.children.push(icon,mask);
   const packet = await run('file');
+  assert.equal(packet.frames[0].layers[2].paths[0].data,'M0 0 L10 10');
+  assert.equal(packet.frames[0].layers[3].svgImage,Buffer.from('SVG').toString('base64'));
+  screen.children.splice(1);
+  assert.equal(packet.sourceId,'source-file');
+  figma.getNodeByIdAsync=async id=>id==='1:8'?{id,visible:false}:null;
+  await figma.ui.onmessage({action:'review',scope:'file',project:'brew',request:'full',known:['1:1','1:8','3:4']});
+  const full=messages.pop();
+  assert.equal(full.scope,'file');
+  assert.equal(full.missing.join(','),'3:4');
   assert.equal(packet.frames.length,1);
   assert.equal(packet.frames[0].links[0].x,16);
   assert.equal(packet.frames[0].layers[1].parent,'1:1');
+  assert.equal(packet.frames[0].layers[1].mainComponent.set.key,'setkey');
+  assert.equal(packet.frames[0].layers[1].mainComponent.variants.State,'Active');
   assert.equal(packet.variables[0].collectionId,'c');
+  page.type='PAGE';
+  screen.parent=page;
+  page.selection=[screen];
+  const poll=async(action='poll')=>{
+    await figma.ui.onmessage({action,project:'brew',request:'watch-one',watchId:'watch-one'});
+    return messages.pop();
+  };
+  assert.equal((await poll('watch')).frames[0].id,'1:1');
+  page.selection=[];
+  assert.equal((await poll()).type,'unchanged');
+  button.cornerRadius=30;
+  assert.equal((await poll()).frames[0].layers[1].radius,30);
+  assert.equal((await poll()).type,'unchanged');
+  figma.currentPage={id:'another'};
+  assert.equal((await poll()).type,'error');
+  figma.currentPage=page;
+  let loaded=false;
+  page.loadAsync=async()=>{loaded=true;};
+  figma.root.children.push({id:'excluded',name:'Other',loadAsync:()=>assert.fail('Unselected page loaded')});
+  await figma.ui.onmessage({action:'pages',request:'list'});
+  assert.equal(messages.pop().pages.length,2);
+  await figma.ui.onmessage({action:'review',scope:'pages',pageIds:['p'],request:'new'});
+  assert.ok(loaded);
+  assert.equal(messages.pop().frames[0].id,'1:1');
+  const key='b'.repeat(48);
+  let opened;
+  figma.openExternal=url=>{opened=url;};
+  await figma.ui.onmessage({action:'openHome',key,request:'open'});
+  assert.equal(opened,'http://localhost:4400/figma.html#'+key);
+  await figma.ui.onmessage({action:'openHome',key:'invalid',request:'invalid'});
+  assert.equal(messages.pop().type,'error');
+});
+
+test('a reconnected plugin cannot receive buffered work from the previous connection', {timeout:10000}, async t=>{
+  const server=http.createServer();
+  const {key}=attachFigmaLink(server,{id:'test',name:'Release'})();
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const root='ws://127.0.0.1:'+server.address().port+'/__fs/link/';
+  const host=new WebSocket(root+'host/'+key+'/bound');
+  t.after(()=>{host.close();server.close();});
+  const read=ws=>new Promise(resolve=>ws.addEventListener('message',e=>resolve(JSON.parse(e.data)),{once:true}));
+  assert.equal((await read(host)).connected,false);
+  async function pair(){
+    const ws=new WebSocket(root+'plugin/'+key);
+    const [a,b]=await Promise.all([read(host),read(ws)]);
+    assert.equal(b.connected,true);
+    assert.equal(b.channel,undefined);
+    assert.match(a.channel,/^[a-f0-9]{16}$/);
+    return {ws,channel:a.channel};
+  }
+  const first=await pair();
+  first.ws.close();
+  assert.equal((await read(host)).connected,false);
+  const second=await pair();
+  assert.notEqual(first.channel,second.channel);
+  const received=read(second.ws);
+  host.send(first.channel+'{"old":true}');
+  host.send(second.channel+'{"new":true}');
+  assert.deepEqual(await received,{new:true});
+  second.ws.close();
+});
+
+test('plugin download contains only the matching manifest, runtime, UI and guide',async()=>{
+  const {figmaPackage}=await import('../bin/figma-package.mjs');
+  const {zipEntries}=await import('../bin/setup-browser-core.mjs');
+  const archive=await figmaPackage();
+  const entries=zipEntries(archive);
+  const manifest=JSON.parse(entries[0].read());
+  const names=['manifest.json',manifest.main,manifest.ui,'README.md'].map(f=>'figma-plugin/'+f);
+  assert.deepEqual(entries.map(e=>e.relative.replaceAll('\\','/')),names);
+  for(const entry of entries)assert.deepEqual(entry.read(),readFileSync(new URL('../'+entry.relative.replaceAll('\\','/'),import.meta.url)));
+  new vm.Script(entries[1].read().toString());
+  new vm.Script(entries[2].read().toString().split('<script>')[1].split('</script>')[0]);
+  assert.deepEqual(manifest.networkAccess.allowedDomains,Array.from({length:100},(_,i)=>'ws://localhost:'+(4400+i)));
 });

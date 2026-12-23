@@ -85,6 +85,12 @@ export function checkFigmaConfig(cfg) {
         errs.push('figma.tokens.kinds must map a collection name to primitive, semantic or component');
     }
   }
+  if (cfg.library !== undefined) {
+    if (!isObj(cfg.library) || Object.entries(cfg.library).some(([name,v])=>!name.trim() || !isObj(v) ||
+        !['component','set'].includes(v.kind) || typeof v.key!=='string' || !/^[a-zA-Z0-9_-]{6,128}$/.test(v.key) ||
+        (v.properties!==undefined && (!isObj(v.properties) || Object.entries(v.properties).some(([k,p])=>!k.trim() || typeof p!=='string' || !p.trim())))))
+      errs.push('figma.library must map component names to a published key, kind (component or set) and optional property names');
+  }
   if (cfg.components !== undefined) {
     if (!isObj(cfg.components) || Object.values(cfg.components).some((v) => typeof v !== 'string' || !v.trim()))
       errs.push('figma.components must map a component name to a Figma node URL or node id');

@@ -1009,7 +1009,7 @@ export function createDesign(ctx) {
           !draft && e.task ? h('button', { class: 'btn small ghost', title: 'Open the task', onclick: () => ctx.comments.goTo(ctx.comments.find(e.task)) }, 'Task') : null),
         compact || !e.anchor ? null : h('div', { class: 'ds-change-place' }, placeOf(e.anchor, ctx.manifest)),
         h('ul', null, ...Object.entries(e.props).map(([p, v]) => h('li', null,
-          h('span', { class: 'p' }, p),
+          h('span', { class: 'p' }, p === 'data-fs-variant' ? 'Variant' : p),
           h('span', { class: 'from' }, show(v.from)), ' → ', h('span', { class: 'to' + (varName(v.to) ? ' tok' : '') }, show(v.to)),
           offToken(p, v.to) ? h('span', { class: 'chip warn off', title: 'Typed by hand, not a token. The agent will use your closest token or ask.' }, 'custom') : null,
           draft ? h('button', { class: 'ds-x', title: 'Undo this change', onclick: () => revertEdit(e, p) }, '×') : null))));
@@ -1209,7 +1209,7 @@ export function createDesign(ctx) {
       remember(null);
       for (const { layer: s, screen, prop, from, to } of rows) {
         const variant = screen.variant ?? null;
-        let edit = drafts().find(e => e.selector === s.selector && e.route === s.route && e.variant === variant && e.scope === 'screen');
+        let edit = drafts().find(e => e.selector === s.selector && e.route === s.route && e.variant === variant && e.scope === 'screen' && (prop !== 'data-fs-variant' || e.path === s.path));
         if (!edit) {
           edit = { id: newId('e'), selector: s.selector, scope: 'screen', variant, route: s.route, path: s.path,
             label: s.label, target: s.target, anchor: { view: 'prototype', screen: screen.id }, rect: s.rect,
@@ -1217,7 +1217,8 @@ export function createDesign(ctx) {
             created: new Date().toISOString(), props: {} };
           edits.push(edit);
         }
-        edit.props[prop] = { from: edit.props[prop]?.from ?? from, to };
+        edit.props[prop] = { from: edit.props[prop]?.from ?? from, to,
+          ...(prop === 'data-fs-variant' && { component: s.component, path: s.path }) };
         edit.updated = new Date().toISOString();
       }
       await changed(true);

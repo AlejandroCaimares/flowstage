@@ -68,8 +68,8 @@ h1 { margin: 0; font-size: var(--font-size-title); letter-spacing: -.02em; line-
 .primary { width: 100%; padding: var(--space-button); border-radius: var(--radius-lg); background: var(--accent); color: var(--color-on-accent); font-weight: var(--font-weight-semibold); font-size: var(--font-size-control); transition: transform .1s; }
 .primary:active { transform: scale(.98); }
 .primary:disabled { opacity: .4; }
-.primary.sm { width: auto; padding: 9px var(--space-md); font-size: 14px; border-radius: 10px; }
-.primary.ok { background: var(--ok); }
+.primary[data-fs-variant^="Size=Compact,"] { width: auto; padding: 9px var(--space-md); font-size: 14px; border-radius: 10px; }
+.primary[data-fs-variant$="Tone=Success"] { background: var(--ok); }
 .lines { list-style: none; margin: 0 0 18px; padding: 0; }
 .lines li { display: flex; align-items: center; gap: var(--space-control); padding: 10px 0; border-bottom: 1px solid var(--line); }
 .lines li b { display: block; } .lines li span { color: var(--sub); font-size: 13.5px; }
@@ -144,7 +144,7 @@ h1 { margin: 0; font-size: var(--font-size-title); letter-spacing: -.02em; line-
 /* The gallery uses the same primary button as checkout. Pinned states supplement native input. */
 .brew-button { position:relative; height:100%; display:grid; place-items:center; padding:0 var(--space-md); }
 .brew-button .primary { display:inline-flex; align-items:center; justify-content:center; gap:var(--space-sm); width:auto; max-width:100%; padding-inline:var(--space-lg); }
-.brew-button .primary.sm { padding-inline:var(--space-inset); }
+.brew-button .primary[data-fs-variant^="Size=Compact,"] { padding-inline:var(--space-inset); }
 .brew-button .primary span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .brew-button .primary svg { flex:none; }
 .brew-button.wide .primary { width:100%; }

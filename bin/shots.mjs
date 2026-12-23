@@ -134,7 +134,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
   function picturePath(screen, theme, tweaks, over, device, fit) {
     // v: what a picture's .json holds (2: it lists the screen's element names too). No over: the same key as before.
     const identity=screen.builtHash ? {id:screen.id,builtHash:screen.builtHash,args:screen.args,base:screen.base,revision:screen.revision} : screen;
-    const key = crypto.createHash('sha1').update(JSON.stringify({ v: 2, screen:identity, theme, tweaks, over, device, ...(fit && {fit:true}) })).digest('hex').slice(0, 20);
+    const key = crypto.createHash('sha1').update(JSON.stringify({ v: 2, screen:identity, theme, tweaks, over, device, ...(fit && {fit:true,fitV:2}) })).digest('hex').slice(0, 20);
     const file = path.join(screen.builtHash ? cacheDir+'-components' : cacheDir, `${screen.id.replace(/[^\w-]/g, '_')}-${key}.png`);
     return {key,file};
   }

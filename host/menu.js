@@ -36,7 +36,8 @@ export function menu({ items, value, onPick, title, class: cls = '', menuClass =
     const sheet = h('div', { class: 'fs-menu-sheet' });
     sheet.addEventListener('pointerdown', (e) => { e.preventDefault(); close(); });
     sheet.addEventListener('contextmenu', (e) => { e.preventDefault(); close(); });
-    document.body.append(sheet, list);
+    // A modal dialog makes siblings in the body inert.
+    (btn.closest('dialog[open]') || document.body).append(sheet, list);
     list.focus({ preventScroll: true });
     // Place under the button; flip above when there is no room; keep inside the window.
     const r = btn.getBoundingClientRect(), pad = 8;

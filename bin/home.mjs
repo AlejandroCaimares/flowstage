@@ -14,6 +14,8 @@ import {
   addLocation, removeLocation, defaultLocations, scan, suggestLocations, statusOf, serverOf, coverOf, portBusy, nextPort, ensureLocationFor, discover,
   SKIP_DIRS,
 } from './projects.mjs';
+import { attachFigmaLink } from './figma-link.mjs';
+import { createFromPlugin } from './figma-create.mjs';
 import { importFigmaProject } from './figma-import.mjs';
 import { figmaImportInput } from '../host/figma-import-core.js';
 import { importFolder, importGit } from './import.mjs';
@@ -57,7 +59,7 @@ function whoListens(port) {
 
 
 /** Start a project's own dev server, detached, logging to ~/.flowstage/logs/<id>.log. */
-async function startProject(p, { port, host = false, consent = false } = {}) {
+async function startProject(p, { port, host = false, consent = false, pairing } = {}) {
   await fsp.mkdir(logDir(), { recursive: true });
   const logFile = path.join(logDir(), `${p.id}.log`);
   const fd = fs.openSync(logFile, 'w');
@@ -68,7 +70,7 @@ async function startProject(p, { port, host = false, consent = false } = {}) {
     if (!p.key) await setProject(p.id, { key });
     argv.push('--host', '--key', key);
   }
-  const child = spawn(process.execPath, argv, { cwd: p.path, detached: true, stdio: ['ignore', fd, fd], env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' } });
+  const child = spawn(process.execPath, argv, { cwd: p.path, detached: true, stdio: ['ignore', fd, fd], env: { ...process.env, ...(pairing && { FLOWSTAGE_FIGMA_PAIR:pairing }), FORCE_COLOR: '0', NO_COLOR: '1' } });
   fs.closeSync(fd);
   child.unref();
   writeStarted({ ...readStarted(), [p.id]: child.pid });
@@ -469,17 +471,34 @@ export async function homeServer({ port = HOME_PORT, checkManifest } = {}) {
         const origin = req.headers.origin;
         const sameOrigin = !origin || /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin) && origin.endsWith(':' + server.address().port);
         if (!hostOk || !sameOrigin || (req.method === 'POST' && !/application\/json/.test(req.headers['content-type'] || ''))) return json(res, 403, { error: 'Forbidden.' });
+        if (req.method==='POST' && url.pathname==='/api/figma-link') {
+          const {key}=await readJson(req);
+          if(!/^[a-f0-9]{48}$/.test(key)) return json(res,400,{error:'Invalid import session.'});
+          const link=issue({project:'home',key});
+          if(!link.resumed) return json(res,409,{error:'This import is already open.'});
+          return json(res,200,{ok:true});
+        }
+        if (req.method==='POST' && url.pathname==='/api/figma-create') {
+          req.setEncoding('utf8');
+          const input=JSON.parse(await readBody(req,129*1024*1024));
+          const dir=await createFromPlugin(input,(await readList()).locations);
+          const project=await addProject(dir);
+          const pairing=crypto.randomBytes(24).toString('hex');
+          await startProject(project,{port:project.port,pairing});
+          return json(res,200,{id:project.id,port:project.port,pairing});
+        }
         return await api(req, res, url, server.address().port, checkManifest);
       }
       if (!hostOk) { res.writeHead(403); return res.end(); }
-      const file = url.pathname === '/flowstage.svg' ? LOGO
+      const file = url.pathname === '/figma-wire.js' ? path.join(ROOT,'host','figma-wire.js') : url.pathname === '/flowstage.svg' ? LOGO
         : path.join(UI, url.pathname === '/' ? 'index.html' : path.normalize(url.pathname).replace(/^([/\\])+/, ''));
-      if (file !== LOGO && !file.startsWith(UI)) { res.writeHead(403); return res.end(); }
+      if (url.pathname !== '/figma-wire.js' && file !== LOGO && !file.startsWith(UI)) { res.writeHead(403); return res.end(); }
       if (!fs.existsSync(file)) { res.writeHead(404); return res.end('Not found'); }
       res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
       fs.createReadStream(file).pipe(res);
     } catch (e) { try { json(res, 500, { error: e.message }); } catch {} }
   });
+  const issue=attachFigmaLink(server,{id:'home',name:'Flowstage Home'});
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   return server;
 }

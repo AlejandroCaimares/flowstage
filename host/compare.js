@@ -10,13 +10,37 @@ const title = (screen) => screen.title || screen.id;
 
 const figmaImage = (screen) => '__fs/figma/images?' + new URLSearchParams({ ids: screen.figmaNodeId,
   ...(screen.figmaFile ? { file: screen.figmaFile } : {}) });
+// A plugin import carries its own reference image, even when the Figma file
+// has no API link. Read the current immutable filename after each reviewed sync.
+async function reference(screen,signal) {
+  if(screen.localImport) {
+    const result=await fetch('app/screens.json',{signal,cache:'no-store'});
+    if(result.ok && result.headers.get('content-type')?.includes('json')) {
+      const routes=await result.json();
+      const route=Array.isArray(routes) && routes.find(r=>r.id===screen.figmaOf);
+      if(route && (!route.tree || route.tree.id===screen.figmaNodeId) &&
+          (route.src===route.id+'.png' || /^figma-[0-9a-f]{64}\.png$/.test(route.src))) {
+        const counts={layers:0,crops:0,vectors:0};
+        function count(layer) {
+          counts.layers++;
+          if(layer.crop)counts.crops++;
+          if(layer.vector || layer.svgImage)counts.vectors++;
+          for(const child of layer.children)count(child);
+        }
+        if(route.tree)count(route.tree);
+        return {url:'app/'+route.src,counts};
+      }
+    }
+  }
+  const response=await fetch(figmaImage(screen),{signal,cache:'no-store'});
+  if(!response.ok)throw Error((await response.text()).split('\n',1)[0].slice(0,160));
+  const data=await response.json(),url=data?.images?.[screen.figmaNodeId];
+  if(!url)throw Error(data?.error || 'No Figma picture for this component yet.');
+  return {url};
+}
 async function picture(screen, settings, signal) {
   if (screen.figmaPicture) {
-    const response = await fetch(figmaImage(screen), { signal, cache: 'no-store' });
-    if (!response.ok) throw new Error((await response.text()).split('\n', 1)[0].slice(0, 160));
-    const data = await response.json();
-    const url = data?.images?.[screen.figmaNodeId];
-    if (!url) throw new Error(data?.error || 'No Figma picture for this component yet.');
+    const {url}=await reference(screen,signal);
     const image = await fetch(url, { signal, cache: 'no-store' });
     if (!image.ok) throw new Error('Could not read the cached Figma picture.');
     return createImageBitmap(await image.blob());
@@ -29,14 +53,15 @@ async function picture(screen, settings, signal) {
 }
 
 /** A story can be compared with its Figma render: the pseudo screen id is figma:<story id>. */
-function withFigmaScreens(stories) {
+function withFigmaScreens(stories,local=false) {
   return stories.flatMap((story) => story.figmaNodeId
     ? [story, { id: 'figma:' + story.id, title: `${story.title} (Figma)`, device: story.device, controls: [], figmaOf: story.id,
-      figmaNodeId: story.figmaNodeId, figmaFile: story.figmaFile, figmaPicture: true }] : [story]);
+      figmaNodeId: story.figmaNodeId, figmaFile: story.figmaFile, figmaPicture: true,
+      localImport:local && !story.figmaFile && /^screen-\d+$/.test(story.id) }] : [story]);
 }
 
 export function mountCompare(root, ctx, route) {
-  const screens = compareScreens([...withFigmaScreens(ctx.manifest.screens || []), ...withFigmaScreens(ctx.components.data?.stories || [])], compareIds(route.params));
+  const screens = compareScreens([...withFigmaScreens(ctx.manifest.screens || [],ctx.manifest.app?.serve==='app'), ...withFigmaScreens(ctx.components.data?.stories || [])], compareIds(route.params));
   const page = route.params.get('page');
   const back = h('a', { class: 'btn ghost', href: '#/canvas' + (page ? '?page=' + encodeURIComponent(page) : '') }, 'Back to Canvas');
   const header = h('header', { class: 'compare-header' }, back, h('h1', null, 'Compare'));
@@ -63,12 +88,19 @@ export function mountCompare(root, ctx, route) {
       const label = h('div', { class: 'compare-card-label' });
       const stage = h('div', { class: 'compare-card-stage' }, box);
       side.append(h('article', { class: 'compare-card' }, label, stage));
-      fetch(figmaImage(screen), { cache: 'no-store' })
-        .then((r) => r.json()).then((data) => { const url = data?.images?.[screen.figmaNodeId]; if (url) img.src = url; })
-        .catch(() => {});
-      return { screen, label, stage, frame: null, box, figma: true };
+      const sync=async()=>{
+        try {
+          const {url,counts}=await reference(screen);
+          img.src=url;
+          if(counts) {
+            screen.coverage=counts.layers ? [counts.layers+' layers',counts.vectors && counts.vectors+' SVG',counts.crops?counts.crops+(counts.crops===1?' PNG crop':' PNG crops'):'No PNG crops'].filter(Boolean).join(' · '):'PNG reference';
+            paintLabels();
+          }
+        } catch(error) { img.alt=error.message; }
+      };
+      return { screen, label, stage, frame: null, box, sync, figma: true };
     }
-    const frame = createFrame({ device, theme: ctx.prefs.theme, chrome: !screen.controls, readyTimeout: ctx.manifest.app.readyTimeout });
+    const frame = createFrame({ device, theme: ctx.prefs.theme, chrome: !screen.controls && !screens.some(s=>s.figmaOf===screen.id), readyTimeout: ctx.manifest.app.readyTimeout });
     const box = scaled(frame, 0.3);
     paintFigmaWaiting(ctx, screen, frame);
     const label = h('div', { class: 'compare-card-label' });
@@ -89,6 +121,7 @@ export function mountCompare(root, ctx, route) {
     for (const { label, screen, figma } of frames) {
       const iteration = figma ? null : iterationForScreen(ctx.board.value(), screen, page);
       label.replaceChildren(h('b', { title: title(screen) }, title(screen)), ...(figma ? [] : [ctx.signoff.pill('screen', screen.id, { compact: true })]));
+      if(screen.coverage)label.append(h('small',{class:'compare-coverage'},screen.coverage));
       if (iteration?.iteration.status === 'final') label.append(h('span', { class: 'chip' }, 'Final'));
       else if (iteration && ctx.board.editable()) label.append(h('button', {
         class: 'btn', 'data-fs': 'pick-iteration', onclick: () => { dialog = confirmMarkFinal(ctx, iteration); },
@@ -103,8 +136,8 @@ export function mountCompare(root, ctx, route) {
     failed = null;
     const current = settings();
     setting.textContent = `${device.label || device.id} · ${current.theme}`;
-    for (const { screen, frame } of frames) {
-      if (!frame) continue;
+    for (const { screen, frame, sync } of frames) {
+      if (!frame) { void sync(); continue; }
       frame.envExtra = { variant: screen.variant ?? null };
       frame.setTheme(current.theme);
       frame.load(screen.controls ? ctx.components.url(screen, device, null, current) : ctx.url(screen.path, device, null, screen.variant, current), ctx.env(device, frame.envExtra));
@@ -235,8 +268,8 @@ export function mountCompare(root, ctx, route) {
     stage.append(preview);
     diff.replaceChildren(
       h('div', { class: 'compare-legend' },
-        h('span', null, h('small', null, 'Before'), h('b', null, title(screens[0]))),
-        h('span', null, h('small', null, 'After'), h('b', null, title(screens[1])))),
+        h('span', null, h('small', null, screens[1].coverage?'Flowstage':'Before'), h('b', null, title(screens[0]))),
+        h('span', null, h('small', null, screens[1].coverage?'Imported reference':'After'), h('b', null, title(screens[1])))),
       stage,
       ...(mode === 'Highlight' ? [] : [h('label', { class: 'compare-slider' }, sliderLabel, range, output)]),
       h('div', { class: 'compare-summary', role: 'status' }, h('b', null, `${formatDiffPercent(summary.percentChanged)} of pixels changed`),

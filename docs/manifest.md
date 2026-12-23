@@ -665,12 +665,21 @@ Connect a Figma file for Figma-sourced tokens and Figma links on stories. Everyt
     "kinds": { "Primitives": "primitive", "Semantic": "semantic" } // collection → grouping, when names do not say
   },
   "components": { "Button": "https://www.figma.com/design/AbC123fileKey/Name?node-id=12-34" },
+  "library": {
+    "PrimaryButton": {
+      "kind": "set",
+      "key": "publishedComponentSetKey",
+      "properties": { "State": "Interaction", "Label": "Caption" }
+    }
+  },
   "codeConnect": "figma.config.json",  // or a list of globs, or false to turn it off
   "cache": { "folder": ".flowstage/figma" }
 }
 ```
 
 `flowstage check` validates these fields.
+
+**Plugin library mappings.** Each optional `figma.library` entry uses the exact `data-fs-component` name and a published Figma key. Use `kind` of `component` or `set`. The optional `properties` map renames Flowstage axes and properties to match the library. Node URLs under `figma.components` remain story references. File-specific mappings made in the plugin take priority. In-place variant switches require an exact combination in the original set. Explicit axes on the component’s `data-fs-variant` attribute can return to Design as preview drafts. Unique `data-fs` names on Auto Layout siblings enable reviewed order changes from the app. The plugin reads responsive layout and spacing from rendered CSS without extra manifest fields. See [component export annotations](../figma-plugin/README.md#components-and-library-reuse).
 
 **Three ways in.** All end in the same token model, with the Figma value kept beside the code value.
 
@@ -727,7 +736,9 @@ When two people change different items, Flowstage keeps both edits. For changes 
 
 ### Import Figma frames
 
-For local two-way exchange, use **Share → Connect to Figma** and the [Flowstage development plugin](../figma-plugin/README.md). Send editable screens to a Figma design file, review linked edits as drafts, or import reference frames as a new project. The local connection requires no manifest field.
+To start directly from Figma Desktop, run Flowstage Home on port 4400 and choose **Create a Flowstage project** in the [development plugin](../figma-plugin/README.md). Select frames, pages or the entire file. The new project keeps image-backed screens, supported links, variables, Canvas positions and `figma-specs.json`. **Editable** builds supported layers as HTML, CSS and SVG from `app/screens.json` and `app/variables.css`, retaining PNGs for unsupported artwork. On Canvas, choose **Compare with Figma** on an imported screen to compare it against the saved PNG without an API connection. Editable imports keep a source identifier in `figma-specs.json`. Send the original frames again from the plugin to review updates. Flowstage keeps the last imported tree in `figmaBase` after an update. Edit `tree` for local changes. Keep `figmaFrame` intact for screen and link comparisons. Reviewed structural updates can change `app/screens.json`, `flowstage.json` and `flowstage.board.json` together. Only an entire-file check can offer removal of verified missing frames. **Watch selected frames** checks the original frames while connected. Choose a value for each conflicting property. Automatic saves require opt-in and pause on conflicts. See the [watch and undo guide](../figma-plugin/README.md#watch-original-frames). **Agent build** adds a local build task. The browser asks where to save the project before creating any files.
+
+For local two-way exchange, use **Share → Connect to Figma** and the [Flowstage development plugin](../figma-plugin/README.md). Expand **Install or update the plugin** in the pairing dialog to download this workspace’s plugin ZIP. Send editable screens to the current Figma page, update linked frames in place, review returning edits as Design and Tokens drafts, or import reference frames as a new project. Keep screen IDs and unique `data-fs` targets stable across updates. Automatic preview refresh and applying safe changes in Figma are separate opt-ins. The local connection requires no manifest field.
 
 From Projects, choose **New from Figma…**, or run `flowstage figma import <file-url> [--frames ids] [--into dir] [--stack react|html|vue|next]`. For an existing web project, Flowstage adds a board page with the imported screens. You choose the stack for a new project: Flowstage recommends React with Vite and says why (Home preselects it; the CLI asks, or uses it with `--yes` or when not interactive). In an existing app the app decides, and a different `--stack` is refused. Its screens show **Waiting for the agent** until their source tasks are done.
 

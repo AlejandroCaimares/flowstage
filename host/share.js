@@ -9,6 +9,12 @@ export const SHARE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill=
 const size = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
 
 export function createShare(ctx) {
+  const url=new URL(location.href);
+  if (url.searchParams.get('figma')==='created') {
+    url.searchParams.delete('figma');
+    history.replaceState(history.state,'',url);
+    setTimeout(()=>openFigma(ctx,true),0);
+  }
   let el = null;
   let anchor = null;
   let state = null; // GET __fs/export

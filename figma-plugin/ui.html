@@ -1,74 +1,684 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-*{box-sizing:border-box}body{font:12px/1.5 Inter,system-ui;color:var(--figma-color-text);background:var(--figma-color-bg);margin:18px}
-header,section{display:flex;align-items:center;gap:8px}header{justify-content:space-between;font-size:14px}
-p,small{color:var(--figma-color-text-secondary);overflow-wrap:anywhere}
-button,input,select{font:inherit;min-width:0;padding:9px;border-radius:7px;border:1px solid var(--figma-color-border);background:var(--figma-color-bg);color:inherit}
-input,select{flex:1}button{cursor:pointer;font-weight:550}button.primary{background:#295fe5;color:white;border-color:transparent}
-button:disabled{opacity:.5;cursor:default}article{border-top:1px solid var(--figma-color-border);margin-top:18px;padding-top:15px}
-#status{padding:10px;border-radius:8px;background:var(--figma-color-bg-secondary)}#status:empty{display:none}
+:root{--bg:#fff;--bg2:#f6f6f7;--stage:#e8e8ec;--line:#e4e4e8;--line2:#d3d3d9;--text:#17171c;--sub:#6b6b76;--accent:#2563eb;--tint:#e6efff;--good:#14845a;--warn:#9b5811;--shadow:0 1px 3px #10102018;--radius:8px;color-scheme:light}
+.figma-dark{--bg:#26262c;--bg2:#323239;--stage:#1c1c21;--line:#3a3a42;--line2:#4a4a54;--text:#f0f0f4;--sub:#aaaab7;--accent:#85adff;--tint:#1c3766;--good:#53d8a5;--warn:#ffbf72;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 ui-sans-serif,-apple-system,BlinkMacSystemFont,Inter,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+[hidden]{display:none!important}button,input{font:inherit;color:inherit;min-width:0;border-radius:var(--radius);border:1px solid var(--line2);background:var(--bg);height:34px;padding:0 11px}
+button{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;font-weight:550}
+button:hover{background:var(--bg2)}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.primary{background:#2563eb;color:white;border:0}.primary:hover{background:#1d4ed8}
+.ghost{border-color:transparent;background:transparent;color:var(--sub);font-size:12px;padding:0 7px}
+.block{width:100%;height:36px}
+header,.row,nav,.actions,label,summary{display:flex;align-items:center;gap:9px}header{border-bottom:1px solid var(--line);height:54px;padding:0 17px;gap:7px}
+header b{font-size:15px;letter-spacing:-.5px}header svg{width:26px;height:26px}#state{margin-left:auto;padding:4px 9px;background:var(--bg2);border-radius:50px;color:var(--sub);font-size:11px;font-weight:550}
+#state::before{content:'';display:inline-block;background:currentColor;width:6px;height:6px;border-radius:50%;margin-right:5px;vertical-align:1px}#state.online{color:var(--good);background:color-mix(in srgb,var(--good) 10%,transparent)}
+main{padding:17px 18px}p,small{font-size:12px;color:var(--sub);margin:5px 0 13px;overflow-wrap:anywhere}h2{margin:0;font-size:17px;font-weight:620;letter-spacing:-.4px}
+b,strong{font-weight:600}.grow{flex:1;min-width:0}.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.illustration{display:grid;place-items:center;height:128px;background:radial-gradient(var(--line2) .8px,transparent 1px) 0 0/12px 12px,var(--bg2);border:1px solid var(--line);border-radius:15px;margin-bottom:20px}
+.illustration svg{width:225px;filter:drop-shadow(0 2px 3px #1515390d)}
+#pair label{font-size:12px;font-weight:510;margin:14px 0 6px}#pair input[type=password]{width:100%;height:37px}
+input[type=checkbox]{margin:0;accent-color:#2563eb;width:14px;height:14px;flex:none;cursor:pointer}
+label{cursor:pointer;font-size:12px}#pair .primary{margin-top:14px}
+#details{font-size:11.5px;color:var(--sub);margin-top:2px}.badge{display:grid;place-items:center;background:var(--tint);border-radius:10px;color:var(--accent);width:36px;height:36px}
+#project{font-size:15px;letter-spacing:-.3px}nav,.seg{display:flex;background:var(--bg2);padding:3px;border-radius:10px;gap:3px;margin:16px 0}
+nav button,.seg button{flex:1;background:transparent;border:0;height:29px;font-size:12px;color:var(--sub);padding:0 5px}
+nav button[aria-pressed=true],.seg button[aria-pressed=true]{background:var(--bg);box-shadow:var(--shadow);color:var(--text)}
+.empty{padding:21px 15px;text-align:center;background:var(--bg2);border-radius:12px;margin:12px 0}.empty p{margin:5px auto 0;max-width:254px}
+summary{cursor:pointer}summary::after{content:"⌄"}details[open] summary::after{transform:rotate(180deg)}#refresh{height:24px;padding:0 4px}#meta{color:var(--sub);font-size:11.5px;overflow-wrap:anywhere}#preview{border:1px solid var(--line);border-radius:12px;margin-top:10px;overflow:hidden}
+#totals{display:flex;gap:0;background:var(--bg2);padding:10px 0}#totals span{flex:1;display:flex;align-items:center;flex-direction:column;color:var(--sub);font-size:11px}
+#totals span+span{border-left:1px solid var(--line2)}#totals b{font-size:17px;font-variant-numeric:tabular-nums;color:var(--text)}#totals .warn b,.warn{color:var(--warn)}
+#changes{overflow:auto;max-height:169px}.change{padding:9px 11px;gap:9px;border-top:1px solid var(--line);display:flex;align-items:center;font-size:12px}
+.change small{display:block;font-size:11px;margin:2px 0 0}.change button{font-size:11px;height:26px;padding:0 7px}
+.change .locate{flex:none;width:26px;padding:0}.change .locate:hover{background:var(--tint);color:var(--accent)}.change label{cursor:pointer}.change em{color:var(--accent);font-weight:600;font-size:16px;font-style:normal}
+.actions{margin:10px 0}.actions button{flex:1;font-size:12px;padding:0 6px}
+#more{display:flex;flex-direction:column;margin:14px 0;gap:6px}#more button{text-align:left;justify-content:space-between}
+#more button[aria-pressed=true]{background:var(--tint);color:var(--accent);border-color:var(--accent)}
+#more button[aria-pressed=true]::after{content:'✓'}
+#activity{border-top:1px solid var(--line);margin-top:10px;padding-top:13px}
+#activity div{font-size:12px;padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#activity small{display:block;margin:0}#status{font-size:12px;background:var(--bg2);border-radius:9px;padding:10px;margin:10px 0 0;overflow-wrap:anywhere}
+#status:empty{display:none}#status.error{color:var(--warn)}#version{margin-top:6px}#autoRow{margin-top:13px}
+#newProject{margin:10px 0 6px}
+#start .row{margin-bottom:15px}#start h2{font-size:16px}
+#start label{margin:9px 0}#pageList{overflow:auto;max-height:106px;padding:0 6px}
+#start .seg{margin:7px 0 12px}#reviewBox{padding:12px;border-radius:10px;background:var(--bg2);margin:12px 0;overflow-wrap:anywhere}
+#reviewBox p{margin:4px 0}#start button.primary{margin-top:10px}
+#pair .illustration{height:106px;margin-bottom:16px}
+nav button[data-tab=components]{flex:1.55}
+.family{padding:12px 0;border-top:1px solid var(--line)}
+.family small{display:block;margin:3px 0}.family .row:last-child{margin-top:6px}
+.family .kind{font-size:11px;background:var(--tint);color:var(--accent);padding:3px 7px;border-radius:7px}
+.family button{font-size:11px;height:27px;padding:0 9px}
+.family summary{color:var(--sub);font-size:12px;margin-top:5px}
+.family .token b{max-width:51%;text-align:right}
+.family .token.long{display:block}.family .token.long b{display:block;max-width:none;text-align:left;margin-top:4px;line-height:1.45;color:var(--text)}
+.family .token{display:flex;gap:8px;align-items:center;font:11px ui-monospace,monospace;padding:5px;background:var(--bg2);border-radius:5px}
+#families{max-height:244px;overflow:auto}
 </style>
-<header><strong>Flowstage</strong><small id="state">Offline</small></header>
-<div id="pair">
-<p>In your local project, open Share → Connect to Figma. Paste the pairing code here.</p>
-<section><input id="code" placeholder="fs-4408-…" aria-label="Pairing code" type="password"><button id="connect" class="primary">Connect</button></section>
+<header>
+<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="5" width="10.4" height="22" rx="3" fill="#5b5bf7"/><rect x="16.7" y="5" width="12.3" height="15" rx="3" fill="#22c3a6"/></svg>
+<b>Flowstage</b><span id="state">Offline</span>
+</header>
+<main>
+<section id="pair">
+<div class="illustration">
+<svg viewBox="0 0 225 100" fill="none" aria-hidden="true">
+<rect x="6" y="13" width="83" height="74" rx="10" fill="var(--bg)" stroke="var(--line2)"/>
+<circle cx="16" cy="23" r="2" fill="#5b5bf7"/><circle cx="23" cy="23" r="2" fill="#22c3a6"/>
+<path d="M7 32h81" stroke="var(--line)"/>
+<rect x="17" y="41" width="25" height="36" rx="5" fill="#5b5bf7"/><rect x="48" y="41" width="29" height="22" rx="5" fill="#22c3a6"/>
+<path d="M48 70h27M48 76h17" stroke="var(--line2)" stroke-width="3" stroke-linecap="round"/>
+<path d="M97 45h30l-5-5m5 16H97l5 5" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="137" y="13" width="82" height="74" rx="10" fill="var(--bg)" stroke="var(--line2)"/>
+<rect x="158" y="24" width="40" height="52" stroke="#3598fa"/>
+<path d="M178 29h-7a7 7 0 0 0 0 14h7z" fill="#f24e1e"/><path d="M178 29h7a7 7 0 0 1 0 14h-7z" fill="#ff7262"/>
+<path d="M178 43h-7a7 7 0 0 0 0 14h7z" fill="#a259ff"/><circle cx="185" cy="50" r="7" fill="#1abcfe"/>
+<path d="M178 57h-7a7 7 0 1 0 7 7z" fill="#0acf83"/>
+<path d="M156 22h4v4h-4zM196 22h4v4h-4zM156 74h4v4h-4zM196 74h4v4h-4z" stroke="#3598fa" fill="var(--bg)"/>
+</svg>
 </div>
-<div id="linked" hidden>
-<p id="project"></p>
-<article><b>From Flowstage</b><p id="preview">Choose screens in Flowstage to get started.</p>
-<button class="primary" disabled id="build">Create editable version</button></article>
-<article><b>To Flowstage</b><p>Review linked edits, save a project or add references to Canvas. Frame exports include layer specs and local variables.</p>
-<section><select id="scope"><option value="changes">Linked edits on page</option><option value="selection">Selection</option><option value="page">Current page</option><option value="file">Entire file</option></select><button id="send">Send for review</button></section></article>
-<article><button id="disconnect">Disconnect</button></article>
+<h2>Start with this file</h2>
+<button id="newProject" class="primary block">Create a Flowstage project</button>
+<button id="existing" class="block">Connect existing project</button>
+<div id="existingFields" hidden>
+<p>In Flowstage, choose <b>Share → Connect to Figma</b>. Keep that window open while you sync.</p>
+<div id="saved" hidden><button class="block" id="reconnect">Reconnect</button><button id="clear" class="ghost">Forget saved connection</button></div>
+<label for="code">Pairing code</label>
+<input id="code" type="password" autocomplete="off" placeholder="Paste your Flowstage code">
+<label><input type="checkbox" id="remember" checked> Remember this file on this device</label>
+<button id="connect" class="primary block">Connect to Flowstage</button></div>
+</section>
+<section id="start" hidden>
+<div class="row"><button class="ghost" id="back">‹ Back</button><h2 class="grow">New project</h2></div>
+<b id="filename"></b>
+<p>Choose what to bring into Flowstage.</p>
+<div id="source" class="seg"><button data-kind="selection" aria-pressed="false">Selection</button><button data-kind="pages" aria-pressed="true">Pages</button><button data-kind="file" aria-pressed="false">Entire file</button></div>
+<div id="pageList"></div>
+<div id="options"><b>Project type</b>
+<div class="seg" id="modes"><button aria-pressed="true">Reference</button><button aria-pressed="false">Editable</button><button aria-pressed="false">Agent build</button></div>
+<p id="how">Explore linked previews on Canvas with layer specs and local variables.</p>
+<p>All local variables are included, even for a selection.</p>
+<button id="prepare" class="primary block">Review import</button></div>
+<div id="confirm" hidden><div id="reviewBox"></div>
+<p>Start Flowstage Home on port 4400. Choose your folder in the browser and keep this plugin open.</p>
+<label><input type="checkbox" id="rememberNew" checked> Remember this project on this device</label>
+<button class="primary block" id="continue">Continue in Flowstage</button>
+<button class="ghost block" id="editScope">Change selection</button></div>
+</section>
+<section id="linked" hidden>
+<div class="row">
+<span class="badge"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18m-12 0v11"/></svg></span>
+<div class="grow"><b id="project" class="ell" style="display:block"></b><div id="details" class="ell"></div></div>
+<button class="ghost" id="disconnect">Disconnect</button>
 </div>
-<p id="status" role="status"></p>
+<nav id="tabs" aria-label="Workspace"><button data-tab="sync" aria-pressed="true">Sync</button><button data-tab="components" aria-pressed="false">Components</button><button data-tab="import">Import</button><button data-tab="history">History</button></nav>
+<div id="sync">
+<div class="row"><b class="grow">Changes</b><span id="meta"></span><button id="refresh" class="ghost" title="Check Figma edits against the last preview" aria-label="Refresh changes" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 15-3l2 4M20 15a8.5 8.5 0 0 1-15 3l-2-4"/></svg></button></div>
+<div id="empty" class="empty"><b>Ready for screens</b><p>Choose a screen or the entire project in Flowstage, then click Send to Figma.</p></div>
+<div id="preview" hidden><div id="totals"></div><div id="changes"></div></div>
+<div class="actions"><button id="build" class="primary" hidden>Apply updates</button><button id="send">Send edits for review</button></div>
+<label id="autoRow"><input type="checkbox" id="auto">Auto-apply safe updates on this page</label>
+<small id="autoNote" hidden>Enable preview refresh in Flowstage. New screens and conflicts stay in review. Warnings pause automatic updates.</small>
+<details id="version" hidden><summary class="ghost">More options</summary><p>Add another copy with separate components and variables.</p><button class="block" id="copy">Create a new version</button></details>
+</div>
+<div id="components" hidden>
+<b id="familyTitle">Components</b><p id="familyHint"></p><div id="families"></div>
+</div>
+<div id="import" hidden>
+<b>Import into Flowstage</b>
+<p>Review screens, positions and links in Flowstage. Entire file also checks for removed screens.</p>
+<div id="more"><button aria-pressed="true" data-scope="selection">Selection</button><button aria-pressed="false" data-scope="page">Current page</button><button aria-pressed="false" data-scope="file">Entire file</button></div>
+<button id="export" class="primary block">Send to Flowstage</button>
+<label style="margin-top:14px"><input type="checkbox" id="watchFrames">Watch selected frames</label>
+<small id="watchInfo" style="display:block">Check this selection every 8 seconds. Changes go to Flowstage for review.</small>
+</div>
+<div id="history" hidden><b>Recent updates</b><p>Use Figma’s Undo immediately after an update to revert that batch.</p><div id="activity"></div></div>
+</section>
+<div id="status" role="status" aria-live="polite"></div>
+</main>
 <script>
-const $ = id => document.getElementById(id);
-let socket, project, packet, request;
-function statusText(text){ $('status').textContent = text }
-function linked(online){
-  $('pair').hidden=online; $('linked').hidden=!online;
-  $('state').textContent=online?'Connected':'Offline';
-  $('connect').disabled=false;
-  packet=null; $('build').disabled=true;
-  $('preview').textContent='Choose screens in Flowstage to get started.';
-}
-$('connect').onclick=()=>{
-  const match=/^fs-(44\d\d)-([a-f0-9]{48})$/.exec($('code').value.trim());
-  if(!match) return statusText('Use a pairing code from a project on ports 4400–4499.');
-  $('connect').disabled=true;
-  socket=new WebSocket('ws://localhost:'+match[1]+'/__fs/link/plugin/'+match[2]);
-  socket.onclose=()=>{ linked(false); statusText('Disconnected. Reconnect while the Flowstage window is open.') };
-  socket.onmessage=e=>{
-    const m=JSON.parse(e.data);
-    if(m.type==='link' && m.connected){
-      project=m.project; linked(true); $('project').textContent=project.name+' · localhost:'+match[1]; statusText('');
-    } else if(m.type==='project' && m.project.id===project.id){
-      packet=m;
-      $('preview').textContent=m.screens.length+' screens · '+m.tokens.length+' tokens · '+m.screens.map(s=>s.title).join(', ')+'. Adds a new version to this page. '+m.warnings.join(' ');
-      $('build').disabled=false;
+// Both ends use this transfer envelope. Keep small packets readable by the
+// original plugin. Large packets travel in ordered chunks with backpressure.
+function transfer(socket, progress = () => {}, channel = '') {
+  const limit = 128 * 1024 * 1024, step = 256 * 1024;
+  let incoming, writing = Promise.resolve();
+  let cancelled = false;
+  function check() {
+    if (cancelled || socket.readyState !== 1) throw Error('Connection lost. Send again after reconnecting.');
+  }
+  async function write(data) {
+    check();
+    const size = new Blob([data]).size;
+    if (size > limit) throw Error('Over 128 MiB. Send fewer frames at a time.');
+    const count = Math.ceil(data.length / step);
+    for (let i = 0; i < count; i++) {
+      const deadline = Date.now() + 30000;
+      while (socket.bufferedAmount > 2 * step) {
+        check();
+        if (Date.now() >= deadline) throw Error('Transfer stalled. Try again with fewer frames.');
+        await new Promise(r => setTimeout(r, 16));
+      }
+      check();
+      socket.send(channel + (count === 1 ? data : JSON.stringify({type:'part',i,count,data:data.slice(i*step,(i+1)*step)})));
+      if (count > 1) progress('Sending',i+1,count);
     }
+  }
+  return {
+    cancel() {
+      cancelled = true;
+      incoming = null;
+    },
+    send(packet) {
+      const result = writing.then(() => { check(); return write(JSON.stringify(packet)); });
+      writing = result.catch(() => {});
+      return result;
+    },
+    receive(raw) {
+      let msg;
+      try { msg = JSON.parse(raw); }
+      catch { incoming = null; throw Error('Unreadable transfer. Please send again.'); }
+      if (msg.type !== 'part') { incoming = null; return msg; }
+      if (msg.i === 0) incoming = {parts:[],count:msg.count,size:0};
+      if (!incoming || msg.i !== incoming.parts.length || msg.count !== incoming.count ||
+          !Number.isInteger(msg.count) || msg.count < 1 || msg.count > limit/step ||
+          typeof msg.data !== 'string' || msg.data.length > step || (incoming.size += new Blob([msg.data]).size) > limit) {
+        incoming = null;
+        throw Error('Incomplete transfer. Please send again.');
+      }
+      incoming.parts.push(msg.data);
+      progress('Receiving',msg.i+1,msg.count);
+      if (incoming.parts.length !== msg.count) return null;
+      const parts = incoming.parts;
+      incoming = null;
+      return JSON.parse(parts.join(''));
+    },
   };
-};
-$('disconnect').onclick=()=>socket.close();
-function run(action){
-  $('send').disabled=$('build').disabled=true;
-  statusText('Working…');
-  request=crypto.getRandomValues(new Uint32Array(4)).join('-');
-  parent.postMessage({pluginMessage:{request,action,project:project.id,scope:$('scope').value,data:action==='build'?packet:null}},'*');
 }
-$('build').onclick=()=>run('build');
-$('send').onclick=()=>run('review');
-window.onmessage=e=>{
-  if(!request || !e.data || !e.data.pluginMessage || e.data.pluginMessage.request!==request)return;
-  request=null;
-  const msg=e.data.pluginMessage;
-  $('send').disabled=false; $('build').disabled=!packet;
-  if(!project || msg.project!==project.id || socket.readyState!==1)return;
-  const raw=JSON.stringify(msg);
-  if(new Blob([raw]).size>32*1024*1024)return statusText('Over 32 MB. Send a smaller selection.');
-  socket.send(raw);
-  statusText(msg.message);
+
+const $ = id => document.getElementById(id);
+const make = (tag,text,cls='') => {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  el.className = cls;
+  return el;
 };
+let socket, wire, project, saved, view, waiting, scope='selection', reconnectTimer, retries=0, queued;
+let newScope='pages',snapshot,agent=false,editable=false,homeSocket,homeTimer,joining=false;
+const structural=prop=>['move layers','layers','layer order','screen name','screen size','screen position','prototype link','archive screen','restore screen'].includes(prop);
+let autoPage, automatic=false, selected=new Set(), returning=new Set(), includeNew=true;
+const statusText = (text='',error=false) => {
+  $('status').textContent=text;
+  $('status').classList.toggle('error',error);
+};
+function tab(name) {
+  for (const b of $('tabs').children) {
+    const active=b.dataset.tab===name;
+    b.setAttribute('aria-pressed',active);
+    $(b.dataset.tab).hidden=!active;
+  }
+}
+for (const b of $('tabs').children) b.onclick=()=>tab(b.dataset.tab);
+for (const b of $('more').children) b.onclick=()=>{
+  scope=b.dataset.scope;
+  for (const item of $('more').children) item.setAttribute('aria-pressed',item===b);
+};
+function run(action,args={}) {
+  if(waiting)return;
+  $('prepare').disabled=$('continue').disabled=$('newProject').disabled=true;
+  const request=crypto.getRandomValues(new Uint32Array(4)).join('-');
+  waiting={request,action};
+  for(const id of ['refresh','build','send','export','copy','disconnect','connect','reconnect']) $(id).disabled=true;
+  parent.postMessage({pluginMessage:{action,request,project:project?.id,...args}},'*');
+}
+function remembered(info) {
+  saved=info||null;
+  $('saved').hidden=!saved;
+  if(saved)$('existingFields').hidden=false;
+  if(saved)$('reconnect').textContent='Reconnect to '+saved.name;
+}
+let watchId,watchTimer,knownFrames=[];
+function stopWatch() {
+  if(watchId && project && socket?.readyState===1)send({type:'watchStopped'});
+  clearInterval(watchTimer);
+  watchId=null;
+  $('watchFrames').checked=false;
+  $('watchInfo').textContent='Check this selection every 8 seconds. Changes go to Flowstage for review.';
+}
+$('watchFrames').onchange=()=>{
+  if(!$('watchFrames').checked)return stopWatch();
+  if(!project || waiting){stopWatch();return statusText('Finish the current transfer first.');}
+  $('watchInfo').textContent='Reading selected frames…';
+  run('watch');
+};
+function online(yes) {
+  knownFrames=[];
+  stopWatch();
+  $('start').hidden=true;
+  $('pair').hidden=yes;
+  $('linked').hidden=!yes;
+  $('state').classList.toggle('online',yes);
+  $('state').textContent=yes?'Connected':'Offline';
+  autoPage=null;
+  $('autoRow').hidden=true;
+  $('auto').disabled=true;
+  $('auto').checked=false;
+  $('autoNote').hidden=true;
+  $('connect').disabled=$('reconnect').disabled=false;
+  view=null;queued=null;drawFamilies([]);
+  $('refresh').hidden=$('preview').hidden=$('build').hidden=$('version').hidden=true;
+  $('empty').hidden=false;
+  $('meta').textContent='';
+  $('send').hidden=true;
+  $('send').textContent='Send edits for review';
+  tab('sync');
+}
+function send(msg,confirmation) {
+  if(!project || socket?.readyState!==1) return statusText('Reconnect to finish this transfer.',true);
+  const active=wire;
+  active.send({...msg,project:project.id}).then(()=>{
+    if(active===wire && confirmation)statusText(confirmation);
+  }).catch(err=>{if(active===wire)statusText(err.message,true);});
+}
+function connect(code,resume=false) {
+  const match=/^fs-(44\d\d)-([a-f0-9]{48})$/.exec(code.trim());
+  if(!match)return statusText('Paste a code from a local project on ports 4400–4499.',true);
+  clearTimeout(reconnectTimer);
+  wire?.cancel();
+  socket?.close();
+  $('connect').disabled=$('reconnect').disabled=true;
+  $('state').textContent='Connecting…';
+  const ws=socket=new WebSocket('ws://localhost:'+match[1]+'/__fs/link/plugin/'+match[2]);
+  wire=transfer(ws,(verb,i,n)=>statusText(verb+' · '+i+'/'+n));
+  ws.onclose=()=>{
+    if(ws!==socket)return;
+    wire.cancel();
+    wire=null;
+    project=null;
+    online(false);
+    const retry=(joining || saved?.code===code) && retries<7;
+    waiting=null;
+    statusText(retry?'Waiting for the Flowstage window…':'Open the connection window in Flowstage and try again.');
+    if(retry)reconnectTimer=setTimeout(()=>connect(code,!joining),Math.min(12000,1500*2**retries++));
+  };
+  ws.onmessage=e=>{
+    if(ws!==socket)return;
+    try{
+      const m=wire.receive(e.data);
+      if(!m)return;
+      if(m.type==='link' && m.connected) {
+        if(resume && m.project.id!==saved?.project) { ws.close(); return; }
+        joining=false;
+        project=m.project;
+        retries=0;
+        online(true);
+        $('code').value='';
+        $('project').textContent=project.name;
+        $('details').textContent='localhost:'+match[1];
+        statusText();
+        if(!resume && $('remember').checked) {
+          remembered({code,project:project.id,name:project.name});
+          run('remember',{code,name:project.name});
+        } else run('status');
+      } else if(m.type==='inventory' && m.project===project?.id) {
+        knownFrames=m.ids;
+      } else if(m.type==='project' && m.project.id===project?.id) {
+        if(m.automatic && view?.rows.some(r=>r.kind==='conflict' || structural(r.prop)))return;
+        if(waiting) queued=m;
+        else preview(m);
+      } else if(m.type==='drafts') {
+        $('send').hidden=true;
+        statusText(m.count+(m.count===1?' draft':' drafts')+' saved. Send a new preview from Flowstage to confirm matches.');
+      }
+      else if(m.type==='reviewed')statusText(m.message || (m.conflicts?m.conflicts+(m.conflicts===1?' conflict':' conflicts')+' to review in Flowstage.':'Ready for review in Flowstage.'));
+      else if(m.type==='forgot'){remembered(null);run('forget');}
+    }catch(err){statusText(err.message,true);}
+  };
+}
+function preview(data) {
+  automatic=!!data.automatic;
+  if(!automatic){tab('sync');statusText('Comparing screens…');}
+  run('compare',{data});
+}
+function historyList(entries) {
+  $('activity').replaceChildren();
+  if(!entries.length)$('activity').append(make('p','No updates on this page yet.'));
+  for(const entry of entries){
+    const row=make('div',entry.message);
+    row.append(make('small',new Date(entry.at).toLocaleString()));
+    $('activity').append(row);
+  }
+}
+function locateButton(row) {
+  const button=make('button','','ghost locate');
+  button.title='Show in Figma';
+  button.setAttribute('aria-label','Show in Figma · '+row.name+' · '+row.prop);
+  button.innerHTML='<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 5V2h3m6 0h3v3m0 6v3h-3m-6 0H2v-3"/><circle cx="8" cy="8" r="2.5"/></svg>';
+  button.onclick=()=>run('locate',{i:row.i});
+  return button;
+}
+function toggleRow(title,detail,checked,change,symbol,row) {
+  const label=make('label','','grow');
+  const control=document.createElement('input');
+  control.type='checkbox';control.checked=checked;
+  control.onchange=()=>{change(control.checked);buttons();};
+  const text=make('span',title,'grow ell');
+  text.title=title+' · '+detail;
+  text.append(make('small',detail,structural(row?.prop)?'':'ell'));
+  label.append(control,text,make('em',symbol));
+  const line=make('div','','change');
+  line.append(label);
+  if(row?.nodeId)line.append(locateButton(row));
+  $('changes').append(line);
+}
+function buttons(){
+  const create=includeNew && view.added.length;
+  $('build').hidden=!create && !selected.size && !view.matched;
+  $('build').textContent=create&&!view.linked?'Create screens':!create&&!selected.size?'Confirm matches':'Apply updates';
+  $('send').hidden=!returning.size;
+  $('send').textContent='Send '+returning.size+' for review';
+}
+const screenCount=n=>n+(n===1?' linked screen':' linked screens');
+function drawFamilies(groups) {
+  const list=$('families');
+  const prior=JSON.stringify(groups);
+  if(list.dataset.state===prior)return;
+  list.dataset.state=prior;
+  list.replaceChildren();
+  $('familyTitle').textContent=groups.length?groups.length+' components':'Components';
+  $('familyHint').textContent=groups.length?'Select a component, instance, set or section with one set. Mappings apply to new screens and versions.':'Send a preview from Flowstage to see its components.';
+  for(const g of groups){
+    const row=make('div','','family');
+    const head=make('div','','row'), name=make('b',g.name,'ell grow');
+    name.title=g.name;
+    const count=g.count+(g.count===1?' use':' uses')+(g.states?' · '+g.states+' previews':'');
+    const badge=make('span',g.local?'Mapped':g.published?'Library':'Generated','kind');
+    head.append(name,badge);
+    const action=make('button',g.local?'Unlink':'Use selection');
+    action.onclick=()=>{
+      if(waiting)return;
+      automatic=false;
+      run('map',{name:g.name,unlink:!!g.local});
+    };
+    const meta=make('div','','row');
+    meta.append(make('small',count,'grow'),action);
+    row.append(head);
+    if(g.local)row.append(make('small',g.local.name,'source'));
+    if(g.tokens.length) {
+      const details=make('details','');
+      details.append(make('summary',g.tokens.length+(g.tokens.length===1?' token':' tokens')));
+      for(const t of g.tokens) {
+        const line=make('small','',t.value.length>18?'token long':'token');
+        line.append(make('span',t.path+(t.alias?' → '+t.alias:''),'grow'),make('b',t.value));
+        details.append(line);
+      }
+      row.append(details);
+    }
+    row.append(meta);
+    list.append(row);
+  }
+}
+function drawPlan(next) {
+  drawFamilies(next.families || []);
+  const keep=sameView(view,next);
+  if(autoPage && (autoPage!==next.page || !next.linked)) {
+    $('auto').checked=false;
+    $('autoNote').hidden=true;
+    autoPage=null;
+  }
+  $('auto').disabled=!next.linked;
+  $('autoRow').hidden=!next.linked;
+  view=next;
+  if(!keep) {
+    selected=new Set(next.rows.filter(r=>r.kind==='push' && !structural(r.prop)).map(r=>r.i));
+    returning=new Set(next.rows.filter(r=>r.kind==='pull' && r.canPull).map(r=>r.i));
+    includeNew=true;
+  }
+  const count=k=>view.rows.filter(r=>r.kind===k && (k!=='pull'||r.canPull)).length;
+  $('meta').textContent=screenCount(view.linked)+(view.rows.some(r=>structural(r.prop))?' · Select changes to apply':'');
+  $('refresh').hidden=$('preview').hidden=false;
+  $('empty').hidden=true;
+  $('version').hidden=!view.linked;
+  $('totals').replaceChildren();
+  for(const [label,n] of [['To Figma',count('push')+view.added.length],['To Flowstage',count('pull')],['Conflicts',count('conflict')]]) {
+    const cell=make('span',label,label==='Conflicts' && n?'warn':'');
+    cell.prepend(make('b',n));
+    $('totals').append(cell);
+  }
+  $('changes').replaceChildren();
+  if(view.added.length)toggleRow(view.added.length+(view.added.length===1?' new screen':' new screens'),view.added.join(', '),includeNew,v=>includeNew=v,'+');
+  for(const r of view.rows) {
+    const title=r.name+' · '+r.prop;
+    const picked=r.kind==='push'?selected:returning;
+    if(r.kind==='conflict') {
+      const row=make('div','','change');
+      const label=make('span',title,'grow');
+      label.append(make('small','App '+r.source+' / Figma '+r.current,'warn'));
+      row.append(label);
+      for (const [text,set,other] of [['Use app',selected,returning],['Use Figma',returning,selected]]) {
+        if(set===returning && !r.canPull)continue;
+        const b=make('button',text);
+        b.classList.toggle('primary',set.has(r.i));
+        b.onclick=()=>{
+          other.delete(r.i);
+          set.has(r.i)?set.delete(r.i):set.add(r.i);
+          for(const el of row.querySelectorAll('button'))el.classList.toggle('primary',el===b&&set.has(r.i));
+          buttons();
+        };
+        row.append(b);
+      }
+      if(r.nodeId)row.append(locateButton(r));
+      $('changes').append(row);
+    } else if(r.kind==='pull' && !r.canPull) {
+      const line=make('div','','change');
+      line.append(make('span',title+' · Kept in Figma','grow'));
+      if(r.nodeId)line.append(locateButton(r));
+      $('changes').append(line);
+    } else toggleRow(title,r.base+' → '+(r.kind==='push'?r.source:r.current),picked.has(r.i),
+      on=>on?picked.add(r.i):picked.delete(r.i),r.kind==='push'?'→':'←',r);
+  }
+  if(!view.rows.length && !view.added.length)$('changes').append(make('div','No pending property changes.','change'));
+  for(const warning of view.warnings)$('changes').append(make('div',warning,'change warn'));
+  buttons();
+}
+function sameView(a,b){return a && JSON.stringify(a)===JSON.stringify(b);}
+function cancelHome(){
+  clearTimeout(homeTimer);
+  const ws=homeSocket;
+  homeSocket=null;
+  ws?.close();
+  $('continue').disabled=false;
+}
+function editScope(){
+  cancelHome();
+  snapshot=null;
+  $('options').hidden=$('source').hidden=false;
+  $('pageList').hidden=newScope!=='pages';
+  $('confirm').hidden=true;
+  statusText();
+}
+$('existing').onclick=()=>{
+  $('existingFields').hidden=!$('existingFields').hidden;
+  if(!$('existingFields').hidden)$('code').focus();
+};
+$('newProject').onclick=()=>{
+  clearTimeout(reconnectTimer);
+  joining=false;
+  const ws=socket;socket=null;ws?.close();
+  $('pair').hidden=true;
+  $('start').hidden=false;
+  editScope();
+  run('pages');
+};
+$('back').onclick=()=>{editScope();online(false);};
+$('editScope').onclick=editScope;
+for(const group of ['source','modes'])for(const b of $(group).children)b.onclick=()=>{
+  for(const item of $(group).children)item.setAttribute('aria-pressed',b===item);
+  if(group==='source'){
+    newScope=b.dataset.kind;
+    $('pageList').hidden=newScope!=='pages';
+  } else {
+    agent=b===$('modes').lastElementChild;
+    editable=b===$('modes').children[1];
+    $('how').textContent=editable?'Edit text, layouts and supported vectors. Keep the original PNGs for comparison and complex artwork.':agent?'Queue a local build task for your agent. References are available immediately.':'Explore linked previews on Canvas with layer specs and local variables.';
+  }
+};
+$('prepare').onclick=()=>{
+  const pageIds=[...$('pageList').querySelectorAll(':checked')].map(b=>b.value);
+  if(newScope==='pages' && !pageIds.length)return statusText('Choose at least one page.',true);
+  statusText('Reading frames and variables…');
+  run('review',{scope:newScope,pageIds,editable});
+};
+function showReview(msg){
+  snapshot={type:'create',sourceId:msg.sourceId,name:msg.name,frames:msg.frames,variables:msg.variables,agent,editable};
+  const ids=new Set(msg.frames.map(f=>f.id));
+  const layers=msg.frames.flatMap(f=>f.layers);
+  const count=msg.frames.reduce((n,f)=>n+f.links.filter(l=>ids.has(l.to)).length,0);
+  $('options').hidden=$('source').hidden=$('pageList').hidden=true;
+  $('confirm').hidden=false;
+  $('reviewBox').replaceChildren(make('b',editable?'Editable project':agent?'Agent prototype':'Design reference'),
+    make('p',ids.size+' frames · '+new Set(msg.frames.map(f=>f.pageId)).size+' pages · '+count+' links'),
+    make('p',layers.filter(l=>l.type==='INSTANCE').length+' instances · '+msg.variables.length+' variables'),
+    ...(editable?[make('p',layers.length+' layers · '+layers.filter(l=>l.paths?.length || l.svgImage).length+' vector layers')]:[]),
+    make('p',msg.frames.slice(0,3).map(f=>f.name).join(' · ')+(ids.size>3?' …':''),'ell'));
+  statusText();
+}
+$('continue').onclick=()=>{
+  if(!snapshot || waiting)return;
+  cancelHome();
+  const key=Array.from(crypto.getRandomValues(new Uint8Array(24)),v=>v.toString(16).padStart(2,'0')).join('');
+  run('openHome',{key});
+  statusText('Connecting to Flowstage Home…');
+  let tries=0;
+  function join(){
+    $('continue').disabled=true;
+    const ws=homeSocket=new WebSocket('ws://localhost:4400/__fs/link/plugin/'+key);
+    const channel=transfer(ws,(verb,i,n)=>statusText(verb+' · '+i+'/'+n));
+    ws.onclose=()=>{
+      if(homeSocket!==ws)return;
+      if(tries++<24)homeTimer=setTimeout(join,500);
+      else {cancelHome();statusText('Start or update Flowstage Home on port 4400, then try again.',true);}
+    };
+    ws.onmessage=async e=>{
+      if(homeSocket!==ws)return;
+      try {
+        const m=channel.receive(e.data);
+        if(m?.type==='link' && m.connected && m.project.id==='home'){
+          tries=24;
+          await channel.send(snapshot);
+          statusText('Finish creating your project in the browser.');
+        } else if(m?.type==='created' && /^44\d\d$/.test(m.port) && /^[a-f0-9]{48}$/.test(m.key)){
+          cancelHome();
+          snapshot=null;
+          $('remember').checked=$('rememberNew').checked;
+          joining=true;retries=0;
+          statusText('Connecting to your new project…');
+          connect('fs-'+m.port+'-'+m.key);
+        }
+      } catch(err){cancelHome();statusText(err.message,true);}
+    };
+  }
+  homeTimer=setTimeout(join,450);
+};
+
+$('connect').onclick=()=>connect($('code').value.trim());
+$('code').onkeydown=e=>{if(e.key==='Enter') $('connect').click();};
+$('reconnect').onclick=()=>connect(saved.code,true);
+$('clear').onclick=()=>{clearTimeout(reconnectTimer);remembered(null);run('forget');};
+$('disconnect').onclick=()=>{
+  clearTimeout(reconnectTimer);
+  const ws=socket;
+  wire?.cancel();wire=null;socket=null;project=null;ws.close();online(false);statusText('Disconnected.');
+};
+$('auto').onchange=()=>{autoPage=$('auto').checked?view.page:null;$('autoNote').hidden=!$('auto').checked;};
+$('refresh').onclick=()=>{automatic=false;run('refresh');};
+$('build').onclick=()=>run('apply',{selected:[...selected],includeNew});
+$('copy').onclick=()=>run('version');
+$('send').onclick=()=>view?run('send',{selected:[...returning]}):run('review',{scope:'changes'});
+$('export').onclick=()=>{statusText('Preparing references…');run('review',{scope,known:scope==='file'?knownFrames:[]});};
+// Section PNGs can include a 40px margin on each side even with
+// useAbsoluteBounds. Only trim when both exported dimensions confirm it.
+async function alignSection(frame) {
+  if(frame.layers?.[0]?.type!=='SECTION' || !frame.png)return;
+  const scale=Math.min(1,2400/Math.max(frame.w,frame.h));
+  const image=new Image();
+  image.src='data:image/png;base64,'+frame.png;
+  await image.decode();
+  const w=Math.round(frame.w*scale),h=Math.round(frame.h*scale);
+  const dx=image.naturalWidth-w,dy=image.naturalHeight-h;
+  if(!w || !h || dx<2 || dy<2 || Math.abs(dx-80*scale)>1 || Math.abs(dy-80*scale)>1)return;
+  const canvas=document.createElement('canvas');
+  canvas.width=w;
+  canvas.height=h;
+  canvas.getContext('2d').drawImage(image,-Math.round(dx/2),-Math.round(dy/2));
+  frame.png=canvas.toDataURL('image/png').split(',')[1];
+}
+window.onmessage=async e=>{
+  const msg=e.data?.pluginMessage;
+  if(!waiting || !msg || msg.request!==waiting.request)return;
+  if(msg.type==='review') {
+    try {
+      for(const frame of msg.frames)if(frame.layers?.[0]?.type==='SECTION')await alignSection(frame);
+    } catch { msg.type='error';msg.message='Unable to align the section preview. Try exporting its frames.'; }
+    if(msg.request!==waiting?.request)return;
+  }
+  const action=waiting.action;
+  waiting=null;
+  $('prepare').disabled=$('continue').disabled=$('newProject').disabled=false;
+  for(const id of ['refresh','build','send','export','copy','disconnect','connect','reconnect']) $(id).disabled=false;
+  if(action==='watch' || action==='poll') {
+    if(msg.type==='error')stopWatch();
+    else if(project && msg.project===project.id && $('watchFrames').checked) {
+      watchId=msg.watchId;
+      $('watchInfo').textContent='Watching '+msg.watchCount+(msg.watchCount===1?' frame':' frames')+' · Checked '+new Date().toLocaleTimeString();
+      if(action==='watch')watchTimer=setInterval(()=>{
+        if(!waiting && project && watchId && socket?.readyState===1)run('poll',{watchId});
+      },8000);
+    } else return;
+  }
+  if(msg.type==='ready') {
+    $('filename').textContent=msg.file;
+    remembered(msg.pairing);
+    if(saved)connect(saved.code,true);
+  } else if(msg.type==='pages') {
+    $('pageList').replaceChildren();
+    for(const p of msg.pages) {
+      const label=make('label',''),box=make('input','');
+      box.type='checkbox';box.checked=p.id===msg.current;box.value=p.id;
+      label.append(box,document.createTextNode(p.name));
+      $('pageList').append(label);
+    }
+  } else if(msg.type==='review' && !project && !$('start').hidden) {
+    showReview(msg);
+  } else if(msg.type==='error') {
+    statusText(msg.message,true);
+    if(action==='remember'){remembered(null);run('status');}
+  } else if(msg.type==='forgot')statusText('Pairing forgotten.');
+  else if(project && project.id===msg.project) {
+    if(msg.type==='saved')run('status');
+    if(msg.type==='status') {
+      $('details').textContent=msg.file+' / '+msg.page;
+      $('send').hidden=!msg.screens;
+      $('meta').textContent=screenCount(msg.screens);
+      send({type:'identity',sourceId:msg.sourceId,file:msg.file,page:msg.page,remember:saved?.project===project.id});
+      historyList(msg.history);
+    }
+    if(msg.type==='plan' || msg.type==='applied') {
+      drawPlan(msg.view);historyList(msg.history);
+      statusText(msg.message || (view.matched?'Confirm matching values to use them as the next comparison point.':''));
+      if(msg.type==='applied')send({type:'result',message:msg.message});
+      else if(automatic && $('auto').checked && autoPage===view.page && !view.warnings.length && !view.rows.some(r=>r.kind==='conflict' || structural(r.prop)) && !msg.message) {
+        const safe=view.rows.filter(r=>r.kind==='push' && r.prop!=='variant' && !structural(r.prop)).map(r=>r.i);
+        if(safe.length || view.matched)run('apply',{selected:safe,includeNew:false});
+      }
+    }
+    if(msg.type==='review'){send(msg,msg.watchId?'Sent watched frames for review.':msg.message);}
+  }
+  if(!waiting && queued && project) {const next=queued;queued=null;preview(next);}
+};
+run('init');
 </script>
+</html>

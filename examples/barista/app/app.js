@@ -61,7 +61,7 @@ const $ = (s) => document.querySelector(s);
 const money = (n) => '$' + n.toFixed(2);
 const total = (items) => items.reduce((a, i) => a + i.price, 0);
 const drink = (id) => DRINKS.find((d) => d.id === id);
-const cup = (d, size = 44) => `<span data-fs-component="Cup" class="cup" style="--h:${d.hue};width:${size}px;height:${size}px"><svg viewBox="0 0 24 24" width="${size * 0.5}" height="${size * 0.5}"><path d="M5 8h12v6a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z M17 10h1.5a2.5 2.5 0 0 1 0 5H17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M8 3c0 1.5 1.5 1.5 1.5 3M12 3c0 1.5 1.5 1.5 1.5 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>`;
+const cup = (d, size = 44) => `<span data-fs-component="Cup" data-fs-swap-prop="Drink icon" data-fs-variant="Drink=${d.name}, Size=${size}" class="cup" style="--h:${d.hue};width:${size}px;height:${size}px"><svg viewBox="0 0 24 24" width="${size * 0.5}" height="${size * 0.5}"><path d="M5 8h12v6a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z M17 10h1.5a2.5 2.5 0 0 1 0 5H17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M8 3c0 1.5 1.5 1.5 1.5 3M12 3c0 1.5 1.5 1.5 1.5 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></span>`;
 const soldOut = (id) => id === 'coldbrew' && tweak('soldOut', false);
 let toastT;
 function toast(msg) { const t = $('#toast'); if (!t) return; t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2200); }
@@ -72,7 +72,7 @@ function backBar(title) {
 }
 function emptyState(message) { return `<p data-fs-component="EmptyState" class="empty">${message}</p>`; }
 function drinkRow(d, { out = false } = {}) {
-  return `<li data-fs-component="DrinkRow" class="${out ? 'out' : ''}" data-fs="drink-${d.id}" onclick="openDrink('${d.id}')">
+  return `<li data-fs-component="DrinkRow" data-fs-variant="Drink=${d.name}, State=${out ? 'Sold out' : 'Available'}" class="${out ? 'out' : ''}" data-fs="drink-${d.id}" onclick="openDrink('${d.id}')">
     ${cup(d)}
     <div class="grow"><b>${d.name}</b><span>${out ? 'Sold out today' : d.blurb}</span></div>
     <span class="price">${money(d.price)}</span>
@@ -91,13 +91,13 @@ function milkControl() {
   return `<div data-fs-component="MilkControl" class="opts">${MILKS.map((m) => `<button class="${pick.milk === m ? 'on' : ''}" data-fs="milk-${m.toLowerCase()}" onclick="setPick('milk','${m}')"><i></i>${m}</button>`).join('')}</div>`;
 }
 function statusRing(o) {
-  return `<div data-fs-component="StatusRing" class="ring ${o.status}" data-fs="status">${o.status === 'ready' ? '✓' : cup(drink(o.items[0].id), 96)}</div>`;
+  return `<div data-fs-component="StatusRing" data-fs-variant="State=${o.status}" class="ring ${o.status}" data-fs="status">${o.status === 'ready' ? '✓' : cup(drink(o.items[0].id), 96)}</div>`;
 }
 function statusTrack(index) {
   return `<ol data-fs-component="StatusTrack" class="track">${['Received', 'Preparing', 'Ready'].map((t, n) => `<li class="${n <= index ? 'on' : ''}"><i></i>${t}</li>`).join('')}</ol>`;
 }
 function ticket(o, kind) {
-  return `<article data-fs-component="Ticket" class="ticket ${kind}" data-fs="order-${o.id}">
+  return `<article data-fs-component="Ticket" data-fs-variant="State=${kind}" class="ticket ${kind}" data-fs="order-${o.id}">
     <header><b>#${o.id} · ${o.name}</b><span>${new Date(o.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></header>
     <ul>${o.items.map((i) => `<li>${drink(i.id).name} <span>${i.size} · ${i.milk}</span></li>`).join('')}</ul>
     ${kind === 'ready' ? '<span class="done">Waiting for pickup</span>' : primaryButton({
@@ -107,7 +107,7 @@ function ticket(o, kind) {
   </article>`;
 }
 function primaryButton({ label, fs, action, disabled = false, small = false, ok = false }) {
-  return `<button data-fs-component="PrimaryButton" class="primary${small ? ' sm' : ''}${ok ? ' ok' : ''}" data-fs="${fs}"${disabled ? ' disabled' : ''} onclick="${action}">${label}</button>`;
+  return `<button data-fs-component="PrimaryButton" data-fs-variant="Size=${small ? 'Compact' : 'Regular'}, Tone=${ok ? 'Success' : 'Primary'}" data-fs-text-prop="Label" class="primary${small ? ' sm' : ''}${ok ? ' ok' : ''}" data-fs="${fs}"${disabled ? ' disabled' : ''} onclick="${action}">${label}</button>`;
 }
 
 // ---------- screens ----------
@@ -242,9 +242,10 @@ function buttonPreview() {
   const state = params.get('fs.state') || 'Default';
   const loading = state === 'Loading';
   const text = document.createElement('span');
+  text.setAttribute('data-fs-text-prop','Label');
   text.textContent = params.get('fs.label') || 'Add to order';
   const icon = loading ? '<span class="brew-spinner" aria-hidden="true"></span>' : enabled('icon',true)
-    ? '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>' : '';
+    ? '<svg data-fs-visible-prop="Leading icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>' : '';
   const button = primaryButton({label:icon+text.outerHTML,fs:'preview-button',small:enabled('small'),ok:enabled('ok'),
     disabled:loading || state==='Disabled',action:'previewClick(this)'});
   const style = ['Hover','Pressed','Focus','Loading'].includes(state) ? state.toLowerCase() : 'normal';
