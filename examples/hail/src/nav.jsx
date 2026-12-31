@@ -87,7 +87,7 @@ export default function NavView({ route, p, pickup, drop, eta, children }) {
       </div>
       <div className="nav-car" ref={car}>
         <span className="halo" />
-        <img src="/cars/top.png" alt="" />
+        <img src="/cars/top.webp" alt="" />
       </div>
       <div className="nav-sky" />
       <div className="glass navbanner">

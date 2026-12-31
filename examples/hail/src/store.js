@@ -6,9 +6,9 @@ import { useSyncExternalStore } from 'react';
 const KEY = 'hail.trip.v1';
 
 export const RIDES = {
-  comfort: { id: 'comfort', name: 'Comfort', mins: 6, seats: 4, price: 18.99, car: 'Sapphire Sedan', color: '#2f5d8a', img: '/cars/comfort.png' },
-  premium: { id: 'premium', name: 'Premium', mins: 2, seats: 4, price: 27.99, car: 'Obsidian SUV', color: '#2b2d31', img: '/cars/premium.png' },
-  xl: { id: 'xl', name: 'Grand XL', mins: 9, seats: 6, price: 36.99, car: 'Burgundy 3-Row SUV', color: '#7a3f38', img: '/cars/xl.png' },
+  comfort: { id: 'comfort', name: 'Comfort', mins: 6, seats: 4, price: 18.99, car: 'Sapphire Sedan', color: '#2f5d8a', img: '/cars/comfort.webp' },
+  premium: { id: 'premium', name: 'Premium', mins: 2, seats: 4, price: 27.99, car: 'Obsidian SUV', color: '#2b2d31', img: '/cars/premium.webp' },
+  xl: { id: 'xl', name: 'Grand XL', mins: 9, seats: 6, price: 36.99, car: 'Burgundy 3-Row SUV', color: '#7a3f38', img: '/cars/xl.webp' },
 };
 
 export const PLACES = [

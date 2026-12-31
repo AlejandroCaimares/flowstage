@@ -114,7 +114,7 @@ function Car({ d, p }) {
   return (
     <g className="car" style={{ offsetPath: `path('${d}')`, offsetDistance: `${p * 100}%`, offsetRotate: 'auto' }}>
       <ellipse cx="1" cy="2.5" rx="20" ry="9" fill="rgba(0,0,0,.35)" filter="url(#soft)" />
-      <image href="/cars/top.png" x="-22" y="-11" width="44" height="22" />
+      <image href="/cars/top.webp" x="-22" y="-11" width="44" height="22" />
     </g>
   );
 }
@@ -189,7 +189,7 @@ export default function MapView({ route, p = 0, pickup, drop, rider, radar, heat
       {still && STILL_CARS.map(([x, y, r], i) => (
         <g key={i} transform={`translate(${x} ${y}) rotate(${r})`}>
           <ellipse cx="1" cy="2" rx="13" ry="6" fill="rgba(0,0,0,.3)" filter="url(#soft)" />
-          <image href="/cars/top.png" x="-15" y="-7.5" width="30" height="15" />
+          <image href="/cars/top.webp" x="-15" y="-7.5" width="30" height="15" />
         </g>
       ))}
       {preview && <Route d={PA} id="gA" dim />}

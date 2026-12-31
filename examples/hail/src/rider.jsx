@@ -32,7 +32,7 @@ function Home() {
           <span className="tag">This morning</span>
           <b>Premium, 20% off</b>
           <small>Arrive in style. Drivers 2 min away.</small>
-          <img src="/cars/premium.png" alt="" />
+          <img src="/cars/premium.webp" alt="" />
         </div>
       </Sheet>
     </>
@@ -203,7 +203,7 @@ function InTrip({ t }) {
             <div><small className="kicker" style={{ color: 'rgba(255,255,255,.6)' }}>Arriving</small><div className="h big" style={{ color: '#fff' }}>9:58 <span style={{ fontSize: 20, opacity: .7 }}>AM</span></div></div>
             <div style={{ textAlign: 'right' }}><b style={{ fontSize: 17 }}>{t.dest}</b><br /><small>14 min · 4.8 mi</small></div>
           </div>
-          <div className="track"><i style={{ width: `${pct}%` }} /><img src="/cars/top.png" alt="" style={{ left: `${pct}%` }} /></div>
+          <div className="track"><i style={{ width: `${pct}%` }} /><img src="/cars/top.webp" alt="" style={{ left: `${pct}%` }} /></div>
         </div>
         <div className="actions">
           <button className="gbtn wide"><Icon n="share" size={18} /> Share trip</button>
