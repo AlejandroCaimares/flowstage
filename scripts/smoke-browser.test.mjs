@@ -1,10 +1,11 @@
-// Smoke test in a real browser: the host boots, and Layers works on all three tabs.
+// Smoke test in a real browser: the host boots, Layers works on all three tabs, Canvas pages open in any order, and an import offers Find screens.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CLI, EXAMPLE, startHost } from './smoke-helpers.mjs';
+import { CLI, EXAMPLE, startHost, tmpProject } from './smoke-helpers.mjs';
 
 let server, base;
 before(async () => {
@@ -106,4 +107,36 @@ test('Canvas pages load on first use, and the open page is always the one on top
   if (/No Chrome found/.test(out)) return t.skip('needs Chrome');
   assert.match(out, /eval: true/, out);
   assert.doesNotMatch(out, /exception:/, out);
+});
+
+test('after an import the Canvas offers Find screens once', async (t) => {
+  const { tmp, dir } = tmpProject();
+  const marker = path.join(dir, '.flowstage', 'find-screens.pending');
+  fs.mkdirSync(path.dirname(marker), { recursive: true });
+  fs.writeFileSync(marker, 'x');
+  const { srv, url } = await startHost(dir);
+  const exercise = async () => {
+    for (let i = 0; i < 40; i++) {
+      const dialog = document.querySelector('.fs-find-screens[open]');
+      if (dialog) {
+        dialog.querySelector('.cv-page-dialog-actions .btn').click();
+        for (let n = 0; n < 40 && (await (await fetch('__fs/screens/pending')).json()).pending; n++) await new Promise((r) => setTimeout(r, 50));
+        return 'offered';
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return 'nothing';
+  };
+  const visit = () => {
+    const r = spawnSync(process.execPath, [CLI, 'shot', url + '/#/canvas', '--wait', '1500', '--eval', '(' + exercise + ')()',
+      '--out', path.join(tmp, 'shot.png')], { encoding: 'utf8', timeout: 60000 });
+    return r.stdout + r.stderr;
+  };
+  try {
+    const first = visit();
+    if (/No Chrome found/.test(first)) return t.skip('needs Chrome');
+    assert.match(first, /eval: "offered"/, first);
+    assert.equal(fs.existsSync(marker), false);
+    assert.match(visit(), /eval: "nothing"/);
+  } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });

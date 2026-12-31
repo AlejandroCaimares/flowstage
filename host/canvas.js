@@ -1499,6 +1499,11 @@ export function mountCanvas(root, ctx, route) {
 
   refreshBranches();
   if (!captureMode) pollBranches();
+  // Once, right after `flowstage import`: offer the app's routes as screens.
+  if (!captureMode && !ctx.static && !ctx.guest) setTimeout(async () => {
+    const { maybeOpenFindScreens } = await import('./find-screens.js');
+    if (!unmounted) await maybeOpenFindScreens(ctx);
+  }, 600);
   paintTokensPage(p);
   paintComponentsPage(p);
   paintDocsPage(p);
