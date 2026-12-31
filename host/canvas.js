@@ -1,3 +1,4 @@
+import { clipItems, clips } from './clip.js';
 import { paintFigmaWaiting } from './figma-import-ui.js';
 import { responsiveDevice, responsiveKey } from './responsive-core.js';
 import { openResponsiveSet } from './responsive-ui.js';
@@ -195,7 +196,7 @@ export function mountCanvas(root, ctx, route) {
     f.envExtra = { frozen: cfg.frozen !== false, variant: sc.variant ?? null };
     f.screenId = id; // the where-used map rereads this screen whenever its frame reloads
     const radius = d.kind === 'desktop' ? 'var(--radius)' : f.screen.style.borderRadius;
-    const pic = h('div', { class: 'cv-card-picture', 'aria-hidden': 'true', style: `border-radius:${radius}` });
+    const pic = h('div', { class: 'cv-card-picture', 'aria-hidden': 'true', style: `border-radius:${radius}${d.over ? `;inset:${[1, 2, 3, 0].map((i) => -d.over[i] + 'px').join(' ')}` : ''}` });
     const frameBox = h('div', { class: 'cv-frame cv-virtual', style: `width:${f.outerW}px;height:${f.outerH}px` }, f.el, pic);
     const entry = { frame: f, screen: sc, pic, frameBox, override: responsiveKey(override) };
     // Pins stay above the picture and live frame and resolve against either source.
@@ -229,7 +230,7 @@ export function mountCanvas(root, ctx, route) {
                 return { x: Math.ceil(b.left + b.w + 100), y: Math.ceil(b.top + 48) };
               }, focus: focusSection });
           } }] : []),
-          ...compareItems(ctx, sc, () => pageId), ...a11yItems(ctx, { screen: sc, frame: f,
+          ...clipItems(ctx, sc), ...compareItems(ctx, sc, () => pageId), ...a11yItems(ctx, { screen: sc, frame: f,
           withFrame: (fn) => withLayerFrame(card.dataset.boardId, fn, null),
           pick: (node) => withLayerFrame(card.dataset.boardId, (frame, c) => { designCard = c; return ctx.design.pickInScreen(frame, node); }, false) })])),
       frameBox,
@@ -693,6 +694,7 @@ export function mountCanvas(root, ctx, route) {
     if (item.type === 'screen') {
       const sc = byId.get(item.screen);
       items.push({ label: 'Open in Prototype', hint: '↵', icon: I.chevron, run: () => ctx.go('#/prototype?screen=' + encodeURIComponent(item.screen) + '&solo=auto') });
+      for (const it of clipItems(ctx, sc)) items.push({ label: 'Clip content', checked: clips(sc), run: it.run });
       items.push({ label: 'State grid', icon: I.grid, run: () => ctx.go(gridHash({ screen: item.screen })) });
       if (m.cover !== item.screen && !ctx.static && !ctx.guest) items.push({ label: 'Set as cover', icon: I.image, run: async () => {
         const r = await fetch('__fs/cover', { method: 'POST', body: JSON.stringify({ screen: item.screen }) }).then((r2) => r2.json()).catch(() => ({}));

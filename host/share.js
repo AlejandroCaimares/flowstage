@@ -1,4 +1,5 @@
-import { openFigma } from './figma-exchange.js';
+import { welcomeFigma } from './figma-import-ui.js';
+import { openFigma, watchCloud } from './figma-exchange.js';
 // Share: export a shared copy from the host (the same as `flowstage export`), download it as a zip, preview it.
 import { h, copyText } from './util.js';
 import { menu as dropdown, closeMenu } from './menu.js';
@@ -9,11 +10,18 @@ export const SHARE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill=
 const size = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
 
 export function createShare(ctx) {
+  watchCloud(ctx);
   const url=new URL(location.href);
   if (url.searchParams.get('figma')==='created') {
     url.searchParams.delete('figma');
     history.replaceState(history.state,'',url);
     setTimeout(()=>openFigma(ctx,true),0);
+  }
+  if (url.searchParams.get('figma')==='new') {
+    const params=new URLSearchParams(url.search);
+    for(const key of ['figma','note','build'])url.searchParams.delete(key);
+    history.replaceState(history.state,'',url);
+    setTimeout(()=>welcomeFigma(ctx,params),0);
   }
   let el = null;
   let anchor = null;

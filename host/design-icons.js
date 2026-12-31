@@ -49,6 +49,7 @@ export const I = {
   alignC: s('<path d="M3 5h10M5 8h6M4 11h8"/>'),
   alignR: s('<path d="M13 2.5v11M3.5 5h7M6.5 8h4M4.5 11h6"/>'),
   alignJ: s('<path d="M3 5h10M3 8h10M3 11h10"/>'),
+  glass: s('<rect x="2.5" y="4" width="11" height="8" rx="4"/><path d="M5 9.5c.2-1.6 1.4-2.9 3-3.2"/>'),
   shadow: s('<rect x="2.5" y="2.5" width="8.5" height="8.5" rx="1.5"/><path d="M13.5 5.5v6.5a1.5 1.5 0 0 1-1.5 1.5H5.5"/>'),
   stroke: s('<rect x="2.5" y="2.5" width="11" height="11" rx="2"/>'),
   send: '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l1.5 4.1 4.1 1.5-4.1 1.5L8 12.7 6.5 8.6 2.4 7.1l4.1-1.5zM12.8 10.6l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>',

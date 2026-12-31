@@ -168,11 +168,11 @@ export function componentUrl(story, base, appUrl, values, controls = story.contr
   return url.href;
 }
 
-export function galleryStories({ gallery, names = [], props = {}, generated = [], sets = {} }) {
-  return [...new Set(names)].map((name) => ({ id: 'gallery:' + name, title: name, group: sets[name]?.group || 'Gallery',
+export function galleryStories({ gallery, names = [], props = {}, generated = [], sets = {}, groups = {} }) {
+  return [...new Set(names)].map((name) => ({ id: 'gallery:' + name, title: name, group: sets[name]?.group || (Object.hasOwn(groups,name) && groups[name]) || 'Gallery',
     ...(sets[name] && {axis:sets[name].axis}),
     path: generated.includes(name) ? '/flowstage-'+name+'.html' : gallery.replaceAll('{name}', encodeURIComponent(name)), device: COMPONENT_DEVICE.id, controls: argsToTweaks(props[name], sets[name] && Object.fromEntries(Object.keys(props[name] || {}).map(key=>[key,{
-      name:sets[name].labels?.[key], options:key===sets[name].axis ? sets[name].options : undefined,
+      name:sets[name].labels?.[key], options:key===sets[name].axis ? sets[name].options : sets[name].choices?.[key],
     }]))),
     ...(Object.hasOwn(props,name) && { args:props[name] }) }));
 }
@@ -217,8 +217,11 @@ export function checkComponentsConfig(config) {
     new Set(set.options).size!==set.options.length || !set.options.includes(config.props?.[name]?.[set.axis]) ||
     set.options.some(v=>typeof v!=='string' || !plain.test(v) || !v.trim()) ||
     (set.group!==undefined && typeof set.group!=='string') ||
+    (set.choices!==undefined && (!object(set.choices) || Object.values(set.choices).some(list=>!Array.isArray(list) || !list.length || list.some(v=>typeof v!=='string')))) ||
     (set.labels!==undefined && (!object(set.labels) || Object.values(set.labels).some(label=>typeof label!=='string'))))))
-    errors.push('components.sets needs an axis with a default prop and 2–16 unique state names');
+    errors.push('components.sets needs an axis with a default prop, 2–16 unique state names and optional lists of choices');
+  if (config.groups !== undefined && (!object(config.groups) || Object.values(config.groups).some(group=>typeof group!=='string' || !group.trim())))
+    errors.push('components.groups must map component names to group names');
   if (config.generated !== undefined && (!Array.isArray(config.generated) || config.generated.some(name=>typeof name!=='string' || !/^[A-Z]\w*$/.test(name))))
     errors.push('components.generated must list generated component names');
   if (config.framework !== undefined && !['react','vue','svelte'].includes(config.framework)) errors.push('Unknown components.framework');

@@ -29,7 +29,8 @@ export function mountCapture(root, ctx, route) {
   document.documentElement.dataset.appTheme = theme;
   const d = ctx.device(p.get('device') || sc.device);
   const f = createFrame({ device: d, theme, bezel: false, chrome: !component, interactive: false, readyTimeout: m.app?.readyTimeout });
-  const wrap = h('div', { class: 'cap-wrap', style: `width:${f.outerW}px;height:${f.outerH}px` }, f.el);
+  const wrap = h('div', { class: 'cap-wrap', style: `width:${f.picW}px;height:${f.picH}px` }, f.el);
+  if (d.over) { f.el.style.left = d.over[0] + 'px'; f.el.style.top = d.over[1] + 'px'; }
   root.append(wrap);
 
   (async () => {

@@ -15,6 +15,8 @@
 //   author, created, updated, task?: comment id once sent,
 //   props: { 'css-property' | 'text': { from, to } }   // to may be "var(--token)"
 // }
+import { canClip, clips, setClip } from './clip.js';
+import { GLASS_DEFAULT, GLASS_FIELDS, glassCss, isGlass, parseGlass } from './glass-core.js';
 import { h, debounce } from './util.js';
 import { createDevPanel, devHash } from './dev-mode.js';
 import { zoomControls } from './zoom-controls.js';
@@ -35,15 +37,15 @@ const KIND = {
   color: 'color', 'background-color': 'color', 'border-color': 'color',
   'font-size': 'length', 'letter-spacing': 'length', 'line-height': 'lineh', gap: 'length', 'border-width': 'length', 'border-radius': 'length',
   'padding-top': 'length', 'padding-right': 'length', 'padding-bottom': 'length', 'padding-left': 'length', width: 'length', height: 'length',
-  'font-weight': 'number', opacity: 'number', 'font-family': 'font', 'box-shadow': 'shadow',
+  'font-weight': 'number', opacity: 'number', 'font-family': 'font', 'box-shadow': 'shadow', '--glass': 'glass',
 };
-const TOKEN_KINDS = { color: ['color'], length: ['length'], lineh: ['number', 'length'], number: ['number'], font: ['font', 'other'], shadow: ['shadow', 'other'] };
+const TOKEN_KINDS = { color: ['color'], length: ['length'], lineh: ['number', 'length'], number: ['number'], font: ['font', 'other'], shadow: ['shadow', 'other'], glass: ['glass'] };
 // Name hints: tokens whose name fits the property are listed first.
 const HINT = {
   color: /text|fg|foreground|content|ink|on-|color/, 'background-color': /bg|background|surface|fill|canvas|layer|card|color/, 'border-color': /border|stroke|line|outline|divider|color/,
   'font-size': /font|text|size|type|heading|body|caption/, 'line-height': /line|leading|height/, 'letter-spacing': /letter|tracking|spacing/,
   'font-weight': /weight|font/, 'font-family': /font|family|type/, gap: /space|spacing|gap|size/, 'border-radius': /radius|round|corner|shape/, 'border-width': /border|stroke|width/,
-  'box-shadow': /shadow|elev/, opacity: /opacity|alpha/, width: /size|width|space/, height: /size|height|space/,
+  'box-shadow': /shadow|elev/, '--glass': /glass|material/, opacity: /opacity|alpha/, width: /size|width|space/, height: /size|height|space/,
 };
 ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'].forEach((p) => { HINT[p] = /space|spacing|pad|inset|gap|size/; });
 const START = ['flex-start', 'start', 'normal', 'left', 'stretch', 'baseline', 'self-start'];
@@ -132,7 +134,7 @@ export function createDesign(ctx) {
   }
   /** Give one app the changes; its badge says how many show there. */
   function sendTo(f, p = payload()) {
-    return f.rpc('editSet', { edits: p.filter((e) => e.variant === variantOf(f)) }, 3000).then((r) => {
+    return f.rpc('editSet', { edits: p.filter((e) => e.variant === variantOf(f)), glass: new URL('./__fs/glass.js', document.baseURI).href }, 3000).then((r) => {
       const L = overlayOf(f);
       if (L && r) { L.applied = r.applied || 0; paintBadge(L); }
     }).catch(() => {});
@@ -407,7 +409,8 @@ export function createDesign(ctx) {
       element: labelText(e.label), layer: e.label?.layer || null, selector: e.selector, target: e.target || null, within: e.within || [], source: e.source || null,
       place: e.anchor ? placeOf(e.anchor, ctx.manifest) : null, path: e.path, scope: e.scope, device: e.device, theme: e.theme,
       ...(e.variant != null && { variant: e.variant, screen: e.anchor?.screen }),
-      changes: Object.entries(e.props).map(([prop, v]) => ({ prop, from: v.from, to: v.to, token: varName(v.to) })),
+      changes: Object.entries(e.props).map(([prop, v]) => ({ prop, from: v.from, to: v.to, token: varName(v.to),
+        ...(prop === '--glass' && { note: 'Glass is drawn by flowstage-glass.js. Load it in the app (see references/design-systems.md, Glass).' }) })),
     };
   }
   async function sendToAgent() {
@@ -882,7 +885,10 @@ export function createDesign(ctx) {
       layoutRows.push(h('div', { class: 'ds-line' }, row(field('padding-right', { icon: 'padR', title: 'Right padding' }), field('padding-bottom', { icon: 'padB', title: 'Bottom padding' })), end()));
     }
     const clip = /hidden|clip/.test(currentValue('overflow') || st.overflow || '');
-    layoutRows.push(h('label', { class: 'ds-check' }, h('input', { type: 'checkbox', checked: clip, onchange: (e) => set('overflow', e.target.checked ? 'hidden' : 'visible') }), h('span', null, 'Clip content')));
+    // The screen's own frame: the setting belongs to the screen, and applies at once.
+    const screen = (s.crumbs || []).length <= 2 && ctx.manifest.screens?.find((x) => x.id === sel.L.opts.screen?.());
+    if (canClip(ctx, screen)) layoutRows.push(h('label', { class: 'ds-check' }, h('input', { type: 'checkbox', 'data-fs': 'clip-screen', checked: clips(screen), onchange: (e) => setClip(ctx, screen, e.target.checked) }), h('span', null, 'Clip content')));
+    else layoutRows.push(h('label', { class: 'ds-check' }, h('input', { type: 'checkbox', checked: clip, onchange: (e) => set('overflow', e.target.checked ? 'hidden' : 'visible') }), h('span', null, 'Clip content')));
     out.push(section(al ? 'Auto layout' : 'Layout', layoutRows, {
       buttons: al
         ? [{ icon: 'minus', title: 'Remove auto layout', onclick: () => setProps({ display: /inline/.test(st.display) ? 'inline-block' : 'block' }) }]
@@ -940,13 +946,17 @@ export function createDesign(ctx) {
     const shadow = currentValue('box-shadow');
     const hasShadow = shadow && shadow !== 'none';
     const inset = /\binset\b/.test(shadow || '');
-    out.push(section('Effects', hasShadow ? [
+    const glass = currentValue('--glass'), hasGlass = isGlass(glass) || !!varName(glass);
+    out.push(section('Effects', [...(hasShadow ? [
       h('div', { class: 'ds-line' },
         select1('box-shadow:type', [['drop', 'Drop shadow'], ['inner', 'Inner shadow']], { value: inset ? 'inner' : 'drop', edited: isEdited('box-shadow'), icon: 'shadow', wide: true, title: 'Shadow type',
           onpick: (v) => set('box-shadow', v === 'inner' ? (varName(shadow) ? computed('box-shadow') : shadow).replace(/^(?!inset)/, 'inset ') : (varName(shadow) ? computed('box-shadow') : shadow).replace(/\binset\s*/g, '')) }),
         end(h('button', { class: 'ds-ib', title: 'Remove shadow', html: I.minus, onclick: () => set('box-shadow', 'none') }))),
       h('div', { class: 'ds-line' }, field('box-shadow', { wide: true, title: 'Shadow (x y blur spread color)', fmt: (v) => v }), end()),
-    ] : [], { dim: !hasShadow, buttons: hasShadow ? [] : [{ icon: 'plus', title: 'Add drop shadow', onclick: () => set('box-shadow', '0px 4px 12px rgba(0, 0, 0, 0.15)') }] }));
+    ] : []), ...(hasGlass ? glassRows(glass) : [])], { dim: !hasShadow && !hasGlass, buttons: [
+      ...(hasShadow ? [] : [{ icon: 'plus', title: 'Add drop shadow', onclick: () => set('box-shadow', '0px 4px 12px rgba(0, 0, 0, 0.15)') }]),
+      ...(hasGlass ? [] : [{ icon: 'glass', title: 'Add glass', onclick: () => set('--glass', glassCss(GLASS_DEFAULT)) }]),
+    ] }));
 
     const mine = edits.filter((e) => e.selector === s.selector);
     if (mine.length) out.push(section('Changes to this layer', [changesList(mine, true)]));
@@ -974,6 +984,19 @@ export function createDesign(ctx) {
         chip('color', 'Color', 'A color tweak for this layer’s color'),
         chip('visibility', 'Show / hide', 'A toggle that shows or hides this layer'),
         chip('auto', 'Agent picks', 'Let the agent decide what about this layer is worth a tweak')));
+  }
+
+  /** Glass has settings of its own, all kept in one value, or follows a glass token. */
+  function glassRows(value) {
+    const remove = end(h('button', { class: 'ds-ib', title: 'Remove glass', html: I.minus, onclick: () => set('--glass', 'none') }));
+    const head = field('--glass', { icon: 'glass', wide: true, title: 'Glass', fmt: () => 'Glass' });
+    head.querySelector('input')?.setAttribute('readonly', '');
+    if (varName(value)) return [h('div', { class: 'ds-line' }, head, remove)];
+    const one = ([key, title, , , , , about]) => h('label', { class: 'ds-glass', title: about }, h('span', null, title),
+      field('--glass', { lead: title[0], title, tokens: false, fmt: (v) => String(parseGlass(v)?.[key] ?? 0), parse: (x) => glassCss({ ...parseGlass(currentValue('--glass')), [key]: parseFloat(x) || 0 }) }));
+    const rows = [];
+    for (let i = 0; i < GLASS_FIELDS.length; i += 2) rows.push(h('div', { class: 'ds-line' }, row(...GLASS_FIELDS.slice(i, i + 2).map(one)), end()));
+    return [h('div', { class: 'ds-line' }, head, remove), ...rows];
   }
 
   function textField() {
@@ -1206,6 +1229,7 @@ export function createDesign(ctx) {
   return {
     setDev, isDev: () => dev, devLink: link,
     sendPreview: f => sendTo(f),
+    figmaDrafts: () => drafts().map(({target,path,props})=>({target,path,props})),
     async importFigma(rows) {
       remember(null);
       for (const { layer: s, screen, prop, from, to } of rows) {

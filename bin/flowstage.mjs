@@ -79,6 +79,13 @@ const HELP = `${c.bold('flowstage')}: Prototype · Canvas · Flow for any app th
       without alt, fields with only a placeholder. Exits 1 on any failure. --fix-task sends one agent task per screen.
   flowstage figma import <file-url> [--frames ids] [--into dir] [--stack react|html|vue|next]
       Add Figma frames to a board and queue tasks to build the screens.
+  flowstage figma import <file.fig> [--frames ids] [--into folder] [--name name]
+      Make a project of editable screens from a file saved with File → Save local copy. No Figma account needed.
+  flowstage figma new <figma-link> [--into folder] [--name name] [--agent]
+      Make a project of editable screens from a Figma link. The first time, it opens Sign in with Figma in the browser.
+      --agent also queues the responsive build.
+  flowstage figma app
+      Turn on Sign in with Figma, once: save the client ID and secret of your Figma app on this computer (mode 0600).
   flowstage figma login|logout|status|pull|sync [dir]
       Connect a Figma file (configure "figma" in flowstage.json). login reads a personal access token from stdin and
       saves it in ~/.flowstage/credentials.json (mode 0600); FIGMA_TOKEN wins. The token stays on this computer's

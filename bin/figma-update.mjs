@@ -116,6 +116,24 @@ function commit(changes,verify) {
   }
 }
 
+// Disconnect the source while retaining the imported screens and their references.
+export function disconnectImport(dir,sourceId) {
+  const root=fs.realpathSync(dir);
+  const files=['figma-specs.json','flowstage.json'].map(name=>{
+    const file=path.join(root,name),before=readLocal(file);
+    return {file,before,data:JSON.parse(before)};
+  });
+  const [specs,manifest]=files.map(f=>f.data);
+  if(!specs.connection || specs.sourceId!==sourceId || sourceId!=='rest:'+manifest.figma?.file)
+    throw Error('The connected file changed.');
+  delete specs.sourceId;
+  delete specs.connection;
+  delete manifest.figma.file;
+  if(!Object.keys(manifest.figma).length)delete manifest.figma;
+  commit(files.map(({file,before,data})=>({file,before,content:encode(data)})),()=>{});
+  return {structure:true};
+}
+
 // Keep bounded, in-memory undo history per running workspace. Restoring an
 // older revision is allowed only while the saved content is still current.
 export function editableSession(dir) {

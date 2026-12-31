@@ -1,10 +1,11 @@
 // Phase C: suggesting token changes on the Tokens page. The edit form (in the detail panel) and the suggestions tray
 // (Claude's composer feel: one calm box, a note, Send to agent). Edits are a preview; an agent makes them in the source.
+import { GLASS_DEFAULT, GLASS_FIELDS, glassCss, isGlass, parseGlass } from './glass-core.js';
 import { h } from './util.js';
 import { checkTokenEdit, describeTokenEdit, parseColor, shadowLayers } from './tokens-core.js';
 
 const TYPES = [['color', 'Colour'], ['dimension', 'Dimension'], ['fontFamily', 'Font family'], ['fontWeight', 'Font weight'],
-  ['number', 'Number'], ['duration', 'Duration'], ['cubicBezier', 'Easing'], ['shadow', 'Shadow'], ['blur', 'Blur'], ['typography', 'Typography'], ['', 'Other']];
+  ['number', 'Number'], ['duration', 'Duration'], ['cubicBezier', 'Easing'], ['shadow', 'Shadow'], ['blur', 'Blur'], ['glass', 'Glass'], ['typography', 'Typography'], ['', 'Other']];
 const SPARK = '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M8 1.8l1.5 4.2 4.2 1.5-4.2 1.5L8 13.2 6.5 9 2.3 7.5 6.5 6z"/></svg>';
 
 const hex6 = (v) => {
@@ -52,6 +53,10 @@ export function tokenForm({ token, modes, tokens, defaults = {}, collections = [
     input.addEventListener('input', () => { const c = parseColor(input.value); if (c) picker.value = hex6(input.value); paintChip(); });
     paintChip();
     values.set(mode, input);
+    if (type.value === 'glass') {
+      input.hidden = true;
+      return h('div', { class: 'tk-f-row tk-f-shadow' }, h('span', { class: 'tk-f-mode' }, shown), glassEditor(input, isGlass(current) ? current : GLASS_DEFAULT), input);
+    }
     if (type.value === 'shadow') {
       // Layers, like Figma's effect panel: drop or inner, X, Y, blur, spread, colour. The input keeps the value as JSON.
       input.hidden = true;
@@ -68,7 +73,7 @@ export function tokenForm({ token, modes, tokens, defaults = {}, collections = [
   const paintValues = (carry = null) => {
     const keep = carry || new Map([...values].map(([m, i]) => [m, i.value]));
     values.clear();
-    const fill = (m, r) => { if (keep.has(m) && type.value !== 'shadow') { values.get(m).value = keep.get(m); values.get(m).dispatchEvent(new Event('input')); } return r; };
+    const fill = (m, r) => { if (keep.has(m) && !['shadow', 'glass'].includes(type.value)) { values.get(m).value = keep.get(m); values.get(m).dispatchEvent(new Event('input')); } return r; };
     const toggle = modes.length > 1 ? h('button', { type: 'button', class: 'tk-f-split', onclick: () => {
       const next = new Map();
       if (perTheme) next.set(ALL, values.get(modes[0])?.value ?? '');
@@ -164,6 +169,21 @@ export function suggestionTray(edits, opts) {
     pending.length ? h('div', { class: 'tk-tray-compose' }, note,
       h('div', { class: 'tk-tray-actions' }, h('button', { class: 'btn ghost', onclick: opts.onDiscard }, 'Discard'), send))
       : h('p', { class: 'tk-tray-wait', role: 'status' }, 'Waiting for the agent. The page shows the files as they are once it’s done.'));
+}
+
+/** Glass settings, one slider and number each, writing the value into `input`. */
+function glassEditor(input, current) {
+  const g = parseGlass(current);
+  const write = () => { input.value = glassCss(g); };
+  write();
+  return h('div', { class: 'tk-f-glass' }, ...GLASS_FIELDS.map(([key, title, unit, min, max, , about]) => {
+    const slide = h('input', { type: 'range', min, max, value: g[key], 'aria-label': title });
+    const num = h('input', { type: 'number', class: 'fs-input tk-f-num', min, max, step: 'any', value: g[key], 'aria-label': `${title}${unit ? ` (${unit})` : ''}` });
+    const put = (from, to) => { const n = parseFloat(from.value); if (!Number.isFinite(n)) return; g[key] = Math.min(max, Math.max(min, n)); to.value = g[key]; write(); };
+    slide.addEventListener('input', () => put(slide, num));
+    num.addEventListener('input', () => put(num, slide));
+    return h('label', { title: about }, h('span', null, title), slide, num);
+  }));
 }
 
 /** Shadow layers as rows (Drop/Inner, X, Y, Blur, Spread, Colour), writing the value into `input` as DTCG JSON. */

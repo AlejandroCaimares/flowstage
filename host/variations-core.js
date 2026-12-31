@@ -1,6 +1,6 @@
 import { adoptLayout, makeId, replacePage } from './board-core.js';
 import { cleanVariants, createIteration } from './variants-core.js';
-import { deviceTable } from './devices.js';
+import { deviceTable, frameSize as sizeOf } from './devices.js';
 
 export const KEEP_OPTIONS = { copy: 'Copy', layout: 'Layout', colours: 'Brand colours' };
 export const DIRECTION_LIMIT = 500;
@@ -36,7 +36,8 @@ export function variationTaskText(context, title) {
 function frameSize(manifest, screen) {
   const devices = deviceTable(manifest);
   const d = devices[screen.device] || devices[manifest.defaults?.device] || devices['iphone-16'];
-  return { w: d.w, h: d.h + (d.kind === 'desktop' ? 38 : 0) };
+  const size = sizeOf(d);
+  return { w: size.w, h: size.h + (d.kind === 'desktop' && d.chrome !== false ? 38 : 0) };
 }
 
 // Prototype has no measured Canvas when the project has never saved a board.

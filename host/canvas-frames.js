@@ -56,10 +56,10 @@ export function canvasFrames(ctx, viewport, board) {
     const cards = board.cards();
     if (planned !== cards) {
       planned = cards;
-      gpu.plan(cards.map(({ frame: { outerW: w, outerH: h } }) => { const k = thumbScale(w, h); return { w: w * k, h: h * k }; }));
+      gpu.plan(cards.map(({ frame: { picW: w, picH: h } }) => { const k = thumbScale(w, h); return { w: w * k, h: h * k }; }));
     }
-    const { outerW, outerH } = c.frame, w = Number.isFinite(c.thumbWidth) ? c.thumbWidth : outerW;
-    gpu.add(c, c.thumbSrc, w, Math.max(1, Math.round(w * outerH / outerW)));
+    const { picW, picH } = c.frame, w = Number.isFinite(c.thumbWidth) ? c.thumbWidth : picW;
+    gpu.add(c, c.thumbSrc, w, Math.max(1, Math.round(w * picH / picW)));
   }
 
   const corners = new Map(); // css radius -> px
@@ -74,8 +74,8 @@ export function canvasFrames(ctx, viewport, board) {
     placed = board.cards();
     const { z, tx, ty } = board.gpu.view(), vr = viewport.getBoundingClientRect();
     gpu.place(placed.map((c) => {
-      const r = c.frameBox.getBoundingClientRect();
-      return { card: c, x: (r.left - vr.left - tx) / z, y: (r.top - vr.top - ty) / z, w: r.width / z, h: r.height / z, radius: radiusOf(c),
+      const r = c.frameBox.getBoundingClientRect(), [left, top, right, bottom] = c.frame.over;
+      return { card: c, x: (r.left - vr.left - tx) / z - left, y: (r.top - vr.top - ty) / z - top, w: r.width / z + left + right, h: r.height / z + top + bottom, radius: radiusOf(c),
         order: +c.el.style.zIndex || 0, opacity: !c.el.classList.contains('so-dim') ? 1 : c.far ? 0.22 : 0 };
     }).sort((a, b) => a.order - b.order));
   }
@@ -166,7 +166,7 @@ export function canvasFrames(ctx, viewport, board) {
       const ordered = [...near, ...activeCards.filter((c) => !nearby.has(c))].filter((c) => !c.override);
       photos.requestSmall(ordered, near.filter((c) => visible.has(c) && !c.override).length,
         moving ? [] : near.filter((c) => !c.override && !keep.has(c)));
-    } else photos.request([...near, ...activeCards.filter((c) => !nearby.has(c))].filter((c) => !c.override && !c.measuring));
+    } else photos.request([...near, ...activeCards.filter((c) => !nearby.has(c))].filter((c) => !c.override && !c.measuring), near.filter((c) => visible.has(c)).length);
   }
 
   /** A card showing its picture and no app: the empty device under the picture is not drawn at all. */
@@ -242,7 +242,7 @@ export function canvasFrames(ctx, viewport, board) {
     park(c);
     repaintPictures();
     if ((ctx.static || board.thumbs) && c.pictureMissing) mountVisible();
-  }, board.pictureArgs, board.onPictureSize, board.thumbs);
+  }, board.pictureArgs, board.onPictureSize, board.thumbs, board.quick);
 
   return {
     async capture(cards) {

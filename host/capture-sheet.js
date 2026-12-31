@@ -2,6 +2,7 @@
 // #/capture?sheet=1 sets window.__fsSheet. One tab stays open and draws sheet after sheet, so the host loads once.
 import { h, sleep, waitFor } from './util.js';
 import { createFrame } from './frame.js';
+import { componentDevice } from './components-core.js';
 import { PAINT_AREA, SHEET, packSheet, thumbScale } from './capture-sheet-core.js';
 
 const base64 = async (blob) => {
@@ -25,9 +26,10 @@ export function mountSheet(root, ctx) {
 
   async function load({ f, job }) {
     const tweaks = { ...(job.tweaks || {}), ...(job.screen.tweaks || {}) };
-    const url = ctx.url(job.screen.path, f.device, null, job.screen.variant, { theme: job.theme, tweaks });
+    const story = job.screen.size && ctx.components.story(job.screen.id);
+    const url = story ? ctx.components.url(story, f.device, tweaks, { theme: job.theme, tweaks }, true) : ctx.url(job.screen.path, f.device, null, job.screen.variant, { theme: job.theme, tweaks });
     await f.load(url, ctx.env(f.device, { frozen: true, tweaks, variant: job.screen.variant ?? null, theme: job.theme }));
-    if (m.app.waitForPaint) await waitFor(() => f.painted, 45000);
+    if (!story && m.app.waitForPaint) await waitFor(() => f.painted, 45000);
     const settle = Date.now() + (m.canvas?.settle ?? 800);
     while (!f.settled && Date.now() < settle) await sleep(20);
     const rects = {};
@@ -37,17 +39,18 @@ export function mountSheet(root, ctx) {
       if (r) rects[l.target] = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
     }
     const targets = f.bridge ? await f.rpc('targets', {}, 3000).catch(() => null) : null;
-    return { rects, targets, w: f.outerW, h: f.outerH };
+    return { rects, targets, w: f.picW, h: f.picH };
   }
 
   window.__fsSheet = {
     /** Mount as many of these jobs as fit and start loading them. Returns the indexes it took. */
-    plan(jobs, limit) {
+    async plan(jobs, limit) {
       clear();
+      if (jobs.some((job) => job.screen.size) && !ctx.components.data) await ctx.components.load();
       const frames = jobs.map((job) => {
-        const f = createFrame({ device: ctx.device(job.screen.device), theme: job.theme, bezel: false, interactive: false, defer: true, readyTimeout: m.app?.readyTimeout });
-        const scale = thumbScale(f.outerW, f.outerH) / 2;
-        return { f, job, scale, area: f.outerW * f.outerH, w: Math.max(1, Math.ceil(f.outerW * scale)), h: Math.max(1, Math.ceil(f.outerH * scale)) };
+        const f = createFrame({ device: job.screen.size ? componentDevice(job.screen.size) : ctx.device(job.screen.device), chrome: !job.screen.size && undefined, theme: job.theme, bezel: false, interactive: false, defer: true, readyTimeout: m.app?.readyTimeout });
+        const scale = thumbScale(f.picW, f.picH) / 2;
+        return { f, job, scale, area: f.picW * f.picH, w: Math.max(1, Math.ceil(f.picW * scale)), h: Math.max(1, Math.ceil(f.picH * scale)) };
       });
       const taken = [];
       packSheet(frames, { limit, budget: PAINT_AREA }).forEach((at, i) => {
@@ -55,6 +58,8 @@ export function mountSheet(root, ctx) {
         if (!at) return it.f.destroy();
         it.f.el.style.transform = `scale(${it.scale})`;
         it.f.el.style.transformOrigin = '0 0';
+        const [left, top] = it.f.over;
+        if (left || top) { it.f.el.style.left = left * it.scale + 'px'; it.f.el.style.top = top * it.scale + 'px'; }
         it.box = h('div', { style: `position:absolute;overflow:hidden;left:${at.x}px;top:${at.y}px;width:${it.w}px;height:${it.h}px` }, it.f.el);
         wrap.append(it.box);
         it.done = load(it).catch((e) => ({ error: String(e?.message || e) }));

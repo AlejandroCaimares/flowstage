@@ -45,3 +45,24 @@ export function vectorModel(layer,ink,stroke) {
     join:({ROUND:'round',BEVEL:'bevel'})[layer.join] || 'miter'
   };
 }
+
+// A picture saved in the project. Only names this importer writes are accepted.
+export function cssImage(paint,{w,h}) {
+  if(!/^images\/[a-f0-9]{40}\.(?:png|jpg|gif|webp)$/.test(paint.file))return null;
+  const t=paint.transform, at=(position,size,repeat='no-repeat')=>({image:'url("./'+paint.file+'")',position,size,repeat});
+  if(paint.mode==='FIT')return at('center','contain');
+  if(paint.mode==='TILE' && paint.width>0 && paint.height>0) {
+    const k=paint.scale>0?paint.scale:1;
+    return at('0 0',number(paint.width*k)+'px '+number(paint.height*k)+'px','repeat');
+  }
+  // A cropped picture: the transform says which part of it the layer shows.
+  if(paint.mode==='STRETCH' && t && Math.abs(t.m01)<1e-4 && Math.abs(t.m10)<1e-4 && t.m00>0 && t.m11>0)
+    return at(number(-t.m02/t.m00*w)+'px '+number(-t.m12/t.m11*h)+'px',percent(1/t.m00)+' '+percent(1/t.m11));
+  return at('center','cover');
+}
+
+const PATH=/^[MLQCZ0-9e.\s-]+$/;
+export function outlinePath(paths) {
+  if(!Array.isArray(paths) || !paths.length || !paths.every(p=>typeof p.data==='string' && PATH.test(p.data)))return null;
+  return 'path('+(paths.every(p=>p.winding==='EVENODD')?'evenodd, ':'')+'"'+paths.map(p=>p.data).join('')+'")';
+}

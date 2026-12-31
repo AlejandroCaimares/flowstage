@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { checkComponentsConfig } from '../host/components-core.js';
 import { checkTokensConfig } from '../host/tokens-core.js';
+import { isBleed } from '../host/devices.js';
 import { checkManifestType, isDesignSystem } from '../host/docs-core.js';
 import { checkFigmaConfig } from '../host/figma-core.js';
 import { checkMcpConfig } from '../host/sync-core.js';
@@ -13,6 +14,8 @@ export function checkManifest(m) {
   const errs = [], warns = [];
   if (!m || typeof m !== 'object') return { errs: ['Manifest is not an object'], warns };
   errs.push(...checkManifestType(m));
+  for (const [id, d] of Object.entries(m.devices || {})) if (d?.bleed !== undefined && !isBleed(d.bleed)) errs.push(`devices.${id}.bleed must be four sizes in px: left, top, right, bottom`);
+  for (const s of Array.isArray(m.screens) ? m.screens : []) if (s?.clip !== undefined && typeof s.clip !== 'boolean') errs.push(`screen "${s.id}": clip must be true or false`);
   if (m.library?.sourceRoot !== undefined && (typeof m.library.sourceRoot !== 'string' || !path.isAbsolute(m.library.sourceRoot))) errs.push('library.sourceRoot must be an absolute local folder');
   // A design system is the opposite of an app: there is no app to run and no screens or flows to review. Only the
   // design-system bits below (tokens, components, grids, present) apply. An app manifest is unchanged.

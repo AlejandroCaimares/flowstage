@@ -129,7 +129,7 @@ export function createDevPanel(ctx) {
         /flex|grid/.test(properties.display) && fields(['gap','align-items','justify-content'])),
         section('Appearance', warning, field('background-color', 'Fill'), field('color', 'Text color'), field('border-radius', 'Radius'),
           properties['border-style'] !== 'none' && fields(['border-color','border-width']), field('opacity'),
-          properties['box-shadow'] !== 'none' && fields(['box-shadow'])),
+          properties['box-shadow'] !== 'none' && fields(['box-shadow']), /^glass\(/.test(properties['--glass'] || '') && field('--glass', 'Glass')),
         section('Typography', ...fields(['font-family','font-size','font-weight','line-height','letter-spacing'])),
         section('Element', row('Tag', s.label.tag), row('Role or tag', s.role), row('ARIA label', s.ariaLabel),
           s.disabled && row('Disabled','true'), row('Target', s.target), row('Selector', s.selector),

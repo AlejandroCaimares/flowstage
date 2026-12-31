@@ -62,6 +62,12 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
         if (isIntersecting && !target.firstChild) {
           const frame=livePreview(ctx,story,catalog.values(story.id),undefined,{catalogPreview:true});
           frame.tabIndex=-1;
+          // A component of a known size shows whole, centered in its tile.
+          if (story.entry?.size) {
+            const [w,h]=story.entry.size, pad=12;
+            const k=Math.min(1,(target.clientWidth-2*pad)/w,(target.clientHeight-2*pad)/h);
+            Object.assign(frame.style,{position:'absolute',left:(target.clientWidth-w*k)/2+'px',top:(target.clientHeight-h*k)/2+'px',width:w+'px',height:h+'px',transform:'scale('+k+')',transformOrigin:'0 0'});
+          }
           target.append(frame);
         } else if (!isIntersecting) target.replaceChildren();
       }

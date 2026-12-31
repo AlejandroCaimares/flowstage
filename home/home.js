@@ -1,3 +1,4 @@
+import { figmaPreview, figmaLinkProblem } from './figma-preview.js';
 // Flowstage projects home: every project on this computer, each on its own saved port.
 // The page reads /api/state every few seconds; dialogs live in the hash (#/move/<id>, #/open/<id>…) so they can be linked to.
 
@@ -6,6 +7,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const store = { get: (k, d) => { try { const v = localStorage.getItem('fs-home:' + k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('fs-home:' + k, JSON.stringify(v)); } catch {} } };
 
 const I = {
+  figma: '<svg width="17" height="20" viewBox="0 0 16 24" aria-hidden="true"><path fill="#f24e1e" d="M8 0H4a4 4 0 0 0 0 8h4z"/><path fill="#ff7262" d="M8 0h4a4 4 0 0 1 0 8H8z"/><path fill="#a259ff" d="M8 8H4a4 4 0 0 0 0 8h4z"/><circle fill="#1abcfe" cx="12" cy="12" r="4"/><path fill="#0acf83" d="M8 16H4a4 4 0 1 0 4 4z"/></svg>',
+  git: '<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="4" r="2.3"/><circle cx="5" cy="16" r="2.3"/><circle cx="15" cy="5" r="2.3"/><path d="M5 6v8m0 0c0-5 10 0 10-7"/></svg>',
+  upload: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13v4h14v-4M10 13V3M6 7l4-4 4 4"/></svg>',
   clock: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M8 5v3l2 1.5"/></svg>',
   play: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><path d="M6.8 5.8v4.4L10.2 8z" fill="currentColor" stroke="none"/></svg>',
   wifi: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 6.2a8.5 8.5 0 0 1 12 0M4.2 8.6a5.3 5.3 0 0 1 7.6 0M6.4 11a2.2 2.2 0 0 1 3.2 0"/><circle cx="8" cy="13" r=".6" fill="currentColor"/></svg>',
@@ -57,6 +61,12 @@ const close = () => { dialogState.startConfirm = null; return go('#/home'); };
 const byId = (id) => S.projects.find((p) => p.id === id);
 const portOf = (p) => p.livePort || p.port;
 const urlOf = (p) => `http://localhost:${portOf(p)}/`;
+// A new Figma project opens on the Canvas, with what to say or start there (#/open/<id>?figma=new&note=…&build=1).
+const landing = (url) => {
+  const r = route();
+  if (r.name !== 'open' || r.q.figma !== 'new') return url;
+  return url + '?' + new URLSearchParams(r.q) + '#/canvas';
+};
 const kindOf = (d) => /^(iphone|pixel-\d|galaxy)/.test(d || '') && !/tablet/.test(d) ? 'phone' : /^(ipad|pixel-tablet)/.test(d || '') ? 'tablet' : 'desktop';
 const hue = (s) => [...String(s)].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 360;
 function ago(iso) {
@@ -324,7 +334,9 @@ function paint() {
 
 // ---------- dialogs ----------
 const dlg = (inner, wide) => `<div class="scrim" data-scrim><div class="dlg ${wide ? 'wide' : ''}">${inner}</div></div>`;
-let dialogState = {};
+let dialogState = {}, pastedFigma = '', chosenFig = null;
+const isFig = (file) => /\.fig$/i.test(file?.name || '');
+const takeFig = (file) => { chosenFig = file; if (route().name === 'import-figma') { $('#dlg').innerHTML = ''; paintDialog(); } else go('#/import-figma'); };
 
 async function paintDialog() {
   const r = route(), el = $('#dlg');
@@ -334,16 +346,30 @@ async function paintDialog() {
     case 'home': case 'welcome': el.innerHTML = ''; return;
     case 'open': return openDialog(p);
     case 'new': {
-      el.innerHTML = dlg(`<h3>Add a project</h3>
-        <button class="choice" data-go="#/init"><span class="icon-badge acc">${I.plus}</span><span><b>New project</b><span class="muted">Start one from a template (HTML or React) in a folder you pick.</span></span></button>
-        <button class="choice" data-act="addfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Open a folder…</b><span class="muted">A folder with a <code>flowstage.json</code>. It gets the next free port and keeps it.</span></span></button>
-        <button class="choice" data-act="importfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Import a folder…</b><span class="muted">Open an app export in place. For a single HTML file, copy it into a new folder as <code>index.html</code>.</span></span></button>
-        <button class="choice" data-go="#/import-system" data-fs="import-system"><span class="icon-badge acc">${I.grid}</span><span><b>Import a design system…</b><span class="muted">Review tokens, Markdown docs and Storybook in a local folder.</span></span></button>
-        <button class="choice" data-go="#/import-figma" data-fs="new-from-figma"><span class="icon-badge acc">${I.plus}</span><span><b>New from Figma…</b><span class="muted">Build frames with the agent. For exported variables, use Import a design system.</span></span></button>
-        <button class="choice" data-go="#/import-git"><span class="icon-badge acc">${I.globe}</span><span><b>Import from Git…</b><span class="muted">Clone a repository and add it to Flowstage.</span></span></button>
-        <button class="choice" data-go="#/addloc"><span class="icon-badge acc">${I.search}</span><span><b>Find projects in a folder</b><span class="muted">Every <code>flowstage.json</code> under it shows up, under its real folders.</span></span></button>
+      el.innerHTML = dlg(`<h3>New project</h3>
+        <label class="figma-paste" data-fs="paste-figma">${I.figma}<input id="new-figma" type="text" inputmode="url" autocomplete="off" spellcheck="false" aria-label="Figma link" placeholder="Paste a Figma link to start from a design" autofocus></label>
+        <p class="err" id="new-figma-err" role="alert"></p>
+        <p class="small muted fig-choose">or <label class="btn ghost" data-fs="choose-fig">${I.upload}Choose a .fig file<input type="file" id="new-fig" accept=".fig"></label></p>
+        <div class="project-grid">
+          <button class="choice" data-go="#/init"><span class="icon-badge acc">${I.plus}</span><span><b>New project</b><span class="muted">Start with an HTML or React template.</span></span></button>
+          <button class="choice" data-act="addfolder"><span class="icon-badge acc">${I.folder}</span><span><b>Open a folder</b><span class="muted">Open an existing Flowstage project.</span></span></button>
+          <button class="choice" data-act="importfolder"><span class="icon-badge acc">${I.upload}</span><span><b>Import a folder</b><span class="muted">Turn an exported app into a project.</span></span></button>
+          <button class="choice" data-go="#/import-figma" data-fs="new-from-figma"><span class="icon-badge brand">${I.figma}</span><span><b>Import from Figma</b><span class="muted">Bring in frames from a link or .fig file.</span></span></button>
+          <button class="choice" data-go="#/import-git"><span class="icon-badge acc">${I.git}</span><span><b>Import from Git</b><span class="muted">Clone a repository from a URL.</span></span></button>
+          <button class="choice" data-go="#/import-system" data-fs="import-system"><span class="icon-badge acc">${I.grid}</span><span><b>Import a design system</b><span class="muted">Bring in tokens, docs and Storybook.</span></span></button>
+        </div>
         <details class="muted small"><summary>Have a hosted link, ZIP or loose files?</summary>Export a hosted app as files or import its Git repository. Unzip archives first. For loose JS or JSX, build the app in its original tool and import the output folder containing index.html.</details>
-        <div class="acts"><button class="btn ghost" data-close>Cancel</button></div>`);
+        <div class="acts project-actions"><button class="btn ghost left" data-go="#/addloc">${I.search}Find projects in a folder</button><button class="btn ghost" data-close>Cancel</button></div>`);
+      let wait;
+      $('#new-figma').focus();
+      $('#new-fig').onchange = (e) => { if (e.target.files[0]) takeFig(e.target.files[0]); };
+      $('#new-figma').oninput = (e) => {
+        const text = e.target.value;
+        clearTimeout(wait);
+        $('#new-figma-err').textContent = '';
+        if (figmaPreview(text)) { pastedFigma = text; go('#/import-figma'); }
+        else if (text.trim()) wait = setTimeout(() => { if ($('#new-figma-err')) $('#new-figma-err').textContent = figmaLinkProblem(text); }, 600);
+      };
       return;
     }
     case 'import-system': {
@@ -363,13 +389,19 @@ async function paintDialog() {
       return;
     }
     case 'import-figma': {
+      if ($('#cloud-url',el)) return;
+      return designDialog(el,folderOf() || S.locations[0] || '');
+    }
+    case 'figma-agent': {
       if ($('#figma-url', el)) return;
+      const pasted=$('#cloud-url',el)?.value || '';
+      const name=$('#cloud-name',el)?.value || $('#reference-name',el)?.value || 'Figma project';
       const parent = folderOf() || S.locations[0] || '';
-      el.innerHTML = dlg(`<h3>New from Figma</h3>
+      el.innerHTML = dlg(`<h3>Build with an agent</h3>
         <p class="muted small">Without Figma access, a file link queues frame discovery. Include frame IDs to queue the build tasks directly.</p>
-        <label class="field"><span>Figma link</span><textarea id="figma-url" rows="3" placeholder="Paste a Figma design or frame link" autofocus></textarea></label>
+        <label class="field"><span>Figma link</span><textarea id="figma-url" rows="3" placeholder="Paste a Figma design or frame link" autofocus>${esc(pasted)}</textarea></label>
         <label class="field"><span>Frame IDs (optional)</span><input id="figma-frames" placeholder="12:34, 12:35"></label>
-        <label class="field"><span>Project name</span><input id="figma-name" value="Figma project"></label>
+        <label class="field"><span>Project name</span><input id="figma-name" value="${esc(name)}"></label>
         <label class="field"><span>Inside</span><select id="figma-parent">${S.folders.map((f) => `<option value="${esc(f.path)}" ${f.path === parent ? 'selected' : ''}>${esc(f.display)}</option>`).join('')}</select></label>
         <label class="field"><span>Stack</span><select id="figma-stack"><option value="react" selected>React · Vite (recommended)</option><option value="html">HTML (no build)</option><option value="vue">Vue · Vite</option><option value="next">Next.js</option></select></label>
         <p class="muted small">React with Vite is recommended: Figma components and variants map cleanly to React components, reloads are instant, and agents write it reliably. Choose HTML for a quick throwaway, Next.js if it will grow into a Next app, or Vue if your team works in Vue.</p>
@@ -496,7 +528,7 @@ async function openDialog(p) {
   const el = $('#dlg');
   if (!p) { if (!loaded) return; return close(); }
   if (p.missing) return go(`#/missing/${p.id}`);
-  if (p.running) { location.href = urlOf(p); return; }
+  if (p.running) { location.href = landing(urlOf(p)); return; }
   const r = route();
   const pending = dialogState.startConfirm;
   if (pending?.id === p.id && !pending.accepted) {
@@ -529,7 +561,7 @@ async function openDialog(p) {
       }
       if (!o.conflict) dialogState.startConfirm = null;
       if (o.conflict) { dialogState.booting = null; dialogState.conflict = { id: p.id, data: o.conflict }; return openDialog(p); }
-      if (o.running) { location.href = o.url; return; }
+      if (o.running) { location.href = landing(o.url); return; }
     } catch (e) {
       dialogState.booting = null;
       el.innerHTML = dlg(`<h3>${lgBox(p)}Couldn't open ${esc(p.name)}</h3><p class="err">${esc(e.message)}</p><div class="acts"><button class="btn primary" data-close>OK</button></div>`);
@@ -546,7 +578,7 @@ async function openDialog(p) {
         <div class="steps">${b.steps.map((s, i) => { const now = !s.done && (i === 0 || b.steps[i - 1].done); return `<div class="s ${s.done ? 'done' : now ? 'now' : 'todo'}"><span class="ic">${s.done ? I.check : ''}</span>${esc(s.label)}<span class="r">${esc(s.detail || '')}</span></div>`; }).join('')}</div>
         ${b.error ? `<p class="err">${esc(b.error)}</p><pre class="log">${esc(b.log.join('\n'))}</pre>` : ''}
         <div class="acts"><button class="btn ghost" data-close>${b.error ? 'Close' : 'Keep it running in the background'}</button></div>`);
-      if (b.ready && b.url) { dialogState.booting = null; location.href = b.url; return; }
+      if (b.ready && b.url) { dialogState.booting = null; location.href = landing(b.url); return; }
       if (b.error) { dialogState.booting = null; return; }
     }
     setTimeout(poll, 400);
@@ -960,3 +992,357 @@ await refresh();
 paintDialog();
 // Status comes from the projects' own files: poll it (cheap), but not while a form is being filled in.
 setInterval(() => { const r = route().name; if (!['init', 'newfolder', 'move', 'addloc', 'systems', 'import-system'].includes(r) && !document.hidden) refresh(); }, 3000);
+
+function designDialog(el,parent) {
+  el.innerHTML=dlg(`<h3><span class="icon-badge brand">${I.figma}</span>Import from Figma</h3>
+    <label class="field" id="cloud-link"><span>Design link</span><input type="url" id="cloud-url" placeholder="Paste a Figma file or frame link" autofocus></label>
+    <p id="cloud-hint" class="small muted">In Figma, select a frame and press ⌘L (Ctrl+L on Windows), or choose Share → Copy link.</p>
+    <p class="small muted fig-choose" id="cloud-file">or <label class="btn ghost" data-fs="choose-fig">${I.upload}Choose a .fig file<input type="file" accept=".fig"></label></p>
+    <p id="cloud-reading" role="status" hidden></p>
+    <div id="cloud-embed" hidden></div>
+    <div id="cloud-reference" hidden>
+      <label class="field"><span>Project name</span><input id="reference-name" maxlength="120"></label>
+      <details class="small" id="reference-folders"><summary>Inside <span id="reference-location"></span></summary><div class="cloud-folders"></div></details>
+      <p id="cloud-plan" role="status"></p>
+    </div>
+    <div id="cloud-token" hidden>
+      <label class="field"><span>Figma token <em class="muted">(once, to bring in the screens)</em></span><input id="cloud-key" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste a personal access token"></label>
+      <p class="small">In <a href="https://www.figma.com/settings" target="_blank" rel="noopener noreferrer">Figma settings ↗</a>, open Security, generate a token and set File content to Read. It’s saved on this computer and sent only to Figma.</p>
+    </div>
+    <div id="cloud-plugin" hidden>
+      <b>Use the Flowstage plugin</b>
+      <ol><li>Open the file in Figma Desktop and run Flowstage from Plugins.</li>
+      <li>Choose <b>Create a Flowstage project</b>, select the frames or file, then choose <b>Editable</b>.</li>
+      <li>Review the import and choose <b>Continue in Flowstage</b> to finish in a new tab.</li></ol>
+      <details><summary>Install or update the plugin</summary>
+        <p>Unzip the download. In Figma Desktop, go to Plugins → Development → Import plugin from manifest and select manifest.json.</p>
+        <a href="/figma/plugin.zip" download>Download Flowstage plugin</a>
+      </details>
+    </div>
+    <details id="cloud-more" class="small muted" hidden><summary>More options</summary><div id="cloud-account"></div></details>
+    <div id="cloud-result" hidden></div>
+    <p class="err" role="alert" hidden></p>
+    <div class="acts"><button class="btn ghost left" data-close>Cancel</button>
+    <button class="btn" id="cloud-build" data-fs="create-and-build" disabled>Create and build with agent</button><button class="btn primary" id="cloud-next" data-fs="preview-figma" disabled>Create project</button></div>`,true);
+  const url=$('#cloud-url',el), account=$('#cloud-account',el), result=$('#cloud-result',el);
+  const embed=$('#cloud-embed',el), plugin=$('#cloud-plugin',el);
+  const error=$('.err',el), next=$('#cloud-next',el);
+  const showError=e=>{error.hidden=false;error.textContent=e.message;error.scrollIntoView({block:'nearest'});};
+  const build=$('#cloud-build',el), more=$('#cloud-more',el), plan=$('#cloud-plan',el);
+  const secret=$('#cloud-key',el);
+  const hint=$('#cloud-hint',el), token=$('#cloud-token',el);
+  const file=$('#cloud-file',el), reading=$('#cloud-reading',el);
+  let upload=null;
+  let preview,link,access,delay,busy=false,waiting=false,attempt=0;
+  const picked=()=>result.querySelectorAll('[data-frame]:checked').length;
+  // Know the account before a link is pasted, and notice a sign-in made in Terminal.
+  async function readAccount() {
+    const status=await api('design/status',{}).catch(()=>access || {});
+    if(!url.isConnected)return;
+    access=status;
+    if(!url.disabled)controls();
+  }
+  const reference=$('#cloud-reference',el), name=$('#reference-name',el);
+  const folders=$('#reference-folders',el), locationLabel=$('#reference-location',el);
+  locationLabel.textContent=parent;
+  for(const folder of S.folders) {
+    const b=document.createElement('button');
+    b.className='btn ghost';b.textContent=folder.display;
+    b.onclick=()=>{parent=folder.path;locationLabel.textContent=folder.display;folders.open=false;};
+    $('.cloud-folders',folders).append(b);
+  }
+  function controls() {
+    if(busy)return;
+    const count=preview?picked():0;
+    next.disabled=build.disabled=!(link || upload) || (!!preview && !count);
+    next.textContent=preview && count?'Create project with '+count+(count===1?' screen':' screens'):'Create project';
+    build.hidden=!!preview;
+    hint.hidden=file.hidden=!!(link || upload);
+    $('#cloud-link',el).hidden=!!upload;
+    reference.hidden=more.hidden=!(link || upload) || !!preview;
+    const linked=access?.connected || access?.oauth;
+    token.hidden=!link || !access || !!preview || !!linked || !plugin.hidden;
+    const node=link && new URL(link.source).searchParams.has('node-id');
+    plan.textContent=!access?'':access.connected?(node?'Brings in the linked frame as an editable screen.':'Brings in the frames of this file as editable screens.'):
+      access.oauth?'Asks you to sign in to Figma once, then brings in the screens.':
+      secret.value.trim()?(node?'Connects Figma, then brings in the linked frame as an editable screen.':'Connects Figma, then brings in the frames of this file as editable screens.'):
+      'Without a token, the project starts from the link and cover, and your agent builds the screens.';
+    account.replaceChildren();
+    function option(label,action) {
+      const b=document.createElement('button');
+      b.className='btn ghost';b.textContent=label;b.onclick=action;
+      account.append(b);
+    }
+    if(upload) {
+      const pages=new Set(upload.frames.map(f=>f.pageId)).size, total=upload.total, many=(n,word)=>n+' '+word+(n===1?'':'s');
+      plan.textContent=many(total,'screen')+' on '+many(pages,'page')+'. '+(total===1?'Brings it in as an editable screen':'Brings them all in as editable screens')+', with the file’s components, variables and styles.';
+      option('Choose frames',()=>run({pick:true}));
+      option('Use a link or another file',()=>{el.innerHTML='';paintDialog();});
+      return;
+    }
+    if(linked)option('Choose frames',()=>run({pick:true}));
+    option('Use desktop plugin',usePlugin);
+    option('Build in React, Vue or Next',()=>go('#/figma-agent'));
+  }
+  function usePlugin() {
+    if(!link)return;
+    plugin.hidden=false;token.hidden=true;
+    window.location.href=link.desktop;
+    plugin.scrollIntoView({block:'nearest'});
+  }
+  function inspect(id) {
+    if(!link || id!==attempt || !url.isConnected)return;
+    const picture=document.createElement('div');
+    picture.className='cloud-picture';
+    picture.textContent='Loading file cover…';
+    const caption=document.createElement('div');
+    caption.className='small muted';
+    const open=document.createElement('a');
+    open.href=link.source;open.target='_blank';open.rel='noopener noreferrer';open.textContent='Open in Figma ↗';
+    const live=document.createElement('button');
+    live.className='btn ghost';
+    live.textContent='Interactive preview';
+    live.onclick=()=>{
+      const frame=document.createElement('iframe');
+      frame.title='Figma file preview';frame.src=link.embed;frame.referrerPolicy='no-referrer';
+      if(picture.hidden) {
+        embed.querySelector('iframe')?.remove();picture.hidden=false;live.textContent='Interactive preview';
+      } else {
+        picture.hidden=true;picture.before(frame);live.textContent='Show cover';
+      }
+    };
+    caption.append('File cover',live,open);
+    embed.replaceChildren(picture,caption);
+    embed.hidden=false;
+    api('design/cover',{url:link.source}).catch(()=>({})).then(({image})=>{
+      if(!image){picture.textContent='No public cover for this file. That doesn’t affect the import.';return;}
+      const img=new Image();
+      img.alt='Figma file cover';img.src=image;
+      img.onerror=()=>{picture.textContent='Preview unavailable. That doesn’t affect the import.';};
+      picture.replaceChildren(img);
+    });
+  }
+  url.oninput=()=>{
+    const id=++attempt;
+    clearTimeout(delay);
+    preview=null;
+    link=figmaPreview(url.value);
+    embed.replaceChildren();
+    embed.hidden=plugin.hidden=result.hidden=error.hidden=true;
+    controls();
+    if(link) {
+      name.value=link.name;
+      delay=setTimeout(()=>inspect(id),300);
+    }
+    else if(url.value.trim())delay=setTimeout(()=>showError(Error(figmaLinkProblem(url.value))),600);
+  };
+  url.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();next.click();}};
+  async function connect() {
+    const tab=window.open('about:blank','_blank');
+    if(!tab)throw Error('Allow pop-ups to connect Figma.');
+    tab.opener=null;
+    const id=attempt;
+    try {
+      tab.location=(await api('design/connect',{})).url;
+    } catch(e) {tab.close();throw e;}
+    // tab.closed can't be trusted once Figma isolates its own tab, so offer a way on instead.
+    plan.textContent='Finish signing in to Figma in the other tab. This continues by itself.';
+    next.textContent='Continue without signing in';next.disabled=false;waiting=true;
+    const deadline=Date.now()+600000;
+    try {
+      while(url.isConnected && id===attempt && waiting && Date.now()<deadline) {
+        await new Promise(resolve=>setTimeout(resolve,1200));
+        const status=await api('design/status',{}).catch(()=>({}));
+        if(status.connected && waiting){access=status;return true;}
+      }
+      if(waiting && url.isConnected)throw Error('Figma sign-in timed out. Try again.');
+      return false;
+    } finally {waiting=false;}
+  }
+  function display(data) {
+    const pages=Map.groupBy(data.frames,f=>f.pageId);
+    const focused=data.frames.some(f=>f.picked);
+    result.innerHTML=`<label class="field"><span>Project name</span><input id="cloud-name" value="${esc(data.name)}"></label>
+      <details class="small"><summary>Inside <span id="cloud-folder"></span></summary>
+      <div class="cloud-folders">${S.folders.map(f=>`<button class="btn ghost" data-folder="${esc(f.path)}">${esc(f.display)}</button>`).join('')}</div></details>
+      <div class="cloud-list"><label><input type="checkbox" id="cloud-all"><b>Entire file</b><small></small></label>
+      ${[...pages.values()].map(group=>`<details ${pages.size===1 || group.some(f=>f.picked)?'open':''}>
+        <summary>${esc(group[0].page)} · ${group.length}</summary>
+        <label><input type="checkbox" class="cloud-page">Select page</label>
+        <div class="frame-grid">${group.map(f=>`<label title="${esc(f.name)}"><input type="checkbox" data-frame="${esc(f.id)}" ${f.nested?'data-nested':''} ${(focused?f.picked:!f.nested)?'checked':''}>
+          <span class="frame-preview">${f.png?`<img alt="" src="data:image/png;base64,${f.png}">`:I.grid}</span><span>${esc(f.name)}</span><small>${f.w} × ${f.h}</small></label>`).join('')}</div>
+      </details>`).join('')}</div>
+      <label ${upload?'hidden':''}><input type="checkbox" id="cloud-connected" checked>Keep connected to Figma</label>
+      <label><input type="checkbox" id="cloud-agent">Queue a responsive build for an agent</label>
+      <details ${upload?'hidden':''}><summary>Import options</summary>
+        <label><input type="checkbox" id="cloud-links" checked>Prototype links between selected screens</label>
+        <label><input type="checkbox" id="cloud-tokens" checked>Variable definitions when available</label>
+      </details>`;
+    const folder=$('#cloud-folder',result);
+    folder.textContent=parent;
+    for(const b of result.querySelectorAll('[data-folder]'))b.onclick=()=>{
+      parent=b.dataset.folder;folder.textContent=b.textContent;b.closest('details').open=false;
+    };
+    const list=$('.cloud-list',result), all=$('#cloud-all',result);
+    const checks=[...list.querySelectorAll('[data-frame]')];
+    function update(e) {
+      const control=e?.target;
+      if(control===all || control?.matches('.cloud-page')) {
+        const group=control===all?list:control.closest('details');
+        for(const input of group.querySelectorAll('[data-frame]'))input.checked=control.checked && !input.hasAttribute('data-nested');
+      }
+      for(const box of [all,...list.querySelectorAll('.cloud-page')]) {
+        const group=box===all?checks:[...box.closest('details').querySelectorAll('[data-frame]')];
+        box.checked=group.every(c=>c.checked!==c.hasAttribute('data-nested')) && group.some(c=>c.checked);
+        box.indeterminate=!box.checked && group.some(c=>c.checked);
+      }
+      $('small',list).textContent=checks.filter(c=>c.checked).length+' selected';
+      if(e)controls();
+    }
+    list.onchange=update;update();
+    result.hidden=false;
+    if(data.warning)showError(Error(data.warning));
+  }
+  next.onclick=()=>{if(waiting){waiting=false;next.disabled=true;}else run({});};
+  build.onclick=()=>run({agent:true});
+  secret.oninput=()=>{error.hidden=true;controls();};
+  secret.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();next.click();}};
+  /** Families the file uses that this computer can't show. */
+  function lacking(families) {
+    const pen=document.createElement('canvas').getContext('2d'), mac=/Mac/.test(navigator.platform);
+    const wide=font=>{pen.font='72px '+font;return pen.measureText('mmMwLliI0Ogq@').width;};
+    return families.filter(f=>f!=='Inter' && !(mac && /^(SF (Pro|Mono)|New York)/.test(f)) &&
+      ['monospace','serif'].every(base=>wide(JSON.stringify(f)+', '+base)===wide(base)));
+  }
+  function opened(created,{agent,note,fonts}) {
+    if(url.isConnected)go('#/open/'+created.id+'?'+new URLSearchParams({figma:'new',...(note && {note}),...(fonts?.length && {fonts:fonts.slice(0,6).join(',')}),...(agent && {build:'1'})}));
+  }
+  // Create project never needs another answer: it imports what the link points at, picks a free
+  // name, and falls back to the saved link (saying so in the project) when the layers can't be read.
+  async function create(agent) {
+    if(upload) {
+      next.textContent='Creating project…';
+      const created=await api('design/fig-create',{upload:upload.id,parent,name:name.value.trim() || upload.name,agent,unique:true});
+      await refresh();
+      return opened(created,{agent,note:'file',fonts:lacking(created.fonts || [])});
+    }
+    const input={url:link.source,parent,name:name.value.trim() || link.name,agent,unique:true};
+    let note;
+    if(!access)await readAccount();
+    if(!access?.connected && !access?.oauth && secret.value.trim()) {
+      next.textContent='Connecting Figma…';
+      try {access=await api('design/token',{token:secret.value.trim(),url:link.source});}
+      catch(e) {e.field=secret;throw e;}
+      secret.value='';
+    }
+    if(!access?.connected && access?.oauth && !await connect() && !url.isConnected)return;
+    next.disabled=true;next.textContent='Creating project…';
+    if(access?.connected) {
+      plan.textContent='Bringing in your screens. Large files can take a minute.';
+      try {
+        const created=await api('design/create',input);
+        if(!url.isConnected)return refresh();
+        await refresh();
+        return opened(created,{agent,note:created.total>created.imported?'capped':''});
+      } catch(e) {
+        note=/returned 40[134]/.test(e.message)?'noaccess':/rate limit/.test(e.message)?'limit':'unread';
+      }
+    }
+    if(!url.isConnected)return;
+    const created=await api('design/reference',input);
+    await refresh();
+    opened(created,{agent,note});
+  }
+  async function run({agent=false,pick=false}) {
+    if(busy || !(link || upload) || (preview && !picked()))return;
+    busy=next.disabled=build.disabled=url.disabled=secret.disabled=true;error.hidden=true;
+    let failed;
+    more.hidden=true;
+    try {
+      if(!preview && !pick)return await create(agent);
+      if(!preview && upload) {
+        display({...upload,name:name.value.trim() || upload.name});preview=upload;
+      } else if(!preview) {
+        if(!access.connected && (!await connect() || !url.isConnected))return;
+        next.disabled=true;next.textContent='Reading file…';
+        plan.textContent='Large files can take a minute.';
+        const data=await api('design/preview',{url:link.source});
+        if(!url.isConnected)return;
+        display(data);preview=data;
+        embed.hidden=plugin.hidden=true;embed.replaceChildren();
+      } else {
+        next.textContent='Creating project…';
+        const checked=id=>$('#cloud-'+id,result).checked;
+        const ids=[...result.querySelectorAll('[data-frame]:checked')].map(c=>c.dataset.frame);
+        const created=upload?await api('design/fig-create',{upload:upload.id,parent,ids,name:$('#cloud-name',result).value,agent:checked('agent'),unique:true}):
+          await api('design/create',{url:link.source,parent,ids,version:preview.version,name:$('#cloud-name',result).value,unique:true,
+          connected:checked('connected'),all:checked('all'),agent:checked('agent'),tokens:checked('tokens'),links:checked('links')});
+        const queued=checked('agent');
+        await refresh();
+        opened(created,{agent:queued});
+      }
+    } catch(e){
+      // The frames on show no longer match the file: go back a step so one click reads it again.
+      if(/Preview (the link )?again/.test(e.message)) {
+        preview=null;result.hidden=true;inspect(attempt);
+        showError(Error('This file changed in Figma. Create the project, or choose frames again to see the latest.'));
+      } else {
+        showError(e);
+        if(e.field)failed=e.field;
+        else if(/project name/.test(e.message))(preview?$('#cloud-name',result):name).focus();
+      }
+    }
+    finally {busy=url.disabled=secret.disabled=false;controls();failed?.focus();}
+  }
+  // A .fig file goes to the server on this computer only, which reads it and lists its screens.
+  async function choose(picked) {
+    const id=++attempt;
+    clearTimeout(delay);
+    error.hidden=true;
+    if(!isFig(picked))return showError(Error('Choose a .fig file. In Figma, use File → Save local copy.'));
+    url.value='';link=null;preview=null;
+    embed.hidden=plugin.hidden=token.hidden=hint.hidden=file.hidden=true;
+    $('#cloud-link',el).hidden=true;
+    busy=true;reading.hidden=false;reading.textContent='Reading '+picked.name+'…';
+    try {
+      const res=await fetch('/api/design/fig?'+new URLSearchParams({name:picked.name}),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:picked});
+      const data=await res.json();
+      if(!url.isConnected || id!==attempt)return;
+      if(!res.ok)throw Error(data.error || 'Could not read this .fig file.');
+      upload=data;name.value=data.name;
+    } catch(e) {
+      if(!url.isConnected || id!==attempt)return;
+      showError(e);
+    }
+    busy=false;reading.hidden=true;
+    controls();
+    if(upload)next.focus();
+  }
+  $('input',file).onchange=e=>{if(e.target.files[0])choose(e.target.files[0]);};
+  // Leaving to sign in or copy a link and coming back refreshes the account.
+  function returned() {
+    if(!url.isConnected)return window.removeEventListener('focus',returned);
+    if(!access?.connected && !url.disabled)readAccount();
+  }
+  window.addEventListener('focus',returned);
+  if(chosenFig) { const picked=chosenFig; chosenFig=null; readAccount(); return void choose(picked); }
+  if(!pastedFigma)readAccount();
+  if(pastedFigma) {
+    url.value=pastedFigma;pastedFigma='';
+    url.oninput();
+    next.focus();
+    // Nothing else is missing but the token: put the cursor there.
+    readAccount().then(()=>{if(document.activeElement===next && !token.hidden)secret.focus();});
+  } else url.focus();
+}
+
+// Drop a .fig file anywhere on Home to start a project from it.
+const carriesFile = (e) => !dragging && [...(e.dataTransfer?.types || [])].includes('Files');
+document.addEventListener('dragover', (e) => { if (carriesFile(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+document.addEventListener('drop', (e) => {
+  if (!carriesFile(e)) return;
+  e.preventDefault();
+  const file = [...e.dataTransfer.files].find(isFig);
+  if (file) takeFig(file);
+  else toast('Drop a .fig file to start a project from it.');
+});

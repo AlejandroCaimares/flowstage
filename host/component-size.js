@@ -24,8 +24,8 @@ export async function fitPreview(frame, resize, current = () => true) {
 
 export function resizePreview(frame, device, wrap) {
   Object.assign(frame.device, device);
-  frame.outerW = device.w;
-  frame.outerH = device.h;
+  frame.outerW = frame.picW = device.w;
+  frame.outerH = frame.picH = device.h;
   for (const element of [frame.screen, wrap]) {
     element.style.width = device.w + 'px';
     element.style.height = device.h + 'px';

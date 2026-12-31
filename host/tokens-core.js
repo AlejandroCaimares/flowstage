@@ -4,8 +4,10 @@
 // A token: { path: 'color.brand.primary', type, value, modes: { light: …, dark: … }, aliasOf?, description?, source, file? }
 // value and modes[*] are resolved display values ('#6b3f1d', '16px', a typography object…); aliasOf keeps the chain.
 
+import { glassCss, isGlass } from './glass-core.js';
+
 export const TOKEN_TYPES = ['color', 'dimension', 'fontFamily', 'fontWeight', 'duration', 'cubicBezier', 'number',
-  'typography', 'shadow', 'border', 'gradient', 'strokeStyle', 'transition'];
+  'typography', 'shadow', 'glass', 'border', 'gradient', 'strokeStyle', 'transition'];
 export const TOKEN_FORMATS = ['auto', 'dtcg', 'tokens-studio', 'style-dictionary'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -578,7 +580,7 @@ export function modeFilesFromDTCG(json) {
 /** CSS custom properties: :root for the base, [data-fs-theme="<mode>"] for each mode that differs. */
 export function toCSS(model, { prefix = '' } = {}) {
   // Shadows (one object, or a list of layers) become box-shadow lists; other composites (typography, border) have no single CSS value.
-  const val = (v, t) => (t?.type === 'shadow' && (isObj(v) || Array.isArray(v)) ? shadowCss(v) : isObj(v) || (Array.isArray(v) && v.some(isObj)) ? null : String(v));
+  const val = (v, t) => (t?.type === 'glass' && isGlass(v) ? glassCss(v) : t?.type === 'shadow' && (isObj(v) || Array.isArray(v)) ? shadowCss(v) : isObj(v) || (Array.isArray(v) && v.some(isObj)) ? null : String(v));
   const lines = [':root {'];
   for (const t of model.tokens.values()) if (val(t.value, t) != null) lines.push(`  ${(t.css || cssName(t.path, prefix))}: ${val(t.value, t)};`);
   lines.push('}');
@@ -639,6 +641,7 @@ export const TOKEN_SECTIONS = [
 /** Which section of the Tokens page a token belongs in. */
 export function tokenSection(t) {
   const p = t.path.toLowerCase(), type = t.type, v = typeof t.value === 'string' ? t.value : '';
+  if (type === 'glass' || isGlass(v)) return 'effect';
   if (type === 'color' || (!type && parseColor(v))) return 'color';
   if (type === 'asset' || type === 'icon' || (/(^|\.)(icons?|glyphs?)(\.|$)/.test(p) && /^(<svg|data:image\/svg|[\w./-]+\.svg$|url\()/i.test(v.trim()))) return 'icon';
   if (['typography', 'fontFamily', 'fontWeight'].includes(type) || /(^|\.)(font|fonts|text|type|typography|leading|line-?height|letter-?spacing|tracking|font-?size)(\.|$)/.test(p)) return 'type';
@@ -704,11 +707,12 @@ export function shadowLayers(v) {
   });
 }
 
-export const EFFECT_KINDS = [['drop-shadow', 'Drop shadows'], ['inner-shadow', 'Inner shadows'], ['layer-blur', 'Layer blur'], ['background-blur', 'Background blur']];
+export const EFFECT_KINDS = [['drop-shadow', 'Drop shadows'], ['inner-shadow', 'Inner shadows'], ['layer-blur', 'Layer blur'], ['background-blur', 'Background blur'], ['glass', 'Glass']];
 
-/** Which kind of effect a token is: drop shadow, inner shadow, layer blur or background blur (Figma's four). */
+/** Which kind of effect a token is: drop shadow, inner shadow, layer blur, background blur or glass, as in Figma. */
 export function effectKind(t) {
   const p = t.path.toLowerCase();
+  if (t.type === 'glass' || isGlass(t.value)) return 'glass';
   if (/(backdrop|background-?blur|bg-?blur|frost|glass)/.test(p)) return 'background-blur';
   if (t.type === 'blur' || (/blur/.test(p) && t.type !== 'shadow')) return 'layer-blur';
   const layers = Array.isArray(t.value) ? t.value : typeof t.value === 'string' ? cssLayers(t.value) : [t.value];

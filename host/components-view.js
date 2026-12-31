@@ -746,6 +746,8 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
       eligible: () => true, waitForPaint: false, pictures: !ctx.static,
       url(card) { return catalog.url(card.screen, card.frame.device); },
       pictureArgs: values,
+      // Gallery components of a known size, unchanged, share a sheet.
+      quick: (card) => !!card.screen.entry?.size && card.screen.id.startsWith('gallery:') && !card.screen.external && !card.screen.base && fit() && !Object.keys(values(card)).length,
       onPictureSize(card,size) {
         if (!card.measurePicture || !fit()) return;
         applySize(card,componentDevice(size));
@@ -758,7 +760,10 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
     setSelection(lookup(previous || focusId) || cards.find(c=>!c.el.hidden) || cards[0]);
     if (selected?.set && new URLSearchParams(location.hash.split('?')[1]).get('expanded')==='1') selected.set.expand(true);
     else if (previous || focusId) requestAnimationFrame(() => requestAnimationFrame(()=>layout.focus(selected?.el)));
-    else if (sections.length && layout.mode()==='board') requestAnimationFrame(()=>requestAnimationFrame(()=>layout.focus(sections.find(section=>!section.hidden) || main)));
+    else if (sections.length && layout.mode()==='board') requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      // A big library opens as an overview, not on its first component.
+      if (cards.length>24) layout.fit(); else layout.focus(sections.find(section=>!section.hidden) || main);
+    }));
     scheduler.schedule();
     usageUnsub = ctx.whereUsed?.subscribe(paintUsage) || null;
     paintUsage();

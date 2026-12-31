@@ -4,8 +4,8 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
-import { homeDir } from './projects.mjs';
+import { randomUUID, createHash } from 'node:crypto';
+import { HOME_PORT, addProject, homeDir, readList } from './projects.mjs';
 import {
   FIGMA_API, FIGMA_DEFAULT_TOKEN_FILE, checkFigmaConfig, codeConnectLinks, decorateStories, figmaDriftTaskText,
   figmaFileKey, figmaModel, figmaSyncTaskText, pendingFigmaSync, readFigmaConfig,
@@ -30,6 +30,28 @@ export async function readCredentials(file = credentialsFile()) {
   catch (e) { if (e.code === 'ENOENT') return {}; throw e; }
   try { return JSON.parse(text); }
   catch { throw new Error(`${file} is not valid JSON; fix or remove it, then run flowstage figma login.`); }
+}
+
+/**
+ * Save a token pasted in Home, once Figma has accepted it for the linked file. Errors never repeat the token.
+ * A file this account can't open (404) or a rate limit still proves the token works.
+ */
+export async function connectToken(token, fileKey, { request = fetch } = {}) {
+  const value = String(token || '').trim();
+  if (!value || value.length > 512 || /[^\x21-\x7e]/.test(value)) throw Error('Paste the whole Figma token: one line, no spaces.');
+  if (!/^[a-zA-Z0-9]{6,}$/.test(fileKey || '')) throw Error('Paste a Figma link first.');
+  let response;
+  try {
+    response = await request(`${FIGMA_API}/v1/files/${fileKey}?depth=1`, { headers: { 'X-Figma-Token': value }, redirect: 'error', signal: AbortSignal.timeout(30000) });
+  } catch { throw Error('Couldn’t reach Figma to check the token. Try again.'); }
+  if (response.status === 401 || response.status === 403) {
+    const why = await response.text().catch(() => '');
+    throw Error(/scope/i.test(why) ? 'This token can’t read files. Create one with File content set to Read.' :
+      'Figma didn’t accept this token. Check that it’s complete, hasn’t expired and can read file content.');
+  }
+  await response.body?.cancel();
+  if (!response.ok && ![404, 429].includes(response.status)) throw Error('Figma couldn’t check the token right now. Try again.');
+  await saveToken(value);
 }
 
 /** The saved Figma token, or null. Synchronous so the server can ask cheaply. */
@@ -398,6 +420,19 @@ const projectDir = (args, i = 1) => path.resolve(args.dir || (args._[i] && fs.ex
  */
 export async function figmaCmd(args, { c, readManifest, readComments, checkManifest, sendOps, stdin = readStdin } = {}) {
   const sub = args._[1];
+  if (sub === 'import' && /\.fig$/i.test(args._[2] || '')) {
+    // A saved file needs no account: its layers become editable screens in a new project.
+    const { importFig } = await import('./fig-upload.mjs');
+    const parent = path.resolve(typeof args.into === 'string' ? args.into : '.');
+    fs.mkdirSync(parent, { recursive: true });
+    const ids = typeof args.frames === 'string' ? args.frames.split(',').map((id) => id.trim().replace('-', ':')).filter(Boolean) : null;
+    const result = await importFig(path.resolve(args._[2]), { parent, ids, name: typeof args.name === 'string' ? args.name : undefined });
+    console.log(`${c.green('✓')} ${result.imported} of ${result.total} screens · ${result.dir}`);
+    if (result.library) console.log('  ' + result.library);
+    if (result.fonts.length) console.log(c.dim('  Fonts: ' + result.fonts.join(', ') + '. Text in a font this computer lacks is drawn from the outlines in the file.'));
+    if (result.missing.includes('pictures')) console.log(c.yellow('  Some pictures are missing from the file. Open it in Figma, wait for them to load and save a new copy.'));
+    return;
+  }
   if (sub === 'import') {
     const { importFigmaProject, figmaStackFor } = await import('./figma-import.mjs');
     const { FIGMA_IMPORT_STACKS, FIGMA_STACK_LABELS } = await import('../host/figma-import-core.js');
@@ -424,6 +459,15 @@ export async function figmaCmd(args, { c, readManifest, readComments, checkManif
     for (const warning of result.warnings) console.log(c.yellow(warning));
     return;
   }
+  if (sub === 'new') return projectFromLink(args._[2], args, { c });
+  if (sub === 'app') {
+    const port = (await readList()).homePort || HOME_PORT;
+    if (process.stdin.isTTY && stdin === readStdin) console.log(`Create an app at https://www.figma.com/developers/apps with the scope file_content:read\nand the redirect URL http://localhost:${port}/figma/callback, then paste what Figma shows.\n`);
+    const [id, secret] = await askClientApp(stdin);
+    const file = await saveClientApp(id, secret);
+    console.log(`${c.green('✓')} Saved in ${file} (mode 0600). Paste a Figma link in Home: it asks you to sign in once.`);
+    return;
+  }
   if (sub === 'login') {
     const env = process.env.FIGMA_TOKEN?.trim();
     const token = (await stdin()).trim();
@@ -441,14 +485,14 @@ export async function figmaCmd(args, { c, readManifest, readComments, checkManif
     return;
   }
   if (sub === 'status') {
-    const source = tokenSource(), file = credentialsFile();
+    const source = tokenSource() || ((await readCredentials()).figma?.bearer ? 'oauth' : null), file = credentialsFile();
     const dir = projectDir(args, 2);
     let manifest = null;
     try { manifest = await readManifest(dir); } catch {}
     const cfg = manifest?.figma || null;
     const client = createFigma({ dir, getManifest: () => manifest || {} });
     const info = client.info();
-    console.log(`Figma token: ${source === 'environment' ? c.green('from FIGMA_TOKEN (wins)') : source === 'saved' ? c.green(`saved in ${file} (mode 0600)`) : c.yellow('none — flowstage figma login')}`);
+    console.log(`Figma token: ${source === 'environment' ? c.green('from FIGMA_TOKEN (wins)') : source === 'oauth' ? c.green('OAuth for link imports') : source === 'saved' ? c.green(`saved in ${file} (mode 0600)`) : c.yellow('none — flowstage figma login')}`);
     if (cfg) {
       console.log(`File: ${cfg.file ? figmaFileKey(cfg.file) || cfg.file : c.dim('(figma.file not set)')}`);
       console.log(`Tokens: ${cfg.tokens?.file ? 'export file ' + cfg.tokens.file : c.dim('REST Variables API')}`);
@@ -494,7 +538,9 @@ export async function figmaCmd(args, { c, readManifest, readComments, checkManif
     console.log(`${c.green('✓')} Sent a task to the agent: get_variable_defs → ${output} (DTCG).`);
     return;
   }
-  throw new Error(`flowstage figma login|logout|status|pull|sync|import\n` +
+  throw new Error(`flowstage figma new|app|login|logout|status|pull|sync|import\n` +
+    `  new      make a project of editable screens from a Figma link\n` +
+    `  app      turn on Sign in with Figma (save an app’s client ID and secret, once)\n` +
     `  login    read a personal access token from stdin; save it in ~/.flowstage/credentials.json (0600)\n` +
     `  status   where the token comes from, the file, and the cache\n` +
     `  pull     read the Variables API now (or the file set in figma.tokens.file)\n` +
@@ -503,3 +549,150 @@ export async function figmaCmd(args, { c, readManifest, readComments, checkManif
 
 /** Drift rows as one agent task, used by the Tokens page (server-side shape only; the UI builds the comment). */
 export { figmaDriftTaskText };
+
+// Home owns the OAuth redirect. Keep both kinds of credentials outside projects.
+/** The Figma app people sign in through: from the environment, or saved once with flowstage figma app. */
+function clientApp() {
+  const { FIGMA_CLIENT_ID: id, FIGMA_CLIENT_SECRET: secret } = process.env;
+  if (id && secret) return { id, secret };
+  try {
+    const app = JSON.parse(fs.readFileSync(credentialsFile(), 'utf8')).figmaApp;
+    return app?.id && app.secret ? app : null;
+  } catch { return null; }
+}
+export const oauthReady = () => !!clientApp();
+
+/** Save the app's ID and secret beside the other credentials, never in a project. */
+export async function saveClientApp(id, secret) {
+  if (![id, secret].every((v) => /^[\x21-\x7e]{4,512}$/.test(v || ''))) throw Error('Figma shows a Client ID and a Client secret. Give both, each on its own line.');
+  const file = credentialsFile();
+  await fsp.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  await writeJson(file, { ...await readCredentials(file), figmaApp: { id, secret } });
+  return file;
+}
+
+/** Sign in from Terminal. Home owns the redirect address, so use the one running or start it until this is done. */
+async function signIn(say) {
+  const { homeServer, isHome, open } = await import('./home.mjs');
+  const port = (await readList()).homePort || HOME_PORT;
+  const server = await isHome(port) ? null : await homeServer({ port });
+  try {
+    const response = await fetch(`http://localhost:${port}/api/design/connect`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const { url, error } = await response.json();
+    if (!url) throw Error(error || 'Couldn’t start the Figma sign-in. Restart Flowstage Home and try again.');
+    say('Sign in to Figma in the browser. This continues by itself.\n  ' + url);
+    open(url);
+    const deadline = Date.now() + 600000;
+    while (Date.now() < deadline) {
+      await sleep(1000);
+      if ((await readCredentials()).figma?.bearer) return;
+    }
+    throw Error('Figma sign-in timed out. Run the command again.');
+  } finally { server?.close(); }
+}
+
+/** One link in, one project of editable screens out. */
+async function projectFromLink(link, args, { c }) {
+  const [{ cloudImporter }, { figmaPreview, figmaLinkProblem }] = await Promise.all([import('./figma-cloud.mjs'), import('../home/figma-preview.js')]);
+  const source = figmaPreview(link);
+  if (!source) throw Error(figmaLinkProblem(link || '') || 'Give a Figma link: flowstage figma new <link>');
+  if (!tokenSource() && !(await readCredentials()).figma?.bearer) {
+    if (!oauthReady()) throw Error('Flowstage can’t open Figma links yet. Run flowstage figma app once to turn on Sign in with Figma, or flowstage figma login to use a token. A saved copy needs neither: flowstage figma import <file.fig>');
+    await signIn((text) => console.log(text));
+  }
+  const parent = path.resolve(typeof args.into === 'string' ? args.into : '.');
+  fs.mkdirSync(parent, { recursive: true });
+  const made = await cloudImporter().create({ url: source.source, parent, unique: true, agent: args.agent === true,
+    name: typeof args.name === 'string' ? args.name : source.name }, [parent]);
+  const project = await addProject(made.dir);
+  console.log(`${c.green('✓')} ${made.imported} of ${made.total} screens · ${made.dir}`);
+  if (made.library) console.log('  ' + made.library);
+  if (made.warning) console.log(c.yellow('  ' + made.warning));
+  console.log(`  Open it: flowstage dev ${JSON.stringify(made.dir)} --open${project ? c.dim('  (also in Flowstage Home)') : ''}`);
+}
+
+/** Ask for the two values without showing the secret. Piped input works too: one value per line. */
+async function askClientApp(stdin) {
+  if (!process.stdin.isTTY || stdin !== readStdin) return (await stdin()).split(/\s+/);
+  const { createInterface } = await import('node:readline/promises');
+  const { Writable } = await import('node:stream');
+  let quiet = false;
+  const output = new Writable({ write(chunk, _, done) { if (!quiet) process.stdout.write(chunk); done(); } });
+  const rl = createInterface({ input: process.stdin, output, terminal: true });
+  try {
+    const id = (await rl.question('Client ID: ')).trim();
+    process.stdout.write('Client secret (hidden): ');
+    quiet = true;
+    return [id, (await rl.question('')).trim()];
+  } finally { rl.close(); process.stdout.write('\n'); }
+}
+
+async function oauthGrant(endpoint, params, previous) {
+  const app = clientApp();
+  const basic = Buffer.from(app.id + ':' + app.secret).toString('base64');
+  const response = await fetch(FIGMA_API + '/v1/oauth/' + endpoint, {
+    method:'POST', redirect:'error', signal:AbortSignal.timeout(20000),
+    headers:{Authorization:'Basic ' + basic}, body:new URLSearchParams(params)
+  });
+  if (!response.ok) throw Error('Figma authorization expired or was refused. Connect again from Home.');
+  const data = await response.json();
+  if (!data.access_token || !data.expires_in) throw Error('Incomplete Figma authorization.');
+  const file = credentialsFile(), current = await readCredentials(file);
+  if (previous && current.figma?.refresh !== previous) throw Error('Account changed. Retry the import.');
+  const figma = { bearer:data.access_token, refresh:data.refresh_token || previous,
+    expires:Date.now() + Number(data.expires_in)*1000 };
+  await writeJson(file, {...current,figma});
+  return figma.bearer;
+}
+
+export function figmaAuthorization(port) {
+  const redirect_uri = 'http://localhost:' + port + '/figma/callback';
+  const pending = new Map();
+  return {
+    async status() {
+      return {oauth:oauthReady(), connected:!!tokenSource() || !!(await readCredentials()).figma?.bearer};
+    },
+    start() {
+      if (!oauthReady()) throw Error('Configure the Figma OAuth client first.');
+      for (const [key,item] of pending) if (item.until<Date.now()) pending.delete(key);
+      const state = randomUUID(), verifier = randomUUID()+randomUUID();
+      pending.set(state,{verifier,until:Date.now()+600000});
+      const scope = 'file_content:read' + (process.env.FIGMA_VARIABLES_SCOPE==='1'?' file_variables:read':'');
+      return {url:'https://www.figma.com/oauth?' + new URLSearchParams({
+        client_id:clientApp().id,redirect_uri,scope,state,response_type:'code',
+        code_challenge_method:'S256',code_challenge:createHash('sha256').update(verifier).digest('base64url')
+      })};
+    },
+    async finish(query) {
+      const state=query.get('state'), item=pending.get(state);
+      pending.delete(state);
+      if (!item || item.until<Date.now() || !query.get('code')) throw Error('Authorization canceled or expired.');
+      await oauthGrant('token',{redirect_uri,code:query.get('code'),grant_type:'authorization_code',code_verifier:item.verifier});
+    }
+  };
+}
+
+let refreshing;
+export async function designRequest(route) {
+  const token=figmaToken();
+  let headers;
+  if (token) headers={'X-Figma-Token':token};
+  else {
+    const {figma} = await readCredentials();
+    if (!figma?.bearer) throw Error('Connect Figma first or run flowstage figma login in Terminal.');
+    let bearer=figma.bearer;
+    if (figma.expires < Date.now()+60000) {
+      if (!oauthReady() || !figma.refresh) throw Error('Reconnect Figma in Home.');
+      refreshing ??= oauthGrant('refresh',{refresh_token:figma.refresh},figma.refresh).finally(()=>{ refreshing=null; });
+      bearer=await refreshing;
+    }
+    headers={Authorization:'Bearer '+bearer};
+  }
+  const res=await fetch(FIGMA_API+'/v1/'+route,{headers,redirect:'error',signal:AbortSignal.timeout(90000)});
+  if (res.status===429) {
+    const retryAfter=Number(res.headers.get('retry-after'))||60;
+    throw Object.assign(Error('Figma rate limit reached. Retry in '+retryAfter+' seconds.'),{retryAfter});
+  }
+  if (!res.ok) throw Error('Figma returned '+res.status+'. Check file access and file_content:read permission.');
+  return res.json();
+}

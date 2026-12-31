@@ -36,6 +36,16 @@ Set `"figma": { "file": "<key or URL>", "tokens": { "file": "tokens/figma.tokens
 
 For a sync task, write the DTCG file; never write a Figma personal access token anywhere. For a **drift** task (context `kind: "tokens"`, `figmaDrift: true`), change the code token files to match Figma, or say which side is right where you cannot tell, then run `flowstage tokens --live` and `flowstage check`. The Tokens page has a **Drift** filter and **Send drift to agent** sends every difference as one task.
 
-`flowstage figma login` saves a token from stdin to `~/.flowstage/credentials.json` (mode `0600`); `FIGMA_TOKEN` wins. The token is server-only, for HTTPS calls to `api.figma.com`, and never goes in project files, exports, published copies, logs or the browser.
+`flowstage figma login` saves a token from stdin (or pasted in Home’s Figma import) to `~/.flowstage/credentials.json` (mode `0600`); `FIGMA_TOKEN` wins. The token is server-only, for HTTPS calls to `api.figma.com`, and never goes in project files, exports, published copies or logs. A saved token is never sent to the browser.
 
 Stories get **Open in Figma** from `parameters.design.url`, a `figma` field in the index, `figma.components`, or Code Connect (`*.figma.tsx` + `figma.config.json`). With a token, the story card shows the Figma render beside it and **Compare with Figma** diffs the two. See `docs/manifest.md#figma`.
+
+## Glass
+
+For Liquid Glass or any panel that bends what is behind it, don't fake it with `backdrop-filter`, shadows and gradients. Use the glass effect:
+
+1. Copy `bridge/flowstage-glass.js` into the app and load it with a `<script>` tag. Imported Figma projects that have glass already have it at `app/flowstage-glass.js`.
+2. Look for glass tokens first (`"$type": "glass"`, under Effect styles in an imported project) and use one: `--glass: var(--token)`. Otherwise add a token, then use it.
+3. Give the element a translucent `background` and a `border-radius`. Don't set `backdrop-filter` on it.
+
+Settings and limits are in `docs/manifest.md`, Glass.

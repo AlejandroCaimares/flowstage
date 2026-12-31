@@ -24,3 +24,9 @@ export function chooseLiveFrames({ cards, viewport, zoom, live = new Map(), forc
   const evict = [...live.keys()].filter((id) => !keep.has(id)).sort((a, b) => live.get(a) - live.get(b));
   return { keep, evict, visible, near: near.map(({ id }) => id) };
 }
+
+/** Do nearly all screens have a device of their own? */
+export function followsScreen(m) {
+  const own = (m.screens || []).filter((x) => x.device && !x.variantOf);
+  return !m.prototype?.surfaces && new Set(own.map((x) => x.device)).size > Math.max(4, own.length / 2);
+}

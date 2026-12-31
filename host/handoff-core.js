@@ -63,14 +63,14 @@ export function measureLabel(d, spacingToken) {
 const DEFAULTS = {
   opacity: ['1'], 'flex-grow': ['0'], 'flex-shrink': ['1'], 'flex-basis': ['auto'], 'align-self': ['auto'],
   overflow: ['visible'], 'background-image': ['none'], 'letter-spacing': ['normal', '0px'], 'text-transform': ['none'],
-  'text-align': ['start', 'left'], 'box-shadow': ['none'], 'border-radius': ['0px'], 'flex-wrap': ['nowrap'],
+  'text-align': ['start', 'left'], 'box-shadow': ['none'], '--glass': ['none', ''], 'border-radius': ['0px'], 'flex-wrap': ['nowrap'],
   'background-color': ['rgba(0, 0, 0, 0)', 'transparent'], gap: ['normal', '0px'], display: ['block', 'inline'],
   'align-items': ['normal', 'stretch'], 'justify-content': ['normal', 'flex-start'], 'flex-direction': ['row'],
 };
 const FLEX_ONLY = ['flex-direction', 'flex-wrap', 'gap', 'align-items', 'justify-content'];
 const ITEM_ONLY = ['flex-grow', 'flex-shrink', 'flex-basis', 'align-self'];
 const ORDER = ['display', 'flex-direction', 'flex-wrap', 'align-items', 'justify-content', 'gap', 'flex-grow', 'flex-shrink', 'flex-basis', 'align-self',
-  'width', 'height', 'padding', 'overflow', 'background-color', 'background-image', 'border', 'border-radius', 'box-shadow', 'opacity',
+  'width', 'height', 'padding', 'overflow', 'background-color', 'background-image', 'border', 'border-radius', 'box-shadow', '--glass', 'opacity',
   'color', 'font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-align', 'text-transform'];
 
 function sides(t, r, b, l) {

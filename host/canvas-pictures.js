@@ -5,7 +5,7 @@ export const shotName = (id, theme) => `${String(id).replace(/[^\w@-]/g, '_')}.$
 /** Is this card drawn with more pixels than its thumbnail has? (a little stretch does not show) */
 export const needsFull = (shownWidth, dpr, thumbWidth) => shownWidth * dpr > thumbWidth * 1.2;
 
-export function canvasPictures(ctx, onPicture, pictureArgs, onPictureSize, small = false) {
+export function canvasPictures(ctx, onPicture, pictureArgs, onPictureSize, small = false, quick = null) {
   // The browser allows six connections: with thumbnails and live reload streaming, leave some for the live screens.
   const concurrency = small ? 2 : ctx.manifest.canvas?.concurrency || 3;
   let epoch = 0, running = 0, queue = [], closed = false;
@@ -28,7 +28,7 @@ export function canvasPictures(ctx, onPicture, pictureArgs, onPictureSize, small
       : `__fs/shot${ext}?screen=${encodeURIComponent(card.screen.id)}&theme=${encodeURIComponent(theme)}`
         + `&tweaks=${encodeURIComponent(tweaks)}&v=${version}`
         + (card.screen.controls ? `&device=${encodeURIComponent(deviceId)}${measurePicture ? "&fit=1" : ""}` : "");
-    const img = new Image(card.frame.outerW, card.frame.outerH);
+    const img = new Image(card.frame.picW, card.frame.picH);
     img.alt = '';
     img.draggable = false;
     img.src = url('.png');
@@ -50,7 +50,7 @@ export function canvasPictures(ctx, onPicture, pictureArgs, onPictureSize, small
       if (!current()) return;
       if (card.measurePicture && info.w && info.h) {
         onPictureSize?.(card,[info.w,info.h]);
-        img.width=card.frame.outerW; img.height=card.frame.outerH;
+        img.width=card.frame.picW; img.height=card.frame.picH;
       }
       card.rects = { ...Object.fromEntries((info.targets || []).map((t) => [t.name, { x: t.x, y: t.y }])), ...(info.rects || {}) };
     } catch {}
@@ -70,7 +70,7 @@ export function canvasPictures(ctx, onPicture, pictureArgs, onPictureSize, small
     paintFrame = 0;
     for (const [card, { src, info, stale, version, revision }] of arrived) {
       if (version !== epoch || revision !== card.pictureRevision) continue;
-      const img = new Image(card.frame.outerW, card.frame.outerH);
+      const img = new Image(card.frame.picW, card.frame.picH);
       img.alt = ''; img.draggable = false; img.decoding = 'async'; img.src = src;
       card.thumb = img;
       card.thumbSrc = src;
@@ -100,7 +100,7 @@ export function canvasPictures(ctx, onPicture, pictureArgs, onPictureSize, small
     streamAt = performance.now();
     try {
       const response = await fetch('__fs/thumbs', { method: 'POST', signal: abort.signal,
-        body: JSON.stringify({ screens: [...byId.keys()], theme: ctx.prefs.theme, tweaks: ctx.prefs.tweaks || {} }) });
+        body: JSON.stringify({ screens: [...byId.keys()], theme: ctx.prefs.theme, tweaks: quick ? {} : ctx.prefs.tweaks || {} }) });
       if (!response.ok) {
         // No Chrome to take pictures with: the cards go live instead.
         unavailable = true;
@@ -138,7 +138,7 @@ export function canvasPictures(ctx, onPicture, pictureArgs, onPictureSize, small
   function staticThumb(card) {
     card.thumbEpoch = epoch;
     const version = epoch, src = `__fs/shots/${shotName(card.screen.id, ctx.prefs.theme)}.webp`;
-    const img = new Image(card.frame.outerW, card.frame.outerH);
+    const img = new Image(card.frame.picW, card.frame.picH);
     img.src = src;
     return img.decode().then(() => fetch(src.replace(/webp$/, 'json'))).then((r) => r.json()).catch(() => ({})).then((info) => {
       if (closed || version !== epoch) return;
@@ -159,7 +159,7 @@ export function canvasPictures(ctx, onPicture, pictureArgs, onPictureSize, small
   }
 
   /** cards: every card, nearest first. visible: how many of the first are on screen. full: cards near enough to need detail. */
-  function requestSmall(cards, visible, full) {
+  function requestSmall(cards, visible, full, rest = []) {
     const lacking = cards.filter(lacksThumb);
     if (ctx.static) { staticQueue = lacking; pumpStatic(); }
     else if (lacking.length && !unavailable) {
@@ -172,13 +172,18 @@ export function canvasPictures(ctx, onPicture, pictureArgs, onPictureSize, small
       // Zoomed out again: the thumbnail is enough, and thousands of full pictures would not fit in memory.
       if (card.pictureEpoch === epoch && card.thumb && !sharp.has(card) && !needsFull(card.shownWidth, devicePixelRatio, card.thumbWidth)) showThumb(card);
     }
-    queue = [...sharp].filter((card) => card.pictureEpoch !== epoch);
+    queue = [...rest, ...sharp].filter((card) => card.pictureEpoch !== epoch);
     pump();
   }
 
   return {
     requestSmall,
-    request(cards) { queue = cards.filter((c) => c.pictureEpoch !== epoch); pump(); },
+    /** quick(card): this one's thumbnail can come from a shared sheet, many at a time. The rest are photographed one by one. */
+    request(cards, visible = 0) {
+      if (!quick) { queue = cards.filter((c) => c.pictureEpoch !== epoch); pump(); return; }
+      const fast = cards.filter((c) => quick(c) && !c.pictureMissing), set = new Set(fast);
+      requestSmall(fast, visible, fast.slice(0, 40), cards.filter((c) => !set.has(c)));
+    },
     invalidate() { epoch++; },
     invalidateCard(card) {
       card.pictureRevision = (card.pictureRevision || 0) + 1;

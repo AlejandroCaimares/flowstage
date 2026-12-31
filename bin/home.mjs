@@ -1,6 +1,9 @@
 // flowstage home: every project on this computer in one place. Each project still runs as its own
 // `flowstage dev` on its own saved port; home starts and stops them, and shows what's running, hosted and published.
 // Also: flowstage projects / add / scan / remove (the list in ~/.flowstage/projects.json).
+import { figmaPackage } from './figma-package.mjs';
+import { cloudImporter, publicReferences } from './figma-cloud.mjs';
+import { figmaAuthorization, connectToken } from './figma.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -16,6 +19,7 @@ import {
 } from './projects.mjs';
 import { attachFigmaLink } from './figma-link.mjs';
 import { createFromPlugin } from './figma-create.mjs';
+import { figUploads } from './fig-upload.mjs';
 import { importFigmaProject } from './figma-import.mjs';
 import { figmaImportInput } from '../host/figma-import-core.js';
 import { importFolder, importGit } from './import.mjs';
@@ -461,16 +465,67 @@ async function api(req, res, url, homePort, checkManifest) {
   return json(res, 404, { error: 'Not found.' });
 }
 
-export async function homeServer({ port = HOME_PORT, checkManifest } = {}) {
+export async function homeServer({ port = HOME_PORT, checkManifest, cloud = cloudImporter(), references=publicReferences(), saveFigma=connectToken } = {}) {
+  const uploads = figUploads();
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
       // Only this page may call the API: the Host must be this machine (no DNS rebinding), and a cross-site page can't post.
       const hostOk = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host || '');
+      if(hostOk && req.method==='GET' && url.pathname==='/figma/plugin.zip') {
+        const archive=await figmaPackage();
+        res.writeHead(200,{'Content-Type':'application/zip','Cache-Control':'no-store',
+          'Content-Disposition':'attachment; filename="Flowstage-Figma.zip"','Content-Length':archive.length});
+        return res.end(archive);
+      }
+      if(hostOk && req.method==='GET' && url.pathname==='/figma/callback') {
+        res.setHeader('Cache-Control','no-store');
+        res.setHeader('Referrer-Policy','no-referrer');
+        try {
+          await auth.finish(url.searchParams);
+          res.end('Connected to Figma. Close this tab and return to Flowstage.');
+        } catch { res.writeHead(400); res.end('Figma connection failed. Return to Home and try again.'); }
+        return;
+      }
       if (url.pathname.startsWith('/api/')) {
         const origin = req.headers.origin;
         const sameOrigin = !origin || /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin) && origin.endsWith(':' + server.address().port);
+        // The file itself, not JSON. A page elsewhere can't send this type without asking first, and is refused.
+        if (hostOk && sameOrigin && req.method==='POST' && url.pathname==='/api/design/fig' && req.headers['content-type']==='application/octet-stream') {
+          res.setHeader('Cache-Control','no-store');
+          try { return json(res,200,await uploads.receive(req,url.searchParams.get('name'))); }
+          catch(error) { return json(res,400,{error:error.message}); }
+        }
         if (!hostOk || !sameOrigin || (req.method === 'POST' && !/application\/json/.test(req.headers['content-type'] || ''))) return json(res, 403, { error: 'Forbidden.' });
+        if (req.method==='POST' && url.pathname.startsWith('/api/design/')) {
+          res.setHeader('Cache-Control','no-store');
+          try {
+            const body=await readJson(req);
+            switch(url.pathname) {
+              case '/api/design/cover': return json(res,200,await references.preview(body.url));
+              case '/api/design/reference': {
+                const dir=await references.create(body,(await readList()).locations);
+                return json(res,200,{id:(await addProject(dir)).id});
+              }
+              case '/api/design/status': return json(res,200,await auth.status());
+              case '/api/design/token': {
+                await saveFigma(body.token,figmaImportInput(body.url).file);
+                return json(res,200,await auth.status());
+              }
+              case '/api/design/connect': return json(res,200,auth.start());
+              case '/api/design/preview': return json(res,200,await cloud.preview(body.url));
+              case '/api/design/create': {
+                const {dir,...result}=await cloud.create(body,(await readList()).locations);
+                return json(res,200,{id:(await addProject(dir)).id,...result});
+              }
+              case '/api/design/fig-create': {
+                const {dir,...result}=await uploads.create(body,(await readList()).locations);
+                return json(res,200,{id:(await addProject(dir)).id,...result});
+              }
+              default: return json(res,404,{error:'Unknown design action.'});
+            }
+          } catch(error) { return json(res,400,{error:error.message}); }
+        }
         if (req.method==='POST' && url.pathname==='/api/figma-link') {
           const {key}=await readJson(req);
           if(!/^[a-f0-9]{48}$/.test(key)) return json(res,400,{error:'Invalid import session.'});
@@ -498,8 +553,10 @@ export async function homeServer({ port = HOME_PORT, checkManifest } = {}) {
       fs.createReadStream(file).pipe(res);
     } catch (e) { try { json(res, 500, { error: e.message }); } catch {} }
   });
+  let auth;
   const issue=attachFigmaLink(server,{id:'home',name:'Flowstage Home'});
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
+  auth=figmaAuthorization(server.address().port);
   return server;
 }
 
@@ -528,7 +585,7 @@ export async function homeCmd(args, { c, checkManifest }) {
 }
 const homeFile = () => path.join(homeDir(), 'home.json');
 /** Is Flowstage home answering on this port? (Not just anything: a dev server on the port answers too.) */
-async function isHome(port) {
+export async function isHome(port) {
   try {
     const r = await fetch(`http://localhost:${port}/api/state`, { signal: AbortSignal.timeout(1000), headers: { origin: `http://localhost:${port}` } });
     if (!r.ok || !/json/.test(r.headers.get('content-type') || '')) return false;
@@ -542,7 +599,7 @@ function writeHomeFile(port) {
   process.on('exit', () => { try { if (JSON.parse(fs.readFileSync(homeFile(), 'utf8')).pid === process.pid) fs.unlinkSync(homeFile()); } catch {} });
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));
 }
-function open(u) { try { execFileSync(isMac ? 'open' : 'xdg-open', [u], { stdio: 'ignore' }); } catch {} }
+export function open(u) { try { execFileSync(isMac ? 'open' : 'xdg-open', [u], { stdio: 'ignore' }); } catch {} }
 
 /** The home's address, starting it in the background when it isn't running (the project switcher's "All projects"). */
 export async function startHome() {

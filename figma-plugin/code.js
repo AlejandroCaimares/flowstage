@@ -1543,6 +1543,8 @@ figma.ui.onmessage = async msg => {
     if (msg.action === 'init') {
       const pairing = figma.root.getPluginData('flowstageFile') && await figma.clientStorage.getAsync(localKey());
       reply({type:'ready',pairing,file:figma.root.name});
+    } else if (msg.action === 'sourceEdits') {
+      reply({type:'sourceSaved',message:await editSource(msg.file,msg.edits)});
     } else if (msg.action === 'pages') {
       reply({type:'pages',pages:figma.root.children.map(p=>({id:p.id,name:p.name})),current:figma.currentPage.id});
     } else if (msg.action === 'openHome') {
@@ -1645,3 +1647,61 @@ figma.ui.onmessage = async msg => {
     reply({type:'error',message:err.message || String(err)});
   } finally { busy = false; }
 };
+
+// Link imports refer to the designer's original layers. Never infer a target
+// from a name or replace an instance, style or variable to force a match.
+async function editSource(file,edits) {
+  if(!Array.isArray(edits) || !edits.length || (figma.fileKey && figma.fileKey!==file))throw Error('Select the original file and frames.');
+  const changes=[];
+  for(const e of edits) {
+    const node=await figma.getNodeByIdAsync(e.id);
+    if(!node || node.removed || node.name!==e.name)throw Error('Original layer missing or renamed. Pull changes first.');
+    const text=e.prop==='text', fill=['color','backgroundColor'].includes(e.prop);
+    const prop=text?'characters':fill?'fills':e.prop==='borderRadius'?'cornerRadius':e.prop;
+    if(!text && !fill && !['opacity','fontSize','cornerRadius'].includes(prop))throw Error('Unsupported property.');
+    if((text || prop==='fontSize') && node.type==='TEXT' && node.fontName!==figma.mixed)await figma.loadFontAsync(node.fontName);
+    changes.push({node,prop,e,fill,text});
+  }
+  const selected=figma.currentPage.selection;
+  for(const change of changes) {
+    const {node,prop,e,fill,text}=change;
+    let inside=false;
+    for(let n=node;n;n=n.parent) {
+      if(n.locked)throw Error('Unlock the original layers before applying.');
+      if(n.id===e.frame && selected.some(s=>s.id===e.frame))inside=true;
+    }
+    if(!inside)throw Error('Select the original frames on the current page.');
+    const bound=node.boundVariables||{};
+    if(bound[prop] || (prop==='cornerRadius' && Object.keys(bound).some(k=>/Radius$/.test(k))))throw Error('Keep bound values linked. Edit the variable instead.');
+    const old=node[prop];
+    change.old=old;
+    if(fill) {
+      if(node.fillStyleId || !Array.isArray(old) || old.length!==1 || old[0].type!=='SOLID' ||
+        old[0].boundVariables || old[0].visible===false || old[0].opacity!==1 || hex(old[0].color)!==e.before ||
+        !/^#[0-9a-f]{6}$/i.test(e.after))throw Error('Fill changed or uses a style. Pull changes first.');
+      change.next=[Object.assign({},old[0],{color:paintHex(e.after)[0].color})];
+    } else if(text) {
+      if(node.type!=='TEXT' || node.fontName===figma.mixed || old!==e.before || typeof e.after!=='string')throw Error('Text changed or uses mixed fonts.');
+      change.next=e.after;
+    } else {
+      const unit=prop==='opacity'?'':'px';
+      const number=Number(unit?e.after.slice(0,-2):e.after);
+      if(typeof old!=='number' || String(old)+unit!==e.before || !Number.isFinite(number) || number<0 ||
+        (prop==='opacity' && number>1) || (prop==='fontSize' && (node.textStyleId || node.fontName===figma.mixed || !number)))
+        throw Error('Value changed or uses a style. Pull changes first.');
+      change.next=number;
+    }
+  }
+  const applied=[];
+  try {
+    for(const change of changes) {
+      change.node[change.prop]=change.next;
+      applied.push(change);
+    }
+  } catch(error) {
+    for(const c of applied.reverse())c.node[c.prop]=c.old;
+    throw error;
+  }
+  figma.commitUndo();
+  return edits.length+' edits applied. Check for changes in Flowstage to refresh the baseline.';
+}

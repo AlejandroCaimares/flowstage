@@ -97,6 +97,8 @@ Custom:
 
 `kind` picks the frame (phone and tablet get a body; desktop gets a browser window) and finger vs. cursor.
 A custom device can also set `os` (`ios`, `ipados`, `android`), `cutout` (`island`, `punch`, `none`), `nav` (`indicator`, `gesture`, `buttons`, `home-button`), `bezel`, `finish` (`titanium`, `black`, `silver`, `pixel`, `galaxy`) and `buttons`; `extends` copies them from a preset.
+**Clip content.** A frame from Figma can have layers that reach past its edge, like a phone's body around its screen. An imported device keeps how far they reach in `bleed` (px: left, top, right, bottom). `"clip": false` on the screen shows them, on every view and in its pictures; without it they are cut at the edge. The frame keeps its size and place either way. An import follows Figma's own **Clip content** setting. To change it, use the screen's **…** menu, a right-click on Canvas, or the Design panel with the whole screen selected. Screens with nothing past their edge don't offer it. Projects imported before this need a new import.
+
 The frame draws the status bar, cutout and navigation. The app should pad for them with
 `var(--fs-safe-top)` and `var(--fs-safe-bottom)`, which the bridge sets. The status bar's ink follows the theme; a screen with a dark header calls `Flowstage.statusBar('light')` (`'dark'`, or `null` to follow the theme again).
 
@@ -581,6 +583,8 @@ is used to keep previews current.
 
 ### Expandable component sets
 
+`components.groups` files gallery components without a set under a heading of your choice: `{"Avatar": "People"}`.
+
 For a gallery component, declare the prop that selects its interaction state in `components.sets`. The gallery route must read the corresponding `fs.*` query values and render each state. A set can have 2–16 unique state names, including the default value from `props`.
 
 ```json
@@ -690,13 +694,44 @@ Connect a Figma file for Figma-sourced tokens and Figma links on stories. Everyt
 2. **An exported file** — Set `figma.tokens.file` to a DTCG export or a local Variables API response containing `meta.variableCollections` and `meta.variables`. Keep raw API JSON outside token globs, for example in `design/variables.json`. For separate `Collection.Mode.tokens.json` exports, use [token discovery](#tokens). No network and no token. This route wins whenever the file exists, so a static published copy reads the file too.
 3. **The agent** — **Sync from Figma (via agent)** creates one task that names the Figma MCP tool `get_variable_defs`, the output path and DTCG. The agent writes `tokens.file`; Flowstage reads it as route 2.
 
-**The token stays on this computer.** `flowstage figma login` reads a personal access token from stdin and stores it in `~/.flowstage/credentials.json` (mode `0600`; `FIGMA_TOKEN` wins). Only the server reads it, only for HTTPS requests to `api.figma.com`. It is never written to the project, `flowstage.json`, exports, published copies, logs, the cache or the browser. `flowstage figma logout` removes it; `status` says where the token comes from without printing it.
+**The token stays on this computer.** `flowstage figma login` reads a personal access token from stdin, and the Figma import dialog in Home accepts one pasted there; both store it in `~/.flowstage/credentials.json` (mode `0600`; `FIGMA_TOKEN` wins). Only the server reads it, only for HTTPS requests to `api.figma.com`. A token pasted in Home goes once from that page to the server on this computer, is checked with Figma, then saved. The page doesn’t keep it, and the server never sends a saved token to a browser. It is never written to the project, `flowstage.json`, exports, published copies, logs or the cache. `flowstage figma logout` removes it; `status` says where the token comes from without printing it.
 
 **Drift.** The Tokens page compares Figma with the code per mode, with C3's colour tolerance, and marks tokens that differ or exist on one side. The **Drift** filter shows only those; **Send drift to agent** creates one task listing every difference.
 
 **Stories.** A Storybook story with `parameters.design.url` (the designs addon), a `figma` field in its index entry, an entry in `figma.components`, or a Code Connect link (`*.figma.tsx`, read through `figma.config.json`) gets **Open in Figma**. Its card also shows the Figma render beside the live story; that uses the REST images API and is cached in the same folder. **Compare with Figma** opens Compare with the story and its render, so Onion and Swipe show the difference. Without a token the link and Code Connect still work; the picture waits for one.
 
+**From a .fig file.** In Figma, choose **File → Save local copy**. In Home, choose **New project → Choose a .fig file**, or drop the file on the page, then **Create project**. From a terminal, run `flowstage figma import Shop.fig --into ~/Projects`. No token, link or network is needed, and the file is read only on this computer. Every top-level frame on every page comes in as an editable screen, at its place on the Canvas, with its section. **More options → Choose frames** (or `--frames <id,id>`) brings in fewer. The file’s library comes too:
+
+- **Components** fill the [Components page](#components). Variant properties become props, with every variant to pick.
+- **Variables**, with their modes, become project tokens. A Light and a Dark mode become the project’s themes.
+- **Styles** for color, text and effects are saved in `tokens/figma-styles.tokens.json` and shown on the Tokens page. When a file keeps its glass inside components instead of sharing it as a style, each different glass becomes a token under **Glass in components**.
+
+Text keeps its mixed styles, blend modes, masks, blurs and glass are reproduced in CSS, and click links between screens work. Text in a font that isn’t installed is drawn from the outlines stored in the file, so it looks right but doesn’t reflow; Flowstage names those fonts after the import. Glass comes in with its own settings and bends what is behind it, in Safari as well as Chrome (see [Glass](#glass)). Linear burn has no exact CSS equivalent and is approximated. A large file makes a large project (roughly 100 MB for 800 detailed screens), with each screen’s layers in `app/screens/`. The project’s `importedFrom` records the file name. It isn’t connected to Figma afterwards: to bring in later changes, import a new copy. FigJam and Slides files aren’t supported. Newer files need Node 22.15 or later.
+
 **Commands.** `flowstage figma login | logout | status | pull | sync [dir]`.
+
+## Glass
+
+Glass is an effect of its own, separate from blur and shadow. One value holds its settings, with the names Figma uses:
+
+```css
+.card { --glass: glass(light 315deg 60%, refraction 80, depth 30, dispersion 20, frost 12, splay 0); }
+```
+
+| Setting | Range | What it does |
+| --- | --- | --- |
+| `light` | angle, 0–100% | Where the light on the edge comes from, and how bright it is |
+| `refraction` | 0–100 | How strongly it bends what is behind |
+| `depth` | 0–100 | How far in from the edge it bends |
+| `dispersion` | 0–100 | How far colors split at the edge |
+| `frost` | 0–100 | How much it blurs what is behind |
+| `splay` | 0–100 | How softly the bend fades toward the middle |
+
+Browsers don’t know this property, so the app loads a small script that draws it: copy `bridge/flowstage-glass.js` into the app and add `<script src="./flowstage-glass.js"></script>`. An imported Figma file that has glass gets the script by itself. Give the element a translucent `background` and a `border-radius`; the glass follows both. Without the script the element keeps its background and nothing else.
+
+To reuse a glass, make it a token with `"$type": "glass"` and that text as its `$value`, then write `--glass: var(--your-token)`. The Tokens page previews and edits it under Effects, and the Design panel has the same settings under **Effects → Add glass**.
+
+Chrome draws the glass over the live page. Safari and Firefox can’t bend a live background, so there the script draws a copy of what is behind and updates it as the page changes, at most about eight times a second. Video, frames and other sites’ canvases don’t show through that copy. Glass from a Figma link has only its blur, because Figma’s API doesn’t give the other settings; a `.fig` file has them all.
 
 ## mcp
 
@@ -743,7 +778,36 @@ To start directly from Figma Desktop, run Flowstage Home on port 4400 and choose
 
 For local two-way exchange, use **Share → Connect to Figma** and the [Flowstage development plugin](../figma-plugin/README.md). Expand **Install or update the plugin** in the pairing dialog to download this workspace’s plugin ZIP. Send editable screens to the current Figma page, update linked frames in place, review returning edits as Design and Tokens drafts, or import reference frames as a new project. Keep screen IDs and unique `data-fs` targets stable across updates. Automatic preview refresh and applying safe changes in Figma are separate opt-ins. The local connection requires no manifest field.
 
-From Projects, choose **New from Figma…**, or run `flowstage figma import <file-url> [--frames ids] [--into dir] [--stack react|html|vue|next]`. For an existing web project, Flowstage adds a board page with the imported screens. You choose the stack for a new project: Flowstage recommends React with Vite and says why (Home preselects it; the CLI asks, or uses it with `--yes` or when not interactive). In an existing app the app decides, and a different `--stack` is refused. Its screens show **Waiting for the agent** until their source tasks are done.
+### Create a project from a Figma link
+
+In Home, choose **New project**, paste a Figma link and choose **Create project**. The project opens on the Canvas. Name and folder are filled in, and a taken name gets a number.
+
+What the project starts with depends on access:
+
+- **Connected to Figma:** the linked frame, the frames in a linked section, or the frame around a linked layer, as editable screens. A file link brings in all its visible top-level frames.
+- **OAuth configured, not signed in:** Figma asks you to sign in once, then the import continues by itself. **Continue without signing in** saves the link instead.
+- **Not connected:** paste a Figma token once, and **Create project** connects and imports in the same click.
+- **No token, or the layers can't be read:** the link and any public file cover. The project says why when the import failed. The cover represents the entire file, even for a frame link.
+
+Choose **Create and build with agent** to queue the build at the same time. An agent already listening to the project picks it up. Otherwise choose **Copy prompt** in the project and paste it into Claude or Codex. **Build with agent** stays in the top bar until an agent finishes the build. For a saved link, the agent needs its own Figma access, the source is kept in `figma-reference.json` and `figma.reference`, and the agent removes `figma.reference` once built.
+
+From Terminal, or when you give an agent a link, `flowstage figma new <link> [--into folder] [--name name] [--agent]` does the same in one command.
+
+### Import options and access
+
+**More options → Choose frames** opens frame selection. A linked frame or section starts selected. **Entire file** includes visible top-level frames, instances, groups, components and component sets across pages, including those inside sections. It shows up to twelve thumbnails, starting with the linked frame. **Use desktop plugin** imports through Figma Desktop with your existing session. Flowstage requests PNGs in groups of 30, pinned to the reviewed file version. If Figma's per-minute limit is reached partway, the import waits and continues.
+
+Connect once with a personal access token that has `file_content:read`: paste it under the link in the import dialog, or use `flowstage figma login` (pipe the token into standard input). For [OAuth](https://developers.figma.com/docs/rest-api/oauth-apps/), [create a Figma app](https://www.figma.com/developers/apps) with the redirect URL `http://localhost:4400/figma/callback` (your actual Home port) and the scope `file_content:read`, then run `flowstage figma app` once and paste its client ID and secret. They're saved in `~/.flowstage/credentials.json` (mode `0600`); `FIGMA_CLIENT_ID` and `FIGMA_CLIENT_SECRET` in the environment win. From then on a pasted link asks for a Figma sign-in once, with no token. Never bundle a client secret in a distributed application. Link imports use state, PKCE and refresh tokens. Set `FIGMA_VARIABLES_SCOPE=1` to request `file_variables:read` if available. Use `flowstage figma logout` to clear the saved credentials.
+
+The generated HTML app uses `app/screens.json`, `app/variables.css`, and reference PNGs. Unsupported artwork can use image crops. The Components page fills with the components, variants and shared styles on the pages the import reads, grouped by Figma page. If they cannot be read, the screens still arrive with a note. Glass, blend modes and symbol-font icons are cut from Figma's picture, together with text on top of them, so that text is not editable. A `.fig` import keeps it as layers. Component names, variants and bindings come from the design. Reading full variable definitions requires Variables API access. Screen pulls use the imported token definitions. Manage later token changes separately on the Tokens page. Prototype links connect selected destinations. Queue an agent task for responsive behavior or application logic.
+
+**Keep connected to Figma** records the file key in `figma.file` and the selection in `figma-specs.json`. Whole-file projects can receive new screens. A subset tracks the selected frame IDs. In **Share → Connect to Figma**, check for changes, compare previews, choose conflict resolutions and apply selected updates. Undo is available during the server session. **File options → Disconnect file** keeps your local designs.
+
+The default is manual. Notification and automatic modes check the file version every five minutes while the workspace is visible and the dialog is closed. Automatic pulls stop for Design drafts, conflicts, structural changes or unsupported updates. Use **Send to agent** to queue a review or **File options → Copy MCP prompt** for an external agent. An agent with write access must carry out the task. The desktop plugin also supports reviewed pushes to original layers.
+
+### Agent-only import
+
+From **Import from Figma**, choose **More options → Build in React, Vue or Next**, or run `flowstage figma import <file-url> [--frames ids] [--into dir] [--stack react|html|vue|next]`. For an existing web project, Flowstage adds a board page with the imported screens. You choose the stack for a new project: Flowstage recommends React with Vite and says why (Home preselects it; the CLI asks, or uses it with `--yes` or when not interactive). In an existing app the app decides, and a different `--stack` is refused. Its screens show **Waiting for the agent** until their source tasks are done.
 
 Flowstage maps prototype links to flows and, when variable reads are available, writes a DTCG token file. Each imported screen has `figmaNodeId`, `figmaFile` and `figmaImportTask`. **Compare with Figma** pairs the app screen with its reference render. The token stays with the existing server-side Figma credential store. Without a token, selected frame IDs produce Figma MCP tasks. A file link without frame IDs queues a discovery task first.
 

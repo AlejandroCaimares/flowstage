@@ -1,3 +1,4 @@
+import { clipItems } from './clip.js';
 import { paintFigmaWaiting } from './figma-import-ui.js';
 // Prototype: the live app in its device(s). States list on the left, Record to turn clicks into a flow.
 import { I } from './design-icons.js';
@@ -6,6 +7,7 @@ import { menu } from './menu.js';
 import { variationMenu } from './variations.js';
 import { a11yItems } from './a11y.js';
 import { createFrame, scaled } from './frame.js';
+import { followsScreen } from './live-frames-core.js';
 import { applyOrder, reorderable } from './reorder.js';
 import { compareItems } from './compare-entry.js';
 import { gridHash } from './grid-core.js';
@@ -21,7 +23,10 @@ export function mountPrototype(root, ctx, route) {
   const defs = (m.prototype && m.prototype.surfaces) || [{ id: 'main', path: m.app.start }];
   const surfaces = defs.map((s) => ({ ...s, current: null, tweaks: null }));
   // Every experience is selectable: a screen on a device no surface covers (a kiosk iPad, a web dashboard) gets a surface of its own.
-  for (const sc of screens) {
+  // A Figma import has a size for every screen. Those are pages of one app: a single device takes the size of the screen it shows.
+  const follows = followsScreen(m);
+  if (follows) Object.assign(surfaces[0], { follows, device: (screens.find((x) => x.path === surfaces[0].path) || screens.find((x) => x.device)).device });
+  else for (const sc of screens) {
     if (sc.variantOf || !sc.device || sc.surface || surfaces.some((x) => x.device === sc.device)) continue;
     if (sc.device === m.defaults?.device && surfaces.some((x) => !x.device)) continue;
     const d = ctx.device(sc.device);
@@ -92,7 +97,7 @@ export function mountPrototype(root, ctx, route) {
     const items = [];
     for (const [k, g] of KINDS) {
       if (!(kinds.includes(k) || ctx.devices[cur].kind === k)) continue;
-      for (const d of list) if (d.kind === k && (kinds.includes(k) || d.id === cur))
+      for (const d of list) if (d.kind === k && !(s.follows && m.devices?.[d.id] && d.id !== cur) && (kinds.includes(k) || d.id === cur))
         items.push({ value: d.id, label: d.label, detail: `${d.w} × ${d.h}${d.id === base ? ' · default' : ''}`, group: g });
     }
     items.push({ value: every ? '__fit' : '__every', label: every ? 'Only sizes that fit this app' : 'Show every size…', action: true });
@@ -131,7 +136,12 @@ export function mountPrototype(root, ctx, route) {
   let lastHrefs = '';
   const watch = setInterval(() => {
     const now = frames.map(hrefOf).join('|');
-    if (now !== lastHrefs) { lastHrefs = now; ctx.comments.paint(); }
+    if (now !== lastHrefs) {
+      lastHrefs = now; ctx.comments.paint();
+      // A link inside the app led to a screen of another size.
+      const f = follows && !recording && frames[0], sc = f && screenOf(f);
+      if (sc?.device && ctx.device(sc.device).w + 'x' + ctx.device(sc.device).h !== ctx.device(baseDevice(f.surface)).w + 'x' + ctx.device(baseDevice(f.surface)).h) openScreen(sc);
+    }
   }, 700);
 
   function onEvent(f, msg) {
@@ -267,7 +277,7 @@ export function mountPrototype(root, ctx, route) {
         f.state ? h('span', { class: 'state' }, f.state) : null,
         gridBtn(f),
         signoffPill(f),
-        !recording && !ctx.deviceMode ? variationMenu(ctx, { screen: screenOf(f), frame: f }, screenOf(f) && !ctx.present ? [...compareItems(ctx, screenOf(f), () => null), ...a11yItems(ctx, { screen: screenOf(f), frame: f })] : []) : null,
+        !recording && !ctx.deviceMode ? variationMenu(ctx, { screen: screenOf(f), frame: f }, screenOf(f) && !ctx.present ? [...clipItems(ctx, screenOf(f)), ...compareItems(ctx, screenOf(f), () => null), ...a11yItems(ctx, { screen: screenOf(f), frame: f })] : []) : null,
         c.left, c.right,
       ].filter(Boolean));
     });
@@ -354,13 +364,15 @@ export function mountPrototype(root, ctx, route) {
     s.current = sc.path;
     // tweaks: values that win over the screen's own (a cell opened from the state grid).
     s.tweaks = tweaks ? { ...(sc.tweaks || {}), ...tweaks } : sc.tweaks || null;
+    const resized = s.follows && sc.device && sc.device !== s.device;
+    if (resized) s.device = sc.device;
     let next = shownIds;
     if (focus || ctx.deviceMode) next = [s.id];
     else if (!shownIds.includes(s.id)) next = shownIds.length === 1 ? [s.id] : ids([...shownIds, s.id]);
     const rebuild = next.join() !== shownIds.join();
     if (rebuild) { shownIds = next; ctx.prefs.protoShown = next; ctx.savePrefs(); }
     syncHash();
-    if (rebuild) build();
+    if (rebuild || resized) build();
     else { const f = frames.find((x) => x.surface === s); if (f) loadFrame(f); }
     paintSide();
   }

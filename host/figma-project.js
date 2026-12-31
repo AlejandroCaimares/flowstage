@@ -1,4 +1,4 @@
-import { editableLayers, editableTokens, renderLayers } from './figma-editable.js';
+import { editableLayers, editableTokens, renderLayers, spill } from './figma-editable.js';
 import { figmaToDTCG } from './figma-core.js';
 
 // A portable, runnable reference project. Only fixed filenames are written.
@@ -9,8 +9,9 @@ const viewer = editable => `<!doctype html>
 <title>Figma import</title>
 ${editable?'<link rel="stylesheet" href="./variables.css">':''}
 <style>
-body { margin:0 }
-main { position:relative }
+body { margin:0; -webkit-font-smoothing:antialiased }
+/* Layers can reach past a screen. They are cut at its edge, as in Figma, and never add scrollbars. */
+main { position:relative; overflow:clip }
 img { display:block;width:100% }
 main > a { position:absolute }
 a:focus-visible { outline:3px solid #2463eb }
@@ -18,16 +19,56 @@ a:focus-visible { outline:3px solid #2463eb }
 <main></main>
 <script type="module">
 ${editable?'const renderLayers = '+renderLayers.toString()+';':''}
-const screens = await fetch('./screens.json').then(r => r.json());
-function render() {
-  const screen = screens.find(s => s.path === location.hash) || screens[0];
+const read = file => fetch('./' + file).then(r => r.json());
+const screens = await read('screens.json');
+const loaded = new Map();
+// Large files keep each screen's layers in a file of their own.
+async function open(screen) {
+  if (!screen.file) return screen;
+  if (!loaded.has(screen.file)) loaded.set(screen.file, read(screen.file));
+  return { ...screen, ...await loaded.get(screen.file) };
+}
+// #/component?name=Button shows one library component. The fs.* values pick its variant.
+async function component(name) {
+  const entry = (await read('components.json')).find(c => c.name === name);
+  if (!entry) return { title: name, links: [] };
+  const query = new URLSearchParams(location.search), props = entry.props;
+  const want = Object.keys(props).map(k => query.get('fs.' + k) ?? props[k]);
+  const score = v => want.reduce((n, w, i) => n + (v.values[i] === w ? 1 + (want.length - i) / 100 : 0), 0);
+  const pick = entry.variants.reduce((best, v) => score(v) > score(best) ? v : best);
+  return { id: 'component', title: name, links: [], w: pick.w, h: pick.h, pad: pick.pad, fixed: true, ...(await read(entry.file))[pick.at] };
+}
+let turn = 0;
+async function render() {
+  const now = ++turn, [route, query] = location.hash.split('?');
+  const screen = route === '#/component' ? await component(new URLSearchParams(query).get('name'))
+    : await open(screens.find(s => s.path === route) || screens[0]);
+  // Letters are measured while drawing, so the project's own fonts come first.
+  await Promise.all([...document.fonts].map(f => f.load().catch(() => {})));
+  if (now !== turn) return;
+  // The window is larger than the frame when the screen doesn't clip its content.
+  const [bl, bt, br, bb] = screen.bleed || [0, 0, 0, 0];
+  const spills = screen.bleed && Math.abs(innerWidth - screen.w - bl - br) < 2 && Math.abs(innerHeight - screen.h - bt - bb) < 2;
+  if (spills) Object.assign(screen, { pad: screen.bleed, fixed: true });
   const root = document.querySelector('main');
   const img = new Image();
-  img.src = screen.src;
+  if (screen.src) img.src = screen.src;
   img.alt = screen.title;
   document.title = screen.title;
   root.replaceChildren();
+  // What lies under this frame on Figma's canvas shows through where it is clear.
+  const [ox, oy] = screen.pad || [0, 0], full = screen.tree && Math.max(screen.w, screen.h) > 4096 ? innerWidth / screen.w : 1;
+  document.body.style.background = [...(screen.under || []).map(([x, y, w, h, c]) =>
+    'linear-gradient(' + c + ',' + c + ') ' + (x + ox) * full + 'px ' + (y + oy) * full + 'px / ' + w * full + 'px ' + h * full + 'px no-repeat'), spills ? 'transparent' : screen.background || 'transparent'].join(', ');
   const used=screen.tree ? renderLayers(root,screen) : new Set();
+  // A frame larger than the largest preview is drawn at full size, then scaled to fit.
+  const big = screen.tree && Math.max(screen.w, screen.h) > 4096;
+  root.style.zoom = big ? innerWidth / screen.w : '';
+  if (spills) root.firstChild.style.overflow = 'visible';
+  if (screen.tree && (big || screen.fixed)) Object.assign(root.firstChild.style, { width: screen.w + 'px', height: screen.h + 'px' });
+  // Room for layers that reach past the component's frame: left, top, right, bottom.
+  const [l, t, r, b] = screen.pad || [0, 0, 0, 0];
+  Object.assign(root.style, screen.pad ? { padding: \`\${t}px \${r}px \${b}px \${l}px\`, width: screen.w + 'px', height: screen.h + 'px' } : { padding: '', width: '', height: '' });
   if(!screen.tree)root.append(img);
   for (const link of screen.links) {
     if(used.has(link))continue;
@@ -38,6 +79,14 @@ function render() {
     Object.assign(a.style, link.style);
     root.append(a);
   }
+  window.FlowstageGlass?.refresh();
+  // Every picture is in place: nothing more will change on this screen.
+  const urls = [...root.querySelectorAll('*')].flatMap(e => [...(e.style.backgroundImage + e.style.maskImage).matchAll(/url\\("?([^")]+)/g)].map(m => m[1]));
+  const pictures = [...new Set(urls)].map(src => Object.assign(new Image(), { src }));
+  await Promise.all([...document.images, ...pictures].map(i => i.decode().catch(() => {})));
+  if (now !== turn) return;
+  window.FlowstageGlass?.refresh();
+  window.Flowstage?.painted?.({ settled: true });
 }
 addEventListener('hashchange', render);
 render();
@@ -64,7 +113,10 @@ export function projectFrame(f,id,byId) {
   return {screen,links,flows,size};
 }
 
-export function referenceProject(name, frames, variables = [], editable = false, sourceId) {
+const isBlock = b => Array.isArray(b) && b.length===5 && b.slice(0,4).every(Number.isFinite) && /^#[a-f0-9]{6}$/.test(b[4]);
+
+/** `split`: each screen's layers go in their own compact file, for designs with hundreds of frames. */
+export function referenceProject(name, frames, variables = [], editable = false, sourceId, split = false) {
   const pages = new Map(), devices = {}, screens = [], flows = [], routes = [];
   const files = new Map([['app/index.html', viewer(editable)]]);
   const bindings = editable && editableTokens(variables);
@@ -87,10 +139,20 @@ export function referenceProject(name, frames, variables = [], editable = false,
     const pageKey = f.pageId || f.page;
     if (!pages.has(pageKey)) pages.set(pageKey,{id:'page-'+(pages.size+1),name:String(f.page || 'Figma'),items:[]});
     pages.get(pageKey).items.push({id:'item-'+id,type:'screen',screen:id,x:Math.round(f.x),y:Math.round(f.localY ?? f.y)});
-    const src = id+'.png';
-    files.set('app/'+src, Uint8Array.from(atob(f.png),c=>c.charCodeAt(0)));
+    // A .fig file has no picture of its frames: those screens are drawn from their layers alone.
+    const src = f.png && id+'.png';
+    if(src)files.set('app/'+src, Uint8Array.from(atob(f.png),c=>c.charCodeAt(0)));
     const tree = bindings && editableLayers(f,bindings);
-    routes.push({id,path,title,src,links,...(tree && {tree,w:f.w,h:f.h})});
+    // Layers that reach past the frame can show, as they do in Figma when it doesn't clip.
+    const bleed = tree && Math.max(f.w,f.h)<=4096 && spill(tree,f,true);
+    if(bleed) {
+      generated.size.bleed=bleed;
+      if(tree.style?.overflow!=='hidden')generated.screen.clip=false;
+    }
+    const look = {...(tree && {tree}),...(f.background && /^#[a-f0-9]{6}$/.test(f.background) && {background:f.background}),...(f.under?.length && {under:f.under.filter(isBlock)}),...(f.glyphs && {glyphs:f.glyphs})};
+    const file = split && 'screens/' + id + '.json';
+    if(file)files.set('app/'+file,JSON.stringify(look));
+    routes.push({id,path,title,...(src && {src}),links,...(tree && {w:f.w,h:f.h}),...(bleed && {bleed}),...(file ? {file} : look)});
   }
   if (!screens.length) throw Error('No frames to import.');
   const manifest = {name:String(name || 'Figma import'),app:{serve:'app',start:screens[0].path},devices,screens,flows,tweaks:[]};
@@ -98,7 +160,8 @@ export function referenceProject(name, frames, variables = [], editable = false,
   write('app/screens.json',routes);
   write('flowstage.board.json',{version:1,pages:[...pages.values()]});
   const source = editable && typeof sourceId==='string' && sourceId.length<=128 ? sourceId : undefined;
-  write('figma-specs.json',{sourceId:source,variables,frames:frames.map(({png,...frame},i)=>({...frame,screen:screens[i].id}))});
+  write('figma-specs.json',{sourceId:source,variables,frames:frames.map(({png,glyphs,layers,...frame},i)=>
+    ({...frame,...(split ? {layers:'app/screens/'+screens[i].id+'.json'} : {layers}),screen:screens[i].id}))});
   if (variables.length) {
     const variableCollections = new Map();
     const entries = variables.map(v => {
@@ -113,6 +176,13 @@ export function referenceProject(name, frames, variables = [], editable = false,
   }
   write('flowstage.json',manifest);
   return files;
+}
+
+// Glass needs a script of its own. Projects without glass do not get it.
+export async function addProjectGlass(files,read) {
+  if(![...files].some(([file,body])=>/^app\/.*\.json$/.test(file) && typeof body==='string' && body.includes('"--glass"')))return;
+  files.set('app/flowstage-glass.js',await read());
+  files.set('app/index.html',files.get('app/index.html').replace('<main></main>','<script src="./flowstage-glass.js"></script>\n<main></main>'));
 }
 
 // Use the same bundled Inter file and license for Home and directory-picker imports.

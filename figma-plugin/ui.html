@@ -117,6 +117,7 @@ nav button[data-tab=components]{flex:1.55}
 </div>
 <nav id="tabs" aria-label="Workspace"><button data-tab="sync" aria-pressed="true">Sync</button><button data-tab="components" aria-pressed="false">Components</button><button data-tab="import">Import</button><button data-tab="history">History</button></nav>
 <div id="sync">
+<div id="sourceEdits" hidden></div>
 <div class="row"><b class="grow">Changes</b><span id="meta"></span><button id="refresh" class="ghost" title="Check Figma edits against the last preview" aria-label="Refresh changes" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 15-3l2 4M20 15a8.5 8.5 0 0 1-15 3l-2-4"/></svg></button></div>
 <div id="empty" class="empty"><b>Ready for screens</b><p>Choose a screen or the entire project in Flowstage, then click Send to Figma.</p></div>
 <div id="preview" hidden><div id="totals"></div><div id="changes"></div></div>
@@ -254,7 +255,29 @@ $('watchFrames').onchange=()=>{
   $('watchInfo').textContent='Reading selected frames…';
   run('watch');
 };
+function reviewSource(m) {
+  stopWatch();
+  tab('sync');
+  const list=$('sourceEdits');
+  list.hidden=false;
+  list.replaceChildren(make('b','Update original layers'),make('p','Select matching frames in the source file. Check the file key before applying.'),make('small',m.file));
+  const choices=m.edits.map(e=>{
+    const label=make('label',''), input=make('input','');
+    input.type='checkbox';
+    label.append(input,make('span',e.name+' · '+e.prop+' · '+e.before+' → '+e.after));
+    list.append(label);
+    return {input,e};
+  });
+  const apply=make('button','Apply selected edits','primary block');
+  apply.onclick=()=>{
+    const edits=choices.filter(c=>c.input.checked).map(c=>c.e);
+    if(!edits.length)return statusText('Choose edits to apply.',true);
+    run('sourceEdits',{file:m.file,edits});
+  };
+  list.append(apply);
+}
 function online(yes) {
+  $('sourceEdits').hidden=true;
   knownFrames=[];
   stopWatch();
   $('start').hidden=true;
@@ -323,6 +346,8 @@ function connect(code,resume=false) {
           remembered({code,project:project.id,name:project.name});
           run('remember',{code,name:project.name});
         } else run('status');
+      } else if(m.type==='sourceEdits' && m.project===project?.id) {
+        reviewSource(m);
       } else if(m.type==='inventory' && m.project===project?.id) {
         knownFrames=m.ids;
       } else if(m.type==='project' && m.project.id===project?.id) {
@@ -658,6 +683,11 @@ window.onmessage=async e=>{
     if(action==='remember'){remembered(null);run('status');}
   } else if(msg.type==='forgot')statusText('Pairing forgotten.');
   else if(project && project.id===msg.project) {
+    if(msg.type==='sourceSaved'){
+      $('sourceEdits').hidden=true;
+      statusText(msg.message);
+      send({type:'result',message:msg.message});
+    }
     if(msg.type==='saved')run('status');
     if(msg.type==='status') {
       $('details').textContent=msg.file+' / '+msg.page;

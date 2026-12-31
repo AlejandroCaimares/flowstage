@@ -1,3 +1,4 @@
+import { cloudSession } from './figma-cloud.mjs';
 import { editableSession } from './figma-update.mjs';
 import { figmaPackage } from './figma-package.mjs';
 import { attachFigmaLink } from './figma-link.mjs';
@@ -74,6 +75,7 @@ import { sendOps } from './agent-commands.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HOST_DIR = path.join(ROOT, 'host');
 const BRIDGE = path.join(ROOT, 'bridge', 'flowstage-bridge.js');
+const GLASS = path.join(ROOT, 'bridge', 'flowstage-glass.js');
 const LAUNCHER_DIR = path.join(ROOT, 'launcher');
 const EXPORT_MARK = '.flowstage-export';
 
@@ -208,6 +210,7 @@ async function dev(args) {
   process.on('exit', components.close);
   // Figma (C6): the token stays in this process; only file keys, cached data and local picture paths leave it.
   const editable=editableSession(dir);
+  const cloud=cloudSession(dir,editable);
   const figma = createFigma({ dir, getManifest: () => manifest, log: (message) => console.log(c.dim('  ' + message)) });
   process.on('exit', figma.close);
   const mcp = createMcp({ dir, getManifest: () => manifest });
@@ -480,7 +483,7 @@ async function dev(args) {
       const boardEditor = !local && isEditor(req);
       if (!local) {
         // Guests look and comment; only this machine writes the project.
-        if (req.method === 'POST' && !(boardEditor && p === '/__fs/board') && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes', '/__fs/variants', '/__fs/branch', '/__fs/variations', '/__fs/token-edits'].includes(p)) {
+        if (req.method === 'POST' && !(boardEditor && p === '/__fs/board') && ['/__fs/tweak-defaults', '/__fs/flows', '/__fs/grids', '/__fs/shots/clear', '/__fs/export', '/__fs/edits', '/__fs/cover', '/__fs/clip', '/__fs/board', '/__fs/asset', '/__fs/present-background', '/__fs/screen-notes', '/__fs/variants', '/__fs/branch', '/__fs/variations', '/__fs/token-edits'].includes(p)) {
           res.writeHead(403, { 'Content-Type': MIME['.json'] }); return res.end(JSON.stringify({ ok: false, error: 'Only the person hosting can do that.' }));
         }
       }
@@ -634,6 +637,7 @@ async function dev(args) {
         return json(status, { board, base, errs, local, editable: local || isEditor(req), authors });
       }
       if (p === '/__fs/bridge.js') return sendFile(res, BRIDGE, { hostAsset: true });
+      if (p === '/__fs/glass.js') return sendFile(res, GLASS, { hostAsset: true });
       if (p === '/__fs/comments') {
         if (req.method === 'POST') {
           const { ops } = JSON.parse((await readBody(req)) || '{}');
@@ -705,6 +709,15 @@ async function dev(args) {
         return json(200, { edits });
       }
       // The projects home's card picture: { screen } picks the screen (flowstage.json "cover"); { refresh } retakes it now.
+      // Clip content, for a screen whose layers reach past its frame.
+      if (req.method === 'POST' && p === '/__fs/clip') {
+        const body = JSON.parse((await readBody(req)) || '{}'), m = await readManifest(dir);
+        const screen = (m.screens || []).find((s) => s.id === body.screen);
+        if (!screen || typeof body.clip !== 'boolean' || !m.devices?.[screen.device]?.bleed) return json(400, { error: 'Nothing reaches past this screen.' });
+        if (body.clip) delete screen.clip; else screen.clip = false;
+        await fsp.writeFile(path.join(dir, MANIFEST), JSON.stringify(m, null, 2) + '\n');
+        return json(200, { ok: true });
+      }
       if (req.method === 'POST' && p === '/__fs/cover') {
         const body = JSON.parse((await readBody(req)) || '{}');
         if (body.screen !== undefined) {
@@ -965,12 +978,12 @@ async function dev(args) {
           }
         } catch (e) { return json(500, { error: e.message }); }
       }
-      if (req.method === 'POST' && p === '/__fs/figma/editable') {
+      if (req.method === 'POST' && (p === '/__fs/figma/editable' || p === '/__fs/figma/cloud')) {
         if (!local) return json(403, { error: 'Only this computer can update editable screens.' });
         try {
           req.setEncoding('utf8');
           const body=JSON.parse(await readBody(req,129*1024*1024));
-          const result=editable(body);
+          const result=p.endsWith('/cloud') ? await cloud(body) : editable(body);
           if(result.structure || result.restored) {
             manifest=await readManifest(dir);
             result.screens=manifest.screens;
@@ -1426,7 +1439,13 @@ async function dev(args) {
         if (!shooter) return json(503, { error: `No ${BROWSER_NAMES} found for canvas pictures. Run flowstage setup-browser or set CHROME_PATH.` });
         let body;
         try { body = JSON.parse(await readBody(req, 1024 * 1024)); } catch { return json(400, { error: 'Expected JSON.' }); }
-        const byId = new Map(((await readManifest(dir)).screens || []).map((screen) => [screen.id, screen]));
+        const m = await readManifest(dir), config = m.components;
+        const byId = new Map((m.screens || []).map((screen) => [screen.id, screen]));
+        // Gallery components of a known size share the sheets.
+        if (config?.gallery) for (const name of new Set(config.names || [])) {
+          const id = 'gallery:' + name, size = config.catalog?.[id]?.size;
+          if (size) byId.set(id, { id, size, gallery: config.gallery, props: config.props?.[name], generated: config.generated?.includes(name) });
+        }
         const wanted = [...new Set(Array.isArray(body?.screens) ? body.screens : [])].map((id) => byId.get(id)).filter(Boolean);
         const gone = new AbortController();
         res.on('close', () => gone.abort());
@@ -2067,6 +2086,7 @@ async function exportProject(dir, opts = {}) {
     .replace(/<head>/i, '<head>\n<meta name="flowstage-static" content="1">' + (opts.live ? '\n<meta name="flowstage-live-comments" content="1">' : '') + (opts.room ? '\n<meta name="flowstage-live-room" content="1">' : '') + '\n' + FILE_NOTICE)
     .replace(/<title>[^<]*<\/title>/i, `<title>${esc(m.name || 'Flowstage')} · Flowstage</title>`));
   await fsp.copyFile(BRIDGE, path.join(out, '__fs', 'bridge.js'));
+  await fsp.copyFile(GLASS, path.join(out, '__fs', 'glass.js'));
   if (relativeSourcePath(m.logo) && /\.(svg|png|jpe?g|webp|gif|ico)$/i.test(m.logo) && !/^(https?:|data:)/i.test(m.logo)) {
     const dest = path.join(out, '__fs', 'logo', m.logo);
     await fsp.mkdir(path.dirname(dest), { recursive: true });

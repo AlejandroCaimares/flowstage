@@ -1,3 +1,4 @@
+import { openReferenceBuild, canBuildFigma } from './figma-import-ui.js';
 // Flowstage host: loads flowstage.json, owns shared state (device, theme, tweaks), routes between views.
 import { createLint } from './lint.js';
 import { h, debounce } from './util.js';
@@ -454,6 +455,8 @@ function renderTopbar() {
         }
         ctx.lint.toggle();
       } }, 'Lint') : null,
+    !ctx.static && !ctx.guest && name!=='capture' && ctx.comments && canBuildFigma(ctx) ?
+      h('button',{class:'btn primary','data-fs':'build-figma-reference',onclick:()=>openReferenceBuild(ctx)},'Build with agent') : null,
     // Share: export a copy for other people (only where there is a dev server to write it).
     ctx.share && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost sh-btn' + (ctx.share.isOpen() ? ' on' : ''), title: 'Share', 'aria-expanded': String(ctx.share.isOpen()), onclick: (e) => { ctx.share.toggle(e.currentTarget); renderTopbar(); },
       html: `${SHARE_ICON}<span>Share</span>` }) : null,

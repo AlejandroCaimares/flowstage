@@ -64,7 +64,8 @@ export function createFrame(opts) {
   }
 
   let el, pad = { t: 0, r: 0, b: 0, l: 0 };
-  if (!chrome || (!bezel && mobile)) el = h('div', { class: 'fs-device bare' }, screen);
+  // A device with chrome: false (a frame imported from Figma) has no window bar on boards.
+  if (!chrome || (!bezel && (mobile || d.chrome === false))) el = h('div', { class: 'fs-device bare' }, screen);
   else if (d.kind === 'desktop') {
     const bar = h('div', { class: 'fs-winbar' },
       h('span', { class: 'dots' }, h('i'), h('i'), h('i')),
@@ -72,12 +73,24 @@ export function createFrame(opts) {
     el = h('div', { class: 'fs-device desktop' }, bar, screen);
     pad = { t: 38, r: 0, b: 0, l: 0 };
   } else ({ body: el, pad } = deviceBody(d, screen));
+  // Layers that reach past the frame show around it. The frame keeps its own size and place.
+  if (d.over) {
+    const [l, t, r, b] = d.over;
+    pad = { t: -t, r: -r, b: -b, l: -l };
+    el.classList.add('open');
+    el.style.width = d.w - l - r + 'px'; el.style.height = d.h - t - b + 'px';
+    screen.style.left = -l + 'px'; screen.style.top = -t + 'px';
+  }
+  f.over = d.over || [0, 0, 0, 0];
   f.el = el; f.screen = screen; f.iframe = iframe; f.overlay = overlay;
 
   // Outer size (frame included) in px, for layout.
   f.outerW = d.w + pad.l + pad.r;
   f.outerH = d.h + pad.t + pad.b;
   f.screenOffset = { x: pad.l, y: pad.t };
+  // Its picture: the frame with everything around it.
+  f.picW = f.outerW + f.over[0] + f.over[2];
+  f.picH = f.outerH + f.over[1] + f.over[3];
 
   /** Status bar tone: "dark" content (black) or "light" content (white); null = follow the theme. */
   f.setStatusTone = (tone) => {
@@ -257,11 +270,15 @@ function prettyUrl(u) {
 /** Wrap a frame so it takes scaled space in normal layout. */
 export function scaled(frame, scale, onScale) {
   const box = h('div', { class: 'fs-scaled', style: `width:${frame.outerW * scale}px;height:${frame.outerH * scale}px` });
+  // Room for what reaches past the frame, so it stays clear of the label above it.
+  const room = (s) => { if (frame.device.over) box.style.margin = frame.over.map((_, i) => frame.over[(i + 1) % 4] * s + 'px').join(' '); };
+  room(scale);
   frame.el.style.transform = `scale(${scale})`;
   box.append(frame.el);
   box.setScale = (s) => {
     box.style.width = frame.outerW * s + 'px'; box.style.height = frame.outerH * s + 'px';
     frame.el.style.transform = `scale(${s})`;
+    room(s);
     onScale && onScale(s);
   };
   return box;

@@ -5,6 +5,8 @@
 //
 // Sources: token files (served by /__fs/tokens, or __fs/tokens.json in a static copy) and the app's own CSS custom
 // properties, read in a hidden frame through the bridge, in each theme. Properties no file claims become tokens too.
+import { GLASS_FIELDS, glassCss, isGlass, parseGlass } from './glass-core.js';
+import { drawGlass } from './glass.js';
 import { contrastPanel, tokenImpact, colorTools } from './component-studio.js';
 import { h } from './util.js';
 import { menu } from './menu.js';
@@ -66,6 +68,7 @@ const family = (f) => { const list = String(f ?? '').split(',').map((x) => x.tri
 /** A short value for a row; the detail panel shows the full one. */
 function brief(t) {
   const v = t.value;
+  if (isGlass(v)) { const g = parseGlass(v); return `Refraction ${g.refraction} · Depth ${g.depth} · Dispersion ${g.dispersion} · Frost ${g.frost}`; }
   if (t.type === 'typography' && v && typeof v === 'object') {
     const x = typographyCss(v);
     return [x.fontSize && x.lineHeight ? `${x.fontSize} / ${x.lineHeight}` : x.fontSize, x.fontWeight, x.letterSpacing, family(x.fontFamily)].filter(Boolean).join(' · ');
@@ -700,9 +703,15 @@ export function createTokensView(ctx, opts) {
     return null;
   }
 
-  /** Figma's four effects, each drawn the way it reads: a lifted card, a sunken well, a blurred shape, frosted glass. */
+  /** Figma's effects, each drawn the way it reads: a lifted card, a sunken well, a blurred shape, frosted or bent glass. */
   function effectPreview(t, v) {
     const kind = effectKind({ ...t, value: v });
+    if (kind === 'glass') {
+      const pane = h('i');
+      pane.style.setProperty('--glass', glassCss(v));
+      drawGlass();
+      return h('span', { class: 'tk-fx tk-fx-lens' }, h('b', { 'aria-hidden': 'true' }, 'Glass'), pane);
+    }
     if (kind === 'layer-blur') return h('span', { class: 'tk-fx tk-fx-blur' }, h('i', { style: `filter:${blurCss(v)}` }));
     if (kind === 'background-blur') return h('span', { class: 'tk-fx tk-fx-glass' }, h('i', { style: `-webkit-backdrop-filter:${blurCss(v)};backdrop-filter:${blurCss(v)}` }));
     const s = h('span', { class: 'tk-fx ' + (kind === 'inner-shadow' ? 'tk-fx-inner' : 'tk-fx-drop') });
@@ -953,7 +962,7 @@ export function createTokensView(ctx, opts) {
   }
   const SECTION_ABOUT = {
     color: 'Every colour, by collection. Each theme is a column.', type: 'Families, weights and text styles, drawn as they look.',
-    spacing: 'Space and sizes, drawn to scale.', effect: 'Drop shadows, inner shadows, layer blur and background blur.',
+    spacing: 'Space and sizes, drawn to scale.', effect: 'Drop shadows, inner shadows, layer blur, background blur and glass.',
     motion: 'Durations and easing curves.', radius: 'Corner radii.', border: 'Border widths and styles.',
     icon: 'The project’s icons and icon tokens.', other: 'Tokens that fit no other category.',
   };
@@ -1206,7 +1215,7 @@ export function createTokensView(ctx, opts) {
     const field = (k, v, copy) => h('div', { class: 'tk-d-row' }, h('span', { class: 'muted' }, k), h('span', { class: 'tk-d-v' }, v), copy || null);
     if (!t.css) rows.push(field('Reference', h('code', null, `{${t.path}}`), copyBtn(`{${t.path}}`, 'the token reference')));
     if (t.css) rows.push(field('CSS variable', h('code', null, t.css), copyBtn(`var(${t.css})`, 'the CSS variable')));
-    rows.push(field('Type', section === 'effect' ? { 'drop-shadow': 'Drop shadow', 'inner-shadow': 'Inner shadow', 'layer-blur': 'Layer blur', 'background-blur': 'Background blur' }[effectKind(t)] : t.type || '—'));
+    rows.push(field('Type', section === 'effect' ? { 'drop-shadow': 'Drop shadow', 'inner-shadow': 'Inner shadow', 'layer-blur': 'Layer blur', 'background-blur': 'Background blur', glass: 'Glass' }[effectKind(t)] : t.type || '—'));
     if (state.collectionsOn && t.collection) {
       const c = state.collections.find((x) => x.name === t.collection);
       rows.push(field('Collection', h('span', null, title2(t.collection), c?.kind && KIND[c.kind] ? h('span', { class: 'tk-kind tk-kind-' + c.kind }, KIND[c.kind][0]) : null)));
@@ -1291,6 +1300,11 @@ export function createTokensView(ctx, opts) {
     const kind = effectKind(t);
     const big = h('div', { class: 'tk-fx-stage' }, effectPreview(t, t.value));
     if (kind === 'layer-blur' || kind === 'background-blur') return h('div', null, big);
+    if (kind === 'glass') {
+      const g = parseGlass(t.value);
+      return h('div', null, big, h('h3', null, 'Settings'), ...GLASS_FIELDS.map(([key, title, unit, , , , about]) =>
+        h('div', { class: 'tk-d-row', title: about }, h('span', { class: 'muted' }, title), h('span', { class: 'tk-d-v' }, h('code', null, g[key] + (unit === 'deg' ? '°' : unit))))));
+    }
     const layers = shadowLayers(t.value);
     return h('div', null, big, h('h3', null, layers.length > 1 ? `${layers.length} layers` : 'Layer'),
       h('div', { class: 'tk-layers' }, h('div', { class: 'tk-layer tk-layer-head' }, ...['', 'X', 'Y', 'Blur', 'Spread', 'Colour'].map((x) => h('span', null, x))),

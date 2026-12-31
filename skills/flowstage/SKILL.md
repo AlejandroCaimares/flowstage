@@ -88,6 +88,7 @@ After the first Canvas layout edit, the arrangement lives in `flowstage.board.js
 Read the relevant reference before starting one of these tasks.
 
 - `references/variants.md` covers variants, Make variations, Compare and checking the base with `flowstage diff`.
+- Given a Figma link to build from, run `flowstage figma new <link> --into <folder>` first. It makes a project of editable screens; build from those. If it says links can't be opened yet, pass on what it says. Never ask for a token or secret in chat.
 - `references/design-systems.md` covers token and brand edits, Docs, Storybook, component galleries, developer handoff and Figma sync or drift. Keep Figma credentials out of project files, logs and exports.
 - `references/accessibility.md` covers `flowstage a11y`, accessibility tasks and verifying fixes.
 

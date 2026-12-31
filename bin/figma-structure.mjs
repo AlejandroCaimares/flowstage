@@ -3,6 +3,9 @@ import { projectFrame } from '../host/figma-project.js';
 import { checkManifest } from './manifest.mjs';
 import { checkBoard } from '../host/board-core.js';
 
+// What reaches past a frame comes from its layers, not from its size.
+const plainSize=({bleed,...size}={})=>size;
+
 // Keep only frame metadata needed for the next comparison. Never store plugin
 // payloads as application code or use a layer name as a filename.
 function metadata(frame) {
@@ -63,7 +66,7 @@ export function structurePlan(manifest,board,screens,specs,frames) {
       throw Error('Include the destination frames to update prototype links.');
     if(existing && (remove || title) && (screen.title!==old.screen.title || current.title!==old.screen.title))
       throw Error('Screen renamed locally. Reconcile its title first.');
-    if(existing && (remove || resize || title) && (!equal(manifest.devices[current.device],old.size) ||
+    if(existing && (remove || resize || title) && (!equal(plainSize(manifest.devices[current.device]),old.size) ||
        screen.w!==from.w || screen.h!==from.h || manifest.screens.some(s=>s.id!==id && s.device===current.device)))
       throw Error('Device size or configuration changed locally.');
     if(existing && (remove || move) && (!item || item.screen!==id || item.locked || item.parent ||
@@ -76,9 +79,9 @@ export function structurePlan(manifest,board,screens,specs,frames) {
        fresh.flows.some(f=>!previous.has(f.id) && manifest.flows.some(g=>g.id===f.id))))
       throw Error('A generated flow was changed locally.');
     if(remove) {
-      if(Object.keys(current).some(k=>!['id','title','device','links','path','figmaNodeId'].includes(k)) ||
+      if(Object.keys(current).some(k=>!['id','title','device','links','path','figmaNodeId','clip'].includes(k)) ||
         Object.keys(item).some(k=>!['id','type','screen','x','y'].includes(k)) ||
-        Object.keys(screen).some(k=>!['id','path','title','links','src','tree','w','h','figmaBase','figmaFrame'].includes(k)))
+        Object.keys(screen).some(k=>!['id','path','title','links','src','tree','w','h','bleed','figmaBase','figmaFrame'].includes(k)))
         throw Error('Screen has local metadata. Keep it or remove it manually.');
       if(manifest.app.start===current.path || manifest.cover===id || manifest.screens.length===1)
         throw Error('Choose a different start or cover screen first.');
@@ -115,7 +118,10 @@ export function structurePlan(manifest,board,screens,specs,frames) {
         if(title)current.title=fresh.screen.title;
         if(rewire)current.links=fresh.screen.links;
       }
-      if(title || resize)manifest.devices[fresh.screen.device]=fresh.size;
+      if(title || resize){
+        const {bleed}=manifest.devices[fresh.screen.device] || {};
+        manifest.devices[fresh.screen.device]={...fresh.size,...(bleed && {bleed})};
+      }
       if(title)route.title=fresh.screen.title;
       if(resize)Object.assign(route,{w:frame.w,h:frame.h});
       if(rewire)route.links=fresh.links;

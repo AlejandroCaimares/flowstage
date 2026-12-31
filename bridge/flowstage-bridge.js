@@ -816,7 +816,7 @@
   var EDIT_PROPS = ['color', 'font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-align', 'text-transform',
     'background-color', 'background-image', 'border-width', 'border-style', 'border-color', 'border-radius',
     'display', 'flex-direction', 'flex-wrap', 'gap', 'align-items', 'justify-content',
-    'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'width', 'height', 'opacity', 'box-shadow',
+    'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'width', 'height', 'opacity', 'box-shadow', '--glass',
     'flex-grow', 'flex-shrink', 'flex-basis', 'align-self', 'overflow'];
   // A shorthand the panel edits as one value, read from its four sides.
   var SIDES = {
@@ -905,7 +905,7 @@
     function walk(rules) {
       for (var i = 0; i < rules.length; i++) {
         var r = rules[i];
-        if (r.style) for (var k = 0; k < r.style.length; k++) { var n = r.style[k]; if (n.indexOf('--') === 0 && n.indexOf('--fs-') !== 0) names[n] = 1; }
+        if (r.style) for (var k = 0; k < r.style.length; k++) { var n = r.style[k]; if (n.indexOf('--') === 0 && n.indexOf('--fs-') !== 0 && n !== '--glass') names[n] = 1; }
         if (r.cssRules && r.cssRules.length) { try { walk(r.cssRules); } catch (e) {} }
       }
     }
@@ -930,6 +930,7 @@
   }
   function kindOf(v, name) {
     var n = (name || '').toLowerCase();
+    if (/^glass\(/i.test(v)) return 'glass';
     if (/^-?\d*\.?\d+$/.test(v)) return 'number';
     if (/^(-?\d*\.?\d+(px|rem|em|%|vh|vw|vmin|vmax|ch|ex|pt)|0)$/.test(v) || /^(calc|clamp|min|max)\(/.test(v)) return 'length';
     if (/^(#|rgba?\(|hsla?\(|hwb\(|lab\(|lch\(|oklab\(|oklch\(|color\(|color-mix\()/i.test(v) || /^transparent$/i.test(v)) return 'color';
@@ -1096,7 +1097,7 @@
     return el.tagName.toLowerCase();
   }
   function shown(el) {
-    if (SKIP_TAGS.test(el.tagName) || el === editStyleEl || el === touchStyle || el === instantStyle) return false;
+    if (SKIP_TAGS.test(el.tagName) || el === editStyleEl || el === touchStyle || el === instantStyle || el.hasAttribute('data-fs-glass')) return false;
     var cs = getComputedStyle(el);
     if (cs.display === 'none') return hiddenByDesign(el); // a layer the person hid stays in Layers, to show again
     if (cs.display === 'contents') return true;
@@ -1192,7 +1193,7 @@
     var INTERACTIVE = 'a[href],button,input:not([type="hidden"]),select,textarea,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"],[role="tab"],[role="menuitem"],[onclick],[tabindex]:not([tabindex="-1"])';
     for (var i = 0; i < all.length; i++) {
       var el = all[i];
-      if (SKIP_TAGS.test(el.tagName) || el === editStyleEl || el === touchStyle || el === instantStyle) continue;
+      if (SKIP_TAGS.test(el.tagName) || el === editStyleEl || el === touchStyle || el === instantStyle || el.hasAttribute('data-fs-glass')) continue;
       var v = visible(el);
       if (!v) continue;
       var t = el.tagName, own = textOfNodes(el);
@@ -1451,7 +1452,19 @@
   };
   ops.editClear = function () { setSel(null); hovEl = null; sendRects(); return true; };
   ops.editTokens = function () { return collectTokens(selEl && selEl.isConnected ? selEl : null); };
-  ops.editSet = function (m) { edits = Array.isArray(m.edits) ? m.edits : []; applyEdits(); return { applied: applied }; };
+  ops.editSet = function (m) {
+    edits = Array.isArray(m.edits) ? m.edits : [];
+    applyEdits();
+    // An app that has no glass yet can still show a change that adds it.
+    if (!window.FlowstageGlass && !glassAsked && /^https?:/.test(m.glass || '') && edits.some(function (e) { return e.props && e.props['--glass']; })) {
+      glassAsked = true;
+      var s = document.createElement('script');
+      s.src = m.glass;
+      document.head.appendChild(s);
+    }
+    return { applied: applied };
+  };
+  var glassAsked = false;
   /** The wheel over a screen in edit mode scrolls the app underneath. */
   ops.editWheel = function (m) {
     var el = document.elementFromPoint(m.x, m.y);

@@ -4,6 +4,12 @@ From a running local project, choose **Share → Connect to Figma → Install or
 
 Open a design file. Choose **Plugins → Development → Import plugin from manifest…** and select this folder’s `manifest.json`. Launch **Plugins → Development → Flowstage**. No build step is needed.
 
+## Update original layers from a link import
+
+When you create a project in Home by pasting a link, keep it connected. In **Share → Connect to Figma**, expand **Push with the desktop plugin** and pair with the original file. Choose **Review source edits in Figma** to send supported edits from the generated screen trees and Design drafts. **Send as plugin screens** uses the separate export workflow.
+
+Check the file key shown in the plugin against the file URL. Select the original frames on the current page, check the edits to apply and choose **Apply selected edits**. Repeat for other pages. The plugin checks the original layer IDs, names and values. It supports plain text with one font, font size, opacity, uniform radius and simple opaque solid fills. Bound values and conflicting edits require separate review. Use Figma Undo to revert. Back in Flowstage, check for changes and apply the matching updates to refresh the comparison baseline.
+
 ## Start from a Figma file
 
 1. Run `flowstage home` on localhost port 4400. In a source checkout use `node bin/flowstage.mjs home`. Add a Projects location if this is your first launch.

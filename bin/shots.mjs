@@ -68,6 +68,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       // Pictures are taken in parallel tabs of one window. A tab that is not in front paints stale or tiled frames
       // (a screen drawn over and over down the picture), so each tab is told it has focus and is brought to the front to shoot.
       await send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+      await send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } }).catch(() => {}); // Clear where a screen is.
       await send('Page.navigate', { url });
       const until = Date.now() + timeout;
       let cap = null;
@@ -174,6 +175,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     const tab = { send, evaluate, browser: b, stamp, close() { close(); fetch(`http://127.0.0.1:${b.port}/json/close/${id}`).catch(() => {}); } };
     await send('Emulation.setDeviceMetricsOverride', { width: SHEET, height: SHEET, deviceScaleFactor: 2, mobile: false });
     await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
     await send('Page.navigate', { url: `${hostUrl()}/#/capture?sheet=1` });
     for (const until = Date.now() + 15000; !(await evaluate('!!window.__fsSheet'));) {
       if (Date.now() > until) { tab.close(); throw new Error('The capture page did not open'); }

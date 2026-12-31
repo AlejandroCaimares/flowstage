@@ -1980,6 +1980,12 @@ html[data-app-theme="dark"] .tk-kind.tk-kind-code { background: #34294d; color: 
 .tk-fx-glass i { position: absolute; inset: 12px 14px; border-radius: 9px; background: rgba(255,255,255,.35); box-shadow: inset 0 0 0 1px rgba(255,255,255,.5); }
 html[data-app-theme="dark"] .tk-fx-drop { background: #3a3a42; }
 html[data-app-theme="dark"] .tk-fx-glass i { background: rgba(20,20,24,.35); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
+.tk-fx-lens { overflow: hidden; background: repeating-linear-gradient(45deg, #fff 0 7px, var(--accent) 7px 14px); }
+.tk-fx-lens b { position: absolute; inset: 0; display: grid; place-items: center; font-size: 26px; color: #17181c; }
+.tk-fx-lens i { position: absolute; inset: 7px 10px; border-radius: 18px; background: rgba(255,255,255,.12); }
+.tk-f-glass { display: grid; gap: 6px; min-width: 0; flex: 1; }
+.tk-f-glass label { display: grid; grid-template-columns: 84px minmax(0, 1fr) 64px; align-items: center; gap: 8px; font-size: 12px; }
+.tk-f-glass input[type="range"] { min-width: 0; width: 100%; accent-color: var(--accent); }
 .tk-fx-stage { display: grid; place-items: center; height: 150px; margin: 12px 0 4px; border-radius: 12px; background: var(--bg2); background-image: radial-gradient(var(--line2) 1px, transparent 1px); background-size: 14px 14px; }
 .tk-fx-stage .tk-fx { width: 150px; height: 84px; margin: 0; }
 .tk-layers { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
@@ -2818,7 +2824,7 @@ html[data-app-theme="dark"] .cs-set { --set-ink:#c4a1ff; }
 .lib-tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr)); gap:16px; }
 .lib-tile { display:block; overflow:hidden; min-width:0; border-radius:13px; border:1px solid var(--line2); background:var(--bg); transition:box-shadow .15s,border-color .15s; }
 .lib-tile:hover,.lib-tile:focus-visible { border-color:var(--sub); box-shadow:0 4px 16px #0000000c; }
-.lib-tile-stage { height:174px; background:var(--bg2); pointer-events:none; }
+.lib-tile-stage { position:relative; overflow:hidden; height:174px; background:var(--bg2); pointer-events:none; }
 .lib-tile-stage iframe { pointer-events:none; }
 .lib-caption { border-top:1px solid var(--line); padding:14px 16px; }
 .lib-caption b { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -3030,3 +3036,15 @@ button.dv-row:hover, .dv-jump:hover { background: var(--bg2); box-shadow: 0 0 0 
 .fs-figma .ff-decision button[aria-pressed=true] { border-color:var(--accent,#2563eb); background:color-mix(in srgb,var(--accent,#2563eb) 9%, transparent) }
 .fs-figma .ff-newer { display:flex; align-items:center; gap:10px; padding:12px 0; }
 .fs-figma .ff-other .ff-row { margin-top:10px; justify-content:space-between }
+.fs-figma .ff-pictures { margin:0 0 12px; font-size:12px; color:var(--sub); cursor:pointer }
+.fs-figma .ff-pictures div { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:6px }
+.fs-figma .ff-pictures img { width:100%; max-height:280px; object-fit:contain; background:var(--bg2) }
+.fs-figma section>.ff-row { justify-content:space-between; flex-wrap:wrap }
+.fs-figma section a { color:inherit }
+
+/* Design panel: glass settings, each with its name above the number. */
+.ds-glass { display: grid; gap: 3px; min-width: 0; font-size: 11px; color: var(--muted); }
+
+/* A screen whose content isn't clipped: nothing behind what reaches past its frame. */
+.fs-device.open { box-shadow: none; border-radius: 0; }
+.fs-device.open > .fs-screen, .cv-virtual:not(.cv-live) .fs-device.open > .fs-screen { position: absolute; background: transparent; border-radius: 0 !important; }

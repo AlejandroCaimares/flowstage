@@ -36,6 +36,12 @@ export const DEVICES = {
   'desktop-wide':   { label: 'Desktop 1920',     w: 1920, h: 1080, kind: 'desktop' },
 };
 
+/** How far layers reach past a frame, in px: left, top, right, bottom. */
+export const isBleed = (v) => Array.isArray(v) && v.length === 4 && v.every((n) => Number.isFinite(n) && n >= 0 && n <= 2000);
+
+/** A device's place in a layout: its frame, without what reaches past it. */
+export const frameSize = ({ w, h, over: [l, t, r, b] = [0, 0, 0, 0] }) => ({ w: w - l - r, h: h - t - b });
+
 /** Presets plus the manifest's own devices; a manifest device may extend a preset ({"extends": "ipad-11"}). */
 export function deviceTable(manifest) {
   const out = { ...DEVICES };
@@ -43,6 +49,13 @@ export function deviceTable(manifest) {
   for (const [id, d] of Object.entries(own)) {
     const base = d.extends ? out[d.extends] || {} : {};
     out[id] = { label: id, kind: 'phone', safeTop: 0, safeBottom: 0, radius: 0, ...base, ...d };
+  }
+  // A screen that doesn't clip its content: the app's window grows by what reaches past the frame, on each side.
+  for (const s of manifest?.screens || []) {
+    const d = own[s.device] && out[s.device], over = d?.bleed;
+    if (s.clip !== false || d?.over || !isBleed(over)) continue;
+    const [l, t, r, b] = over;
+    Object.assign(d, { over, w: d.w + l + r, h: d.h + t + b });
   }
   for (const [id, d] of Object.entries(out)) {
     d.id = id;
