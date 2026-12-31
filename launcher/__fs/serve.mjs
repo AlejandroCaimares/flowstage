@@ -45,8 +45,23 @@ const server = http.createServer((req, res) => {
     headers['X-Content-Type-Options'] = 'nosniff';
     if (ext === '.svg') headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'";
   }
-  res.writeHead(200, headers);
-  fs.createReadStream(file).pipe(res);
+  // Safari only plays video and audio that it can ask for in pieces.
+  let part;
+  if (/^(video|audio)\//.test(headers['Content-Type'])) {
+    const size = fs.statSync(file).size;
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    headers['Accept-Ranges'] = 'bytes';
+    if (m && (m[1] || m[2])) {
+      const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+      const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+      if (start >= size || start > end) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); return res.end(); }
+      part = { start, end };
+      headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+    }
+    headers['Content-Length'] = part ? part.end - part.start + 1 : size;
+  }
+  res.writeHead(part ? 206 : 200, headers);
+  fs.createReadStream(file, part).pipe(res);
 });
 
 function open(url) {

@@ -1,4 +1,5 @@
 import { clipItems, clips } from './clip.js';
+import { frameSize } from './devices.js';
 import { paintFigmaWaiting } from './figma-import-ui.js';
 import { responsiveDevice, responsiveKey } from './responsive-core.js';
 import { openResponsiveSet } from './responsive-ui.js';
@@ -15,7 +16,7 @@ import { canvasFrames } from './canvas-frames.js';
 import { createPages } from './pages.js';
 import { paintVariationCard, variationMenu } from './variations.js';
 import { a11yItems } from './a11y.js';
-import { canvasPageHash } from './pages-core.js';
+import { addPage, canvasPageHash } from './pages-core.js';
 import { zoomControls } from './zoom-controls.js';
 import { createTokensView } from './tokens-view.js';
 // Canvas: screen cards on a pan/zoom board, notes under each, arrows from touch points.
@@ -36,8 +37,10 @@ import { compareItems, compareSelectionButton } from './compare-entry.js';
 import { createBoardProps } from './board-props.js';
 import { contextMenu } from './context-menu.js';
 import { I } from './design-icons.js';
+import { flowCards } from './flow-cards.js';
+import { addFlows, findFlow, FLOW_STACK, FLOW_TITLE, flowsToAdd } from './flow-board-core.js';
 
-const KIND_TITLE = { component: 'Component', screen: 'Screen', section: 'Section', sticky: 'Sticky note', text: 'Text', image: 'Image', shape: 'Shape', connector: 'Connector' };
+const KIND_TITLE = { flow: 'User flow', component: 'Component', screen: 'Screen', section: 'Section', sticky: 'Sticky note', text: 'Text', image: 'Image', shape: 'Shape', connector: 'Connector' };
 const CTX_ICONS = {
   sticky: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M3.5 2.5h9v8l-3 3h-6z"/><path d="M12.5 10.5h-3v3"/></svg>',
   lock: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>',
@@ -57,6 +60,7 @@ export function mountCanvas(root, ctx, route) {
   function pageFor(data, params) {
     if (!data) return null;
     if (params.has('page')) return openPage(data, params.get('page'))?.id;
+    if (params.has('flow')) return (findFlow(data, params.get('flow'), ctx.prefs.canvasPage)?.page ?? openPage(data, ctx.prefs.canvasPage))?.id;
     const section = params.get('section'), screen = params.get('focus'), item = params.get('item');
     const matches = (page) => page.items.some((i) => !i.hidden &&
       ((section && i.id === section) || (item && i.id === item) || (screen && i.screen === screen)));
@@ -101,6 +105,13 @@ export function mountCanvas(root, ctx, route) {
   root.append(side, viewport);
   let layers = null;
   const screenTitle = (id) => byId.get(id)?.title;
+  const openFlow = (id, step = 0) => ctx.go(`#/flow/${encodeURIComponent(id)}${step ? '?step=' + step : ''}`);
+  const flows = flowCards(ctx, { gap: Math.max(80, cfg.gap ?? 110), open: openFlow,
+    // As createFrame draws a device on a board: no body, but a desktop window keeps its bar.
+    sizeOf(id) { const d = ctx.device(id), size = frameSize(d); return { w: size.w, h: size.h + (d.kind === 'desktop' && d.chrome !== false ? 38 : 0) }; } });
+  const flowIds = () => (pageOf(model())?.items || []).filter((item) => item.type === 'flow' && !item.hidden).map((item) => item.flow);
+  /** Flow items with the size of their steps, which the file leaves out. */
+  const withSize = (item) => item.type === 'flow' ? flows.sized(item) : item;
 
   const showArrows = () => ctx.prefs.canvasArrows !== false;
   const imageOnly = cfg.render === 'image';
@@ -121,7 +132,7 @@ export function mountCanvas(root, ctx, route) {
     onMove(on) {
       // While it moves the board is one layer the GPU slides and scales; at rest it is drawn again, sharp.
       board.classList.toggle('cv-moving-view', on);
-      if (!on) settleView();
+      if (!on) { settleView(); flows.schedule(); }
     },
   });
   const mountVisible = frames.schedule;
@@ -384,8 +395,9 @@ export function mountCanvas(root, ctx, route) {
       el = h('div', { class: 'cv-board-object', 'data-type': item.type });
       board.append(el);
       decorations.set(item.id, el);
-      if (item.type === 'section') el.style.setProperty('--cv-z', z);
+      if (item.type === 'section' || item.type === 'flow') el.style.setProperty('--cv-z', z);
     }
+    if (item.type === 'flow') { position(el, item.x, item.y); flows.paint(el, item); return el; }
     previewBox(el, item);
     const fields = item.type === 'component' ? ['story','theme','args','name','locked'] : item.type === 'section' ? ['color', 'title', 'note']
       : item.type === 'image' ? ['src', 'alt', 'hotspots'] : item.type === 'shape' ? ['shape', 'fill', 'stroke', 'text'] : ['color', 'size', 'text', 'author'];
@@ -407,7 +419,8 @@ export function mountCanvas(root, ctx, route) {
   function unplacedOn(data, page) {
     if (!savedLayout || page.kind === 'components' || page.kind === 'docs' || page.kind === 'code' || data.pages[0].id !== page.id) return [];
     const sizes = new Map(screens.map((sc) => [sc.id, pool.get(sc.id)[0].frame.outerW]));
-    return unplacedScreens(data, sizes, Math.max(40, cfg.gap ?? 120));
+    const sized = { ...data, pages: data.pages.map((p) => ({ ...p, items: p.items.map(withSize) })) };
+    return unplacedScreens(sized, sizes, Math.max(40, cfg.gap ?? 120));
   }
 
   function renderLayout() {
@@ -441,8 +454,9 @@ export function mountCanvas(root, ctx, route) {
       entries = [];
       activeCards = [];
       cards.clear();
-      const sections = items.filter((item) => item.type === 'section').sort(sectionOrder);
-      const objects = items.filter((item) => item.type !== 'section').sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+      const under = (item) => item.type === 'section' || item.type === 'flow'; // other items lie on top of these
+      const sections = items.filter(under).map(withSize).sort(sectionOrder);
+      const objects = items.filter((item) => !under(item)).sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
       // One rank is left free between them for the GPU canvas, which draws cards seen from afar (canvas-frames.js).
       board.style.setProperty('--cv-gpu-z', sections.length);
       const ranks = new Map([...sections, ...objects].map((item, i) => [item.id, i < sections.length ? i : i + 1]));
@@ -474,7 +488,7 @@ export function mountCanvas(root, ctx, route) {
         position(unplacedLabel, first.x, first.y - 36);
       }
       for (const [id, el] of decorations) {
-        if (!added.has(id)) { el.remove(); decorations.delete(id); }
+        if (!added.has(id)) { el.remove(); decorations.delete(id); flows.forget(id); }
       }
       // Links are drawn above all board objects, as in the automatic layout; connectors just under them.
       svg.style.zIndex = items.length + 2;
@@ -482,7 +496,7 @@ export function mountCanvas(root, ctx, route) {
     }
     if (!value) {
       connectors = [];
-      for (const el of decorations.values()) el.remove();
+      for (const [id, el] of decorations) { el.remove(); flows.forget(id); }
       decorations.clear();
       svg.style.zIndex = '';
       board.style.removeProperty('--cv-gpu-z');
@@ -495,7 +509,7 @@ export function mountCanvas(root, ctx, route) {
         el.tabIndex = 0;
         el.setAttribute('role', 'group');
         el.setAttribute('aria-roledescription', item.type);
-        el.setAttribute('aria-label', layerName(item, screenTitle));
+        el.setAttribute('aria-label', layerName(item, screenTitle, flows.title));
       }
     }
     const currentCards = new Set(activeCards);
@@ -505,7 +519,10 @@ export function mountCanvas(root, ctx, route) {
     sizeBoard();
     paintSectionMenu();
     redrawConnectors();
-    count.textContent = designCount.textContent = `${activeCards.length} ${activeCards.length === 1 ? 'screen' : 'screens'}`;
+    const shownFlows = flowIds();
+    void flows.onPage(shownFlows);
+    count.textContent = designCount.textContent = shownFlows.length && !activeCards.length ? `${shownFlows.length} ${shownFlows.length === 1 ? 'flow' : 'flows'}`
+      : `${activeCards.length} ${activeCards.length === 1 ? 'screen' : 'screens'}`;
     designCount.textContent += ' · click a layer to design it';
     pages.paint();
     paintEditors();
@@ -558,6 +575,7 @@ export function mountCanvas(root, ctx, route) {
 
   function itemBox([item, el]) {
     if (item.type === 'text') return { ...item, h: el.offsetHeight };
+    if (item.type === 'flow') return flows.sized(item);
     if (item.type !== 'screen') return item;
     const frame = pool.get(item.screen)[0].frame;
     const r = rel(el);
@@ -610,6 +628,7 @@ export function mountCanvas(root, ctx, route) {
     const item = pageOf(model())?.items.find((i) => i.id === id);
     if (!item) return short ? '—' : id;
     if (item.type === 'screen') return byId.get(item.screen)?.title || item.screen;
+    if (item.type === 'flow') return item.name || flows.title(item.flow);
     if (short) return item.name || item.title || item.label || KIND_TITLE[item.type] || item.type;
     return item.name || item.title || item.label || (item.text || '').split('\n')[0].slice(0, 28) || item.alt || KIND_TITLE[item.type] || item.type;
   };
@@ -625,6 +644,7 @@ export function mountCanvas(root, ctx, route) {
     deviceOf: (id) => ctx.device(byId.get(id)?.device),
     itemTitle,
     openScreen: (id) => ctx.go('#/prototype?screen=' + encodeURIComponent(id) + '&solo=auto'),
+    openFlow, flow: (id) => (m.flows || []).find((f) => f.id === id),
     selectItem: (id) => { editor.pickAny(id); focusItem(id); },
     fitSection: (id) => { editor.pickAny(id); fitSection(); },
     deleteSelection: () => {
@@ -700,6 +720,8 @@ export function mountCanvas(root, ctx, route) {
         const r = await fetch('__fs/cover', { method: 'POST', body: JSON.stringify({ screen: item.screen }) }).then((r2) => r2.json()).catch(() => ({}));
         ctx.toast(r.ok ? `“${sc?.title || item.screen}” is the cover now` : r.error || 'Could not set the cover', r.ok ? 'info' : 'error');
       } });
+    } else if (item.type === 'flow') {
+      if (flows.has(item.flow)) items.push({ label: 'View in Flow', icon: I.chevron, run: () => openFlow(item.flow) });
     } else if (item.type === 'section') {
       items.push({ label: 'Fit to contents', icon: I.wrap, run: () => { editor.pickAny(item.id); fitSection(); } });
     } else if (item.type === 'connector') {
@@ -745,6 +767,15 @@ export function mountCanvas(root, ctx, route) {
     });
   }
 
+  /** Every flow that is not on this page yet, one section each, from this point down. */
+  function insertFlows(x, y) {
+    const rect = board.getBoundingClientRect(), before = model();
+    const next = addFlows(before, flowsToAdd(pageOf(before), m.flows), (flow) => flows.layoutOf(flow.id).h,
+      { x: (x - rect.left) / z, y: (y - rect.top) / z }, pageId);
+    ctx.board.commit(before, next.board);
+    requestAnimationFrame(fit);
+  }
+
   function emptyMenu(x, y) {
     const editable = ctx.board.editable() && !ctx.present;
     const items = [];
@@ -756,6 +787,7 @@ export function mountCanvas(root, ctx, route) {
       })});
       items.push(
         { label: 'Add component', icon: I.grid, run: () => insertComponent(x,y) },
+        ...(flowsToAdd(pageOf(model()), m.flows).length ? [{ label: 'Add user flows', icon: I.frame, run: () => insertFlows(x, y) }] : []),
         { label: 'Add sticky note', hint: 'N', icon: CTX_ICONS.sticky, run: () => { editor.setPlacement('sticky'); ctx.renderTopbar(); } },
         { label: 'Add text', icon: I.text, run: () => { editor.setPlacement('text'); ctx.renderTopbar(); } },
         { label: 'Add shape', hint: 'O', icon: I.vector, run: () => { editor.setPlacement('shape'); ctx.renderTopbar(); } },
@@ -843,6 +875,7 @@ export function mountCanvas(root, ctx, route) {
       return { x: (rect.width / 2 + (left - right) / 2 - tx) / z, y: (rect.height / 2 - ty) / z };
     },
     unplaced: unplacedOn,
+    flowHeight: (flow) => flows.layoutOf(flow.id).h,
     items: (page, data = model()) => [...page.items, ...unplacedOn(data, page)],
     link(id, focusSingle) {
       const items = ctx.board.value()?.pages.find((p) => p.id === id)?.items.filter((i) => i.type === 'screen' && !i.hidden);
@@ -866,7 +899,7 @@ export function mountCanvas(root, ctx, route) {
       if (!editor.selectionRaw().has(id)) editor.pickAny(id);
       itemMenu(item, x, y);
     },
-    screenTitle,
+    screenTitle, flowTitle: flows.title,
     pageTree: () => { ctx.onBoardState?.(); return pageView()?.layerTree?.() || null; }, // (every repaint, so the bar follows the page)
     icons: ctx.design.icons,
     // A screen's own layers come from its live app (Design mode's tree). A screen far off view isn't running:
@@ -918,7 +951,7 @@ export function mountCanvas(root, ctx, route) {
   function settleView() {
     if (scaledAt === z) return;
     scaledAt = z;
-    for (const el of decorations.values()) if (el.dataset.type === 'section') el.style.setProperty('--cv-z', z);
+    for (const el of decorations.values()) if (el.dataset.type === 'section' || el.dataset.type === 'flow') el.style.setProperty('--cv-z', z);
     ctx.comments.rescale(); ctx.design.rescale();
   }
   function zoomAt(nz, cx, cy) {
@@ -988,14 +1021,53 @@ export function mountCanvas(root, ctx, route) {
     tx = W / 2 - (b.x + b.w / 2) * z; ty = H / 2 - (b.y + b.h / 2) * z; apply();
   }
   function focusSection(id) {
-    const item = pageOf(model())?.items.find((item) => item.type === 'section' && item.id === id && !item.hidden);
-    if (!item) return;
+    const found = pageOf(model())?.items.find((item) => (item.type === 'section' || item.type === 'flow') && item.id === id && !item.hidden);
+    if (!found) return;
+    cancelAnimationFrame(pageFit);
+    const item = withSize(found);
     const W = viewport.clientWidth, H = viewport.clientHeight;
     z = Math.max(.05, Math.min(1, (W - 120) / item.w, (H - 210) / item.h));
     tx = W / 2 - (item.x + item.w / 2) * z;
     ty = (H + 70) / 2 - (item.y + item.h / 2) * z;
     apply();
     editor.pickSection(item);
+  }
+
+  /** #/canvas?flow=<id>&step=<n>: that flow's section, or one step of it large enough to read. */
+  function focusFlow(params) {
+    const id = params.get('flow'), step = params.has('step') ? Number(params.get('step')) : null;
+    let found = findFlow(model(), id, pageId);
+    if (!found && flows.has(id) && params.has('add') && ctx.board.editable()) {
+      placeFlow(id);
+      found = findFlow(model(), id, pageId);
+      if (found) ctx.toast(`Added to the page “${found.page.name}”`);
+    }
+    if (!found) { ctx.toast(flows.has(id) ? 'This flow is not on the Canvas.' : `There is no flow “${id}”.`); return fit(); }
+    ctx.setHash('#/canvas?' + new URLSearchParams({ flow: id, ...(step != null && { step }) }));
+    switchPage(found.page.id);
+    pageIndex = model().pages.findIndex((page) => page.id === pageId);
+    focusSection(found.item.id);
+    const card = flows.layoutOf(id).cards.find((c) => c.n === step);
+    if (!card) return;
+    const W = viewport.clientWidth, H = viewport.clientHeight;
+    z = Math.max(.05, Math.min(1, (W - 240) / card.w, (H - 260) / (card.h + FLOW_TITLE)));
+    tx = W / 2 - (found.item.x + card.x + card.w / 2) * z;
+    ty = (H - 10) / 2 - (found.item.y + card.y + (card.h - FLOW_TITLE) / 2) * z;
+    apply();
+    flows.point(found.item.id, step);
+  }
+  /** Put a flow that is on no page under the others, or start a page with every flow. */
+  function placeFlow(id) {
+    const before = model(), height = (flow) => flows.layoutOf(flow.id).h;
+    const home = before.pages.find((page) => !page.archived && page.items.some((item) => item.type === 'flow'));
+    if (home) {
+      const bottom = Math.max(...home.items.map((item) => item.y + (withSize(item).h || 1000)));
+      const x = home.items.find((item) => item.type === 'flow').x;
+      ctx.board.commit(before, addFlows(before, m.flows.filter((flow) => flow.id === id), height, { x, y: bottom + FLOW_STACK }, home.id).board);
+    } else {
+      const { board: next, page } = addPage(before, 'flows');
+      ctx.board.commit(before, addFlows(next, m.flows, height, { x: 40, y: 40 }, page.id).board);
+    }
   }
 
   /** A section's Components menu: what its screens are built from, read from their live component trees. */
@@ -1172,13 +1244,13 @@ export function mountCanvas(root, ctx, route) {
   function paintSectionMenu() {
     compare.paint();
     if (layersOpen()) layers?.paint();
-    const sections = (pageOf(model())?.items || []).filter((item) => item.type === 'section' && !item.hidden);
+    const sections = (pageOf(model())?.items || []).filter((item) => (item.type === 'section' || item.type === 'flow') && !item.hidden);
     const canWrap = editor.canWrap();
     const key = JSON.stringify([sections.map(({ id, title }) => [id, title]), canWrap]);
     if (key === sectionMenuKey) return;
     sectionMenuKey = key;
     if (sectionNav.firstChild?.getAttribute('aria-expanded') === 'true') closeMenu();
-    const items = sections.map((item) => ({ value: item.id, label: sectionTitle(item) }));
+    const items = sections.map((item) => ({ value: item.id, label: item.type === 'flow' ? itemTitle(item.id) : sectionTitle(item) }));
     if (canWrap) items.push({ action: true, label: 'Section from selection', detail: '⌘/Ctrl+Alt+G' });
     if (!items.length) { sectionNav.replaceChildren(); return; }
     const button = menu({ items, value: null, title: 'Jump to a section', class: 'cv-sections',
@@ -1342,6 +1414,7 @@ export function mountCanvas(root, ctx, route) {
     ctx.renderTopbar();
   }
 
+  let pageFit = 0; // a page seen for the first time is fitted, unless something on it is focused first
   function switchPage(id) {
     shelf.close();
     if (id === pageId) return false;
@@ -1355,7 +1428,7 @@ export function mountCanvas(root, ctx, route) {
     resolved.clear();
     repaintPage();
     const saved = ctx.prefs.zoom[zoomKey()];
-    if (saved) { ({ z, tx, ty } = saved); apply(); } else requestAnimationFrame(fit);
+    if (saved) { ({ z, tx, ty } = saved); apply(); } else pageFit = requestAnimationFrame(fit);
     return true;
   }
 
@@ -1372,7 +1445,8 @@ export function mountCanvas(root, ctx, route) {
   if (!savedLayout) layoutAuto();
   requestAnimationFrame(() => {
     if (captureMode) return;
-    if (p.has('section')) focusSection(p.get('section'));
+    if (p.has('flow')) focusFlow(p);
+    else if (p.has('section')) focusSection(p.get('section'));
     else if (p.has('focus')) focus(p.get('focus'));
     else if (p.has('item')) focusItem(p.get('item'));
     else if (!p.has('z') && !saved) fit();
@@ -1417,7 +1491,8 @@ export function mountCanvas(root, ctx, route) {
     return captureCanvas({
       page, viewport, board, entries: layoutEntries, all: [...new Map([...page.items, ...layoutEntries.map(([item]) => item)].map((item) => [item.id, item])).values()],
       resetZoom() { z = 1; settleView(); board.style.transform = 'none'; },
-      mount: (ids) => frames.capture(activeCards.filter((entry) => ids.has(entry.el.dataset.boardId))),
+      mount: (ids) => Promise.all([frames.capture(activeCards.filter((entry) => ids.has(entry.el.dataset.boardId))),
+        flows.ready(page.items.filter((item) => item.type === 'flow' && ids.has(item.id)).map((item) => item.flow))]),
       draw(ids) {
         for (const [id, c] of cards) if (!ids.has(c.el.dataset.boardId)) cards.delete(id);
         drawArrows();
@@ -1428,6 +1503,7 @@ export function mountCanvas(root, ctx, route) {
   const reloadAll = () => {
     resolved.clear();
     frames.reload([...pool.values()].flat());
+    flows.reload(flowIds());
     for (const [item,el] of entries) if (item.type==='component') void renderInstance(el,item);
   };
 
@@ -1457,6 +1533,7 @@ export function mountCanvas(root, ctx, route) {
       cancelAnimationFrame(moveFrame);
       treeFrames.clear();
       frames.close();
+      flows.close();
       resolveArrows.cancel();
       for (const list of pool.values()) for (const c of list) c.frame.destroy();
     },
@@ -1550,7 +1627,8 @@ export function mountCanvas(root, ctx, route) {
       paintDocsPage(q);
       paintCodePage();
       pageIndex = data?.pages.findIndex((p) => p.id === pageId) ?? 0;
-      if (q.has('section')) focusSection(q.get('section'));
+      if (q.has('flow')) focusFlow(q);
+      else if (q.has('section')) focusSection(q.get('section'));
       else if (q.has('focus')) focus(q.get('focus'));
       else if (q.has('item')) focusItem(q.get('item'));
       if (q.get('props') === '1' && propsSupported()) props.setOpen(true);

@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { launchChrome, connect, sleep } from './cdp.mjs';
 import { SHEET } from '../host/capture-sheet-core.js';
+import { createFlowShooter } from './flow-shots.mjs';
 
 // Blurs and glass paint several times faster on the Mac's GPU than in software. A later switch wins in Chrome.
 const GPU = process.platform === 'darwin' ? ['--use-angle=metal'] : [];
@@ -24,6 +25,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
   const thumbJobs = new Map(); // key -> { screen, theme, tweaks, file, waiting: Set<fn> }
   let thumbQueue = [], sheets = 0;
   const tabs = []; // idle sheet tabs: { send, evaluate, close, browser, stamp }
+  const flows = createFlowShooter({ launch: () => { clearTimeout(idle); return launch(); }, hostUrl, cacheDir, timeout, onIdle: () => rest() });
   const previous = cacheDir + '-previous'; // thumbnails from before the app last changed, shown until new ones are taken
 
   async function launch() {
@@ -150,7 +152,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
 
   function rest() {
     clearTimeout(idle);
-    if (!running && !sheets && browser) idle = setTimeout(stop, 30000).unref();
+    if (!running && !sheets && !flows.busy() && browser) idle = setTimeout(stop, 30000).unref();
   }
 
   // ---------- thumbnails ----------
@@ -345,6 +347,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
   /** Forget every picture (the app changed): the next request takes them again. */
   async function clear({preserveComponents=false}={}) {
     generation++;
+    flows.clear();
     for (const job of queue.splice(0)) job.reject(new Error('Canvas pictures were cleared'));
     jobs.clear();
     thumbQueue = [];
@@ -364,5 +367,5 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     await fsp.rm(retired, { recursive: true, force: true });
   }
 
-  return { get, thumb, thumbs, clear, stop };
+  return { get, thumb, thumbs, flows, clear, stop };
 }

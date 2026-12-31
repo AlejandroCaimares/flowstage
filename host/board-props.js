@@ -13,7 +13,7 @@ import { removeItems, updateBoardItems } from './board-core.js';
 
 const NOTE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M3.5 2.5h9v8l-3 3h-6z"/><path d="M12.5 10.5h-3v3"/></svg>';
 const KIND = {
-  component: ['Component', I.grid], screen: ['Screen', I.frame], section: ['Section', I.frame], sticky: ['Sticky note', NOTE_ICON],
+  flow: ['User flow', I.frame], component: ['Component', I.grid], screen: ['Screen', I.frame], section: ['Section', I.frame], sticky: ['Sticky note', NOTE_ICON],
   text: ['Text', I.text], image: ['Image', I.image], shape: ['Shape', I.vector], connector: ['Connector', I.vector],
 };
 const SHAPE_NAME = { rect: 'Rectangle', ellipse: 'Ellipse', diamond: 'Diamond' };
@@ -156,7 +156,7 @@ export function createBoardProps(ctx, opts) {
   function header(items) {
     const one = items[0];
     const [kind, icon] = KIND[one?.type] || ['Canvas', I.layers];
-    const title = items.length > 1 ? `${items.length} objects selected` : one ? titleOf(one, opts.screenTitle) : (page()?.name || 'Properties');
+    const title = items.length > 1 ? `${items.length} objects selected` : one?.type === 'flow' ? opts.itemTitle(one.id) : one ? titleOf(one, opts.screenTitle) : (page()?.name || 'Properties');
     const sub = items.length === 1 ? kind : items.length > 1 ? [...new Set(items.map((i) => KIND[i.type]?.[0]))].slice(0, 3).join(' · ') : 'Page';
     return h('div', { class: 'ds-layerhead' },
       h('span', { class: 'bp-head-ico', html: items.length === 1 ? icon : I.layers }),
@@ -181,7 +181,7 @@ export function createBoardProps(ctx, opts) {
 
   function layerSection(item) {
     const rows = [
-      row('Name', field({ label: 'Name', value: item.name || '', placeholder: titleOf(item, opts.screenTitle),
+      row('Name', field({ label: 'Name', value: item.name || '', placeholder: item.type === 'flow' ? opts.itemTitle(item.id) : titleOf(item, opts.screenTitle),
         onCommit: (v) => v ? patch(item, { name: v }) : unset(item, 'name') })),
       row('Layer', h('div', { class: 'bp-actions' },
         h('button', { class: 'btn ghost bp-act', title: 'Bring to front', onclick: () => patch(item, { z: maxZ() + 1 }) }, 'Front'),
@@ -211,6 +211,7 @@ export function createBoardProps(ctx, opts) {
     if (item.type === 'connector') return null;
     rows.push(pair(field({ label: 'X', leadText: 'X', value: item.x, type: 'number', onCommit: (v) => patch(item, { x: Number(v) }) }),
       field({ label: 'Y', leadText: 'Y', value: item.y, type: 'number', onCommit: (v) => patch(item, { y: Number(v) }) })));
+    if (item.type === 'flow') return section('Position', ...rows.map((x) => h('div', { class: 'bp-pad' }, x)));
     const w = field({ label: 'W', leadText: 'W', value: item.w, type: 'number', min: 1, onCommit: (v) => patch(item, { w: Number(v) }) });
     const hgt = item.type === 'text'
       ? field({ label: 'H', leadText: 'H', value: 'auto', readOnly: true })
@@ -261,6 +262,14 @@ export function createBoardProps(ctx, opts) {
       return section('Image',
         row('Alt text', field({ label: 'Alt text', value: item.alt || '', placeholder: 'Describe the image', onCommit: (v) => v ? patch(item, { alt: v }) : unset(item, 'alt') })),
         row('Source', h('div', { class: 'ds-f' }, h('input', { class: 'ds-in bp-mono', value: item.src || '', readonly: true }))));
+    }
+    if (item.type === 'flow') {
+      const flow = opts.flow(item.flow);
+      return section('User flow',
+        row('Flow', h('span', { class: 'bp-end bp-mono' }, item.flow)),
+        row('Steps', h('div', { class: 'bp-counts' }, String(flow?.steps?.length || 0))),
+        h('p', { class: 'bp-hint' }, 'The steps come from flowstage.json and update with it.'),
+        flow && row('', action('View in Flow', () => opts.openFlow(item.flow))));
     }
     if (item.type === 'section') {
       return section('Section',

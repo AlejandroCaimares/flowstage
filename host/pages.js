@@ -6,12 +6,14 @@ import { pendingVariation } from './variations-core.js';
 import { closeMenu, menu } from './menu.js';
 import { updateBoardItems } from './board-core.js';
 import { newId } from './comments-core.js';
+import { addFlows, flowsToAdd } from './flow-board-core.js';
 import { addPage, deletePage, hasKind, duplicatePage, renamePage, reorderPage, setIterationStatus } from './pages-core.js';
 import { promoteTaskText, promotionKey, promotionPlan } from './variants-core.js';
 
 const PLUS = '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M7 3v8M3 7h8"/></svg>';
 const MORE = '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="11" cy="7" r="1"/></svg>';
 const KIND_ICONS = {
+  flows: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="4" width="4" height="8" rx="1"/><rect x="10.2" y="4" width="4" height="8" rx="1"/><path d="M6 8h3.4M8.2 6.6 9.6 8 8.2 9.4"/></svg>',
   code: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/></svg>',
   board: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25"><rect x="2.5" y="3.5" width="11" height="9" rx="1.6"/><path d="M2.5 6h11" stroke-linecap="round"/></svg>',
   tokens: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M8 2.2 13.8 8 8 13.8 2.2 8z"/><path d="M8 5.4 10.6 8 8 10.6 5.4 8z"/></svg>',
@@ -371,12 +373,15 @@ export function createPages(ctx, opts) {
     if (editable() && !ctx.guest) {
       add = menu({ title: 'Add page', class: 'ds-ib cv-page-add', value: null, items: [
         { value: 'board', label: kindLabel('board', 'Board page'), action: true },
+        ...(ctx.manifest.flows?.length ? [{ value: 'flows', label: kindLabel('flows', 'User flows page'), action: true }] : []),
         ...[['tokens', 'Tokens page'], ['components', 'Components page'], ['docs', 'Docs page'], ['code', 'Code page']]
           .filter(([kind]) => !hasKind(board, kind))
           .map(([kind, text]) => ({ value: kind, label: kindLabel(kind, text), action: true })),
       ], onPick: (kind) => {
         const before = opts.model();
         const next = addPage(before, kind);
+        // A board page with a section for every user flow.
+        if (kind === 'flows') next.board = addFlows(next.board, flowsToAdd(next.page, ctx.manifest.flows), opts.flowHeight, { x: 40, y: 40 }, next.page.id).board;
         commit(before, next.board);
         opts.open(next.page.id);
       } });

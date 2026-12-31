@@ -234,6 +234,18 @@ Pages are at the top of **Layers** (L). Use **+** to add a page, double-click to
 
 A Code page uses `kind: "code"`. Add it from Pages + in the local workspace. File and line links use `#/canvas?page=<page>&file=<path>&line=<number>`. For a layer with an explicit source location, set `data-fs-src="src/Button.tsx:24"` in the app. Code pages and source viewer data are omitted from shared copies.
 
+#### User flows
+
+A `flow` item shows one of the project's [flows](#flows) on the board: a section with a screen for every step, left to right, each with its number, title, `who` and `say`. Choose **User flows page** in the Pages **+** menu for a page with every flow, or right-click a board and choose **Add user flows** for the ones it doesn't have yet.
+
+```json
+{"id":"flow-ride","type":"flow","x":40,"y":40,"flow":"ride"}
+```
+
+The board stores only the flow's ID and position; its size and steps come from `flowstage.json`, so editing a flow updates the board. Each picture shows the app *after* that step, on the device the step is `on`. If the first step already does something, a **Start** screen (step 0) comes before it. A solid arrow starts where the finger touched the screen; a dashed arrow means the story moves to another device. **View in Flow**, beside the flow's title and on the step under the pointer, opens it there; double-clicking a step does the same. In Flow, **View on canvas** goes the other way, to the step on stage. If no page shows the flow yet, it is added to the page that has the others, or to a new User flows page. Link to a flow or a step with `#/canvas?flow=ride&step=3`.
+
+The pictures come from headless Chrome, which plays the flow once with the current theme and tweaks. They are retaken when the app changes. If a step can't be played, it and the steps after it say why. Exported copies include the pictures of flows that are on a board.
+
 #### Sections
 
 Choose **Draw section** in the bottom toolbar and drag on the Canvas. Select board items and use **Section from selection** in the **Sections** menu or press Cmd/Ctrl+Alt+G to wrap them with 40 px of padding. Select a section, then use its eight handles, color swatches, or **Fit to contents**. Double-click its label to rename it. Press Enter on a selected section to select its members, or Shift+Enter on a member to select its section.
@@ -319,7 +331,7 @@ Each cell is the screen with its own `tweaks` and the cell's values on top (the 
 
 - `surfaces`: one or more devices playing at once (default: one, at `app.start`, on the picker's device). They play left to right in this order until someone drags them into another one.
 - `tweaks`: values for this flow only.
-- `reset`: how a flow goes back to its start for Restart and jumps. Default: the app's `Flowstage.onReset` handler if it has one, else reload each frame. `"reload"` always reloads.
+- `reset`: how a flow goes back to its start for Restart and jumps. Default: the app's `Flowstage.onReset` handler if it has one, else reload each frame. The handler also runs when a flow is opened, so nothing the app saved earlier leaks into it. `"reload"` always reloads.
 - A step's `do` is one action or a list. Action keys can also sit on the step itself: `{ "title": "…", "tap": "add" }`.
 - `on`: the surface the step happens on; an action can carry its own `on`.
 - `hold`: ms the step stays on screen at 1× (default `flowDefaults.hold`, else 1800).

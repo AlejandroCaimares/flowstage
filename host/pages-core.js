@@ -34,11 +34,12 @@ export function dedupeKindPages(board) {
 export function addPage(board, kind = 'board') {
   if (SINGLE_KINDS.includes(kind) && hasKind(board, kind)) return { board, page: board.pages.find((p) => p.kind === kind && !p.archived) };
   const names = new Set(board.pages.map((p) => p.name));
-  const base = { tokens: 'Tokens', components: 'Components', docs: 'Docs', code: 'Code' }[kind];
+  const base = { tokens: 'Tokens', components: 'Components', docs: 'Docs', code: 'Code', flows: 'User flows' }[kind];
   if (base) {
     let name = base;
     for (let n = 2; names.has(name); n++) name = `${base} ${n}`;
-    return insertPage(board, name, { kind, items: [] });
+    // User flows are items on an ordinary board page.
+    return insertPage(board, name, { ...(kind !== 'flows' && { kind }), items: [] });
   }
   let n = board.pages.length + 1;
   while (names.has(`Page ${n}`)) n++;

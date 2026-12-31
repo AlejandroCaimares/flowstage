@@ -14,14 +14,15 @@ import { SHAPE_ICON, CONNECTOR_ICON } from './shape-ui.js';
 export const LAYERS_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="m8 2 6 3-6 3-6-3z"/><path d="m2 8 6 3 6-3M2 11l6 3 6-3"/></svg>';
 const LOCK = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>';
 const UNLOCK = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5a2.5 2.5 0 0 1 4.9-.7"/></svg>';
-const KIND = { component:'Component', screen: 'Screen', section: 'Section', sticky: 'Sticky', text: 'Text', image: 'Image', shape: 'Shape', connector: 'Connector' };
+const KIND = { flow: 'User flow', component:'Component', screen: 'Screen', section: 'Section', sticky: 'Sticky', text: 'Text', image: 'Image', shape: 'Shape', connector: 'Connector' };
 
 const plain = (text) => String(text || '').split('\n').find((l) => l.trim())?.replace(/[*_`#>[\]]/g, '').trim() || '';
 
 /** What a board item is called in the panel and to screen readers. */
-export function layerName(item, screenTitle) {
+export function layerName(item, screenTitle, flowTitle) {
   if (item.name) return item.name;
   if (item.type === 'screen') return screenTitle(item.screen) || item.screen;
+  if (item.type === 'flow') return flowTitle?.(item.flow) || item.flow;
   if (item.type === 'section') return sectionTitle(item);
   if (item.type === 'image') return item.alt || 'Image';
   if (item.type === 'connector') return item.label || 'Connector';
@@ -81,7 +82,7 @@ export function createLayers(side, opts) {
 
   function boardRow(item, depth, group) {
     const sel = opts.selected().has(item.id);
-    const name = layerName(item, opts.screenTitle);
+    const name = layerName(item, opts.screenTitle, opts.flowTitle);
     const label = h('span', { class: 'ds-name', title: name }, name);
     const can = opts.editable();
     const isSection = item.type === 'section', isScreen = item.type === 'screen';
@@ -155,7 +156,7 @@ export function createLayers(side, opts) {
 
   function rename(item, label) {
     if (renaming) return;
-    const input = h('input', { class: 'ly-input', value: item.name || '', placeholder: layerName({ ...item, name: '' }, opts.screenTitle), 'aria-label': 'Layer name' });
+    const input = h('input', { class: 'ly-input', value: item.name || '', placeholder: layerName({ ...item, name: '' }, opts.screenTitle, opts.flowTitle), 'aria-label': 'Layer name' });
     renaming = (commit) => {
       renaming = null;
       input.replaceWith(label);

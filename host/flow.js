@@ -5,19 +5,15 @@ import { createFrame, scaled } from './frame.js';
 import { reorderable } from './reorder.js';
 import { variantNumbers } from './variants-core.js';
 import { menu } from './menu.js';
+import { actionsOf, stepRunner, surfacesOf } from './flow-run.js';
+import { findFlow } from './flow-board-core.js';
 
-const ACTIONS = ['goto', 'tap', 'type', 'drag', 'scroll', 'cmd', 'wait', 'tweak', 'reset', 'point'];
 const CANCEL = Symbol('cancel');
 const PANEL_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.5" y="2.5" width="13" height="11" rx="2.2"/><path d="M10 2.5v11"/></svg>';
 
-/** A step's actions: "do" (one or a list), or action keys written on the step itself. */
-export function actionsOf(step) {
-  if (Array.isArray(step.do)) return step.do;
-  if (step.do) return [step.do];
-  const own = {};
-  for (const k of Object.keys(step)) if (ACTIONS.includes(k) || ['text', 'to', 'args', 'by', 'value', 'then', 'finger', 'duration'].includes(k)) own[k] = step[k];
-  return ACTIONS.some((k) => k in own) ? [own] : [];
-}
+const CANVAS_ICON = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1.5" y="3.5" width="3.6" height="9" rx="1"/><rect x="6.2" y="3.5" width="3.6" height="9" rx="1"/><rect x="10.9" y="3.5" width="3.6" height="9" rx="1"/></svg>';
+
+export { actionsOf };
 
 export function mountFlow(root, ctx, route) {
   const m = ctx.manifest;
@@ -79,9 +75,7 @@ export function mountFlow(root, ctx, route) {
   const holdOf = (st) => (st.hold ?? m.flowDefaults?.hold ?? 1800) / speed();
 
   // ---------- frames ----------
-  function surfaceDefs(f) {
-    return f.surfaces && f.surfaces.length ? f.surfaces : [{ id: 'main', path: f.start ?? m.app.start }];
-  }
+  const surfaceDefs = (f) => surfacesOf(f, m);
   function tweaksFor() { return { ...ctx.prefs.tweaks, ...flowTweaks }; }
   function envFor(fr) {
     fr.envExtra = { tweaks: tweaksFor(), instant: false, variant: iteration };
@@ -129,13 +123,25 @@ export function mountFlow(root, ctx, route) {
     fit();
   }
 
+  /** What fit() keeps free under the devices, besides `pad`: the caption, and whichever bar is on top, so no device slides under it. */
+  function roomBelow(pad) {
+    const shown = showPlayer();
+    const usual = (ctx.prefs.captions ? 96 : 0) + (shown ? 72 : 0);
+    const bar = shown ? player : ctx.present ? null : document.getElementById('toolbar');
+    const r = bar?.getBoundingClientRect();
+    const above = r?.height ? Math.ceil(stageWrap.getBoundingClientRect().bottom - r.top) + 16 : 0;
+    // A caption of two lines, where the styles put it: higher up in a narrow window.
+    const text = ctx.prefs.captions ? (parseFloat(getComputedStyle(caption).bottom) || 0) + 80 : 0;
+    return Math.max(usual, above - pad, text - pad);
+  }
+
   function fit() {
     if (!frames.length) return;
     if (ctx.deviceMode) { frames.forEach((f) => f.box.setScale(1)); stageWrap.style.setProperty('--cap', '0px'); return; } // a real device: full screen, the caption floats
     // Room below the devices for the caption, and the player bar under it when it shows (styles.css: .has-player .caption).
     // Present: no labels, a thin margin, and the devices may grow past 1:1 to fill the screen.
     const p = ctx.present;
-    const pad = p ? 24 : 56, gap = 56, labelH = p ? 0 : 34, capH = (ctx.prefs.captions ? 96 : 0) + (showPlayer() ? 72 : 0);
+    const pad = p ? 24 : 56, gap = 56, labelH = p ? 0 : 34, capH = roomBelow(pad);
     const W = stageWrap.clientWidth - pad * 2 - gap * (frames.length - 1);
     const H = stageWrap.clientHeight - pad * 2 - labelH - capH;
     const s = fitScale(frames, W, H, p ? Infinity : 1);
@@ -168,118 +174,45 @@ export function mountFlow(root, ctx, route) {
   // ---------- engine ----------
   const check = (tk) => { if (tk !== token) throw CANCEL; };
 
+  /** Every device back at the flow's start: through the app's onReset when it has one, else by loading it again. */
   async function resetAll(tk) {
     flowTweaks = { ...(flow.tweaks || {}) };
-    await Promise.all(frames.map(async (f, i) => {
+    const byApp = flow.reset !== 'reload';
+    const fresh = await Promise.all(frames.map(async (f, i) => {
       f.finger.reset();
-      if (f.bridge && f.env?.variant === iteration && f.info?.reset && flow.reset !== 'reload') {
+      if (f.bridge && f.env?.variant === iteration && f.info?.reset && byApp) {
         f.sendEnv(envFor(f));
         const ok = await f.rpc('reset').catch(() => false);
-        if (ok) return;
+        if (ok) return null;
       }
+      const first = !f.url;
       await f.load(urlFor(surfaces[i].path ?? m.app.start, f), envFor(f));
       // Apps that register commands after load (wasm, async boot) get a moment to do it.
       if (f.bridge) await waitFor(() => f.info, 1000);
+      // So does an onReset registered once the app has rendered. Only the first load waits: after it we know.
+      if (f.bridge && byApp && first) await waitFor(() => f.info?.reset, 400);
+      return f;
     }));
     check(tk);
-  }
-
-  async function pointFor(f, target) {
-    if (target == null) return null;
-    if (typeof target === 'object' && typeof target.x === 'number') return { x: target.x + (target.w || 0) / 2, y: target.y + (target.h || 0) / 2 };
-    if (!f.bridge) return null;
-    const r = await f.rpc('rect', { target, timeout: 3000 }).catch(() => null);
-    return r ? { x: r.x + r.w / 2, y: r.y + r.h / 2 } : null;
-  }
-
-  async function act(a, step, animate, tk) {
-    const f = frameFor(a.on || step.on);
-    const fingerOn = animate && ctx.prefs.finger !== false && !a.noFinger && !ctx.deviceMode; // a real phone shows the app, not a finger
-    const move = 650 / speed();
-    const kind = ACTIONS.find((k) => k in a);
-    const touch = async (target) => {
-      if (!fingerOn) return;
-      const p = await pointFor(f, target); check(tk);
-      if (!p) return;
-      await f.finger.moveTo(p.x, p.y, move); check(tk);
-      await f.finger.press(140 / speed()); check(tk);
-    };
-    switch (kind) {
-      case 'goto':
-        await f.navigate(urlFor(a.goto, f));
-        break;
-      case 'tap':
-        await touch(a.tap);
-        if (f.bridge) await f.rpc('tap', { target: a.tap, instant: !animate });
-        else if (a.then) await f.navigate(urlFor(a.then, f));
-        f.finger.release();
-        if (a.then && f.bridge) await f.navigate(urlFor(a.then, f));
-        break;
-      case 'point':
-        if (fingerOn) { const p = await pointFor(f, a.point); if (p) await f.finger.moveTo(p.x, p.y, move); }
-        break;
-      case 'type':
-        await touch(a.type); f.finger.release();
-        if (f.bridge) await f.rpc('type', { target: a.type, text: a.text || '', delay: a.delay, append: a.append, instant: !animate }, 30000);
-        break;
-      case 'drag': {
-        const dur = (a.duration || 800) / speed();
-        if (fingerOn) {
-          const p0 = await pointFor(f, a.drag);
-          let p1 = a.to && a.to.dx != null && p0 ? { x: p0.x + (a.to.dx || 0), y: p0.y + (a.to.dy || 0) } : await pointFor(f, a.to);
-          check(tk);
-          if (p0 && p1) {
-            await f.finger.moveTo(p0.x, p0.y, move); f.finger.down(); await sleep(220 / speed()); check(tk);
-            await Promise.all([f.finger.moveTo(p1.x, p1.y, dur), f.bridge ? f.rpc('drag', { from: a.drag, to: a.to, duration: dur, instant: false }) : null]);
-            f.finger.release();
-            break;
-          }
-        }
-        if (f.bridge) await f.rpc('drag', { from: a.drag, to: a.to, duration: dur, instant: !animate });
-        break;
-      }
-      case 'scroll': {
-        const by = a.by || 300;
-        if (fingerOn) {
-          // A scroll on a named target puts the finger on that target (a drawer, a list); a bare scroll uses the frame.
-          const at = typeof a.scroll === 'string' ? await pointFor(f, a.scroll) : null; check(tk);
-          const x = at ? at.x : f.device.w * 0.6, y = at ? at.y + (by > 0 ? 80 : -80) : f.device.h * (by > 0 ? 0.7 : 0.35);
-          await f.finger.moveTo(x, y, move); f.finger.down();
-          await Promise.all([f.finger.moveTo(x, y - Math.sign(by) * Math.min(260, Math.abs(by)), 450 / speed()), f.bridge ? f.rpc('scroll', { target: a.scroll === true ? null : a.scroll, by, instant: false }) : null]);
-          f.finger.release();
-        } else if (f.bridge) await f.rpc('scroll', { target: a.scroll === true ? null : a.scroll, by, instant: !animate });
-        break;
-      }
-      case 'cmd':
-        if (a.finger) { await touch(a.finger); }
-        if (!f.bridge) throw new Error(`“${a.cmd}” needs the bridge in the app`);
-        if (!(f.info?.commands || []).includes(a.cmd)) await waitFor(() => (f.info?.commands || []).includes(a.cmd), 6000);
-        check(tk);
-        await f.rpc('cmd', { name: a.cmd, args: a.args || {}, instant: !animate }, 30000);
-        f.finger.release();
-        break;
-      case 'wait':
-        if (animate) await sleep(a.wait / speed());
-        break;
-      case 'tweak':
-        flowTweaks[a.tweak] = a.value;
-        for (const fr of frames) { fr.env = envFor(fr); if (fr.bridge) await fr.rpc('tweak', { key: a.tweak, value: a.value }).catch(() => {}); }
-        break;
-      case 'reset':
-        await f.load(urlFor(surfaces[frames.indexOf(f)].path ?? m.app.start, f), envFor(f));
-        break;
-    }
+    // A page load keeps what the app saved (a half-finished order in localStorage). Reset it once every device is up,
+    // so none of them brings the old state back.
+    await Promise.all(fresh.map((f) => (f?.bridge && f.info?.reset && byApp ? f.rpc('reset').catch(() => false) : null)));
     check(tk);
-    // Let the app settle: route changes, re-renders.
-    await sleep(animate ? 120 : 40);
   }
+
+  const act = stepRunner({
+    frames: () => frames, frameFor, urlFor, envFor, speed,
+    start: (f) => surfaces[frames.indexOf(f)].path ?? m.app.start,
+    tweak: (key, value) => { flowTweaks[key] = value; },
+    finger: () => ctx.prefs.finger !== false && !ctx.deviceMode, // a real phone shows the app, not a finger
+  });
 
   async function runStep(i, animate, tk) {
     const st = flow.steps[i];
     busy = i;
     if (animate && playing) starts[i] = Date.now();
     paintSide(); paintCaption(); publish();
-    for (const a of actionsOf(st)) await act(a, st, animate, tk);
+    for (const a of actionsOf(st)) await act(a, st, animate, () => check(tk));
     busy = -1;
   }
 
@@ -398,6 +331,17 @@ export function mountFlow(root, ctx, route) {
     return h('div', { class: 'seg', role: 'group', 'aria-label': 'Speed' }, ...[0.5, 1, 2].map((v) => h('button', { class: v === sp ? 'on' : '', 'aria-pressed': String(v === sp), onclick: () => { ctx.prefs.speed = v; ctx.savePrefs(); paintSide(); } }, v + '×')));
   }
 
+  /** This flow on the Canvas, at the step on stage. If no page shows it yet, the Canvas adds it (when the board can be edited). */
+  function canvasButton(icon) {
+    const placed = !!findFlow(ctx.board.value(), flow.id);
+    if (ctx.present || (!placed && !ctx.board.editable())) return null;
+    const step = Math.max(busy + 1, done);
+    const label = step ? `View step ${step} on the Canvas` : 'View this flow on the Canvas';
+    return h('button', { class: icon ? 'btn icon ghost to-canvas' : 'btn block to-canvas', title: label, 'aria-label': label,
+      onclick: () => ctx.go('#/canvas?' + new URLSearchParams({ flow: flow.id, ...(step && { step }), ...(!placed && { add: 1 }) })),
+      html: CANVAS_ICON + (icon ? '' : '<span>View on canvas</span>') });
+  }
+
   function iterationPicker() {
     if (!variants.length) return null;
     const pick = menu({ title: 'Iteration', class: 'flow-iteration', value: iteration,
@@ -420,13 +364,22 @@ export function mountFlow(root, ctx, route) {
     ctx.renderTopbar();
   }
 
+  /** Captions on or off from the player bar, also in Present, where the toolbar is out of the way. */
+  function captionsButton() {
+    const on = ctx.prefs.captions !== false, label = on ? 'Hide captions' : 'Show captions';
+    return h('button', { class: 'btn icon ghost pl-captions' + (on ? ' on' : ''), title: label, 'aria-label': 'Captions', 'aria-pressed': String(on),
+      onclick: () => { toggleOption('captions'); player.querySelector('.pl-captions')?.focus({ preventScroll: true }); }, html: I.captions });
+  }
+
   function paintSide() {
     side.innerHTML = '';
     const transport = h('div', { class: 'transport' }, ...transportButtons());
+    const toCanvas = canvasButton();
     const tg = (label, key) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: ctx.prefs[key] !== false, onchange: () => toggleOption(key) }), label);
     side.append(
       h('div', { class: 'side-head' }, h('b', null, 'Flows'), h('div', { class: 'grow' }), h('span', { class: 'muted' }, `${flows.length}`)),
       transport,
+      ...(toCanvas ? [h('div', { class: 'flow-links' }, toCanvas)] : []),
       ...(variants.length ? [iterationPicker()] : []),
       h('div', { class: 'opts' }, speedSeg(),
         tg('Finger', 'finger'),
@@ -507,6 +460,8 @@ export function mountFlow(root, ctx, route) {
         h('span', { class: 'pl-title' }, st ? st.title || '' : done ? '' : 'Ready')),
       playAll ? h('span', { class: 'chip info pl-all' }, `Flow ${flows.indexOf(flow) + 1} of ${flows.length}`) : null,
       speedSeg(),
+      captionsButton(),
+      canvasButton(true),
       ctx.present ? null : ctx.recorder?.button({ compact: true }), // in Present it sits with the present controls
       h('button', { class: 'btn icon ghost pl-panel', title: 'Show the sidebar (L)', 'aria-label': 'Show the Flows panel', onclick: () => setCollapsed(false), html: PANEL_ICON })));
   }
@@ -529,7 +484,7 @@ export function mountFlow(root, ctx, route) {
       id: 'flow-' + key, label: key === 'finger' ? 'Finger' : 'Captions', icon: I[key],
       pressed: ctx.prefs[key] !== false, onclick: () => toggleOption(key),
     })),
-    onBoard: () => ctx.dockLayers?.paint(),
+    onBoard() { ctx.dockLayers?.paint(); paintSide(); },
     /** Record (record.js): back to step 1 during the count, then this flow played to its end (not "Play all"). */
     recordable: () => ({ id: flow.id, prepare: () => jumpTo(0), play: async () => { const all = playAll; playAll = false; try { await play(); } finally { playAll = all; } }, stop: pause }),
     toggleSidebar: () => setCollapsed(!collapsed),

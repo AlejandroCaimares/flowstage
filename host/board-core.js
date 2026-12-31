@@ -12,6 +12,7 @@ const itemFields = {
   sticky: ['w', 'h', 'text', 'color', 'author'],
   text: ['w', 'text', 'size', 'color'],
   component: ['w', 'h', 'story', 'args', 'theme'],
+  flow: ['flow'],
   image: ['w', 'h', 'src', 'alt', 'hotspots'],
   shape: ['w', 'h', 'shape', 'fill', 'stroke', 'text'],
   connector: ['from', 'to', 'label', 'line', 'style', 'head'],
@@ -146,6 +147,9 @@ export function checkBoard(board, screenIds) {
         if ('w' in item || 'h' in item) add(where, 'screen sizes come from the device');
         if (!id(item.screen)) add(where + '.screen', 'expected a screen id');
         else if (!screens.has(item.screen)) warns.push(`${BOARD_FILE} item "${item.id}" refers to missing screen "${item.screen}"`);
+      } else if (item.type === 'flow') {
+        if ('w' in item || 'h' in item) add(where, 'a flow is as big as its steps');
+        if (!id(item.flow)) add(where + '.flow', 'expected a flow id');
       } else {
         for (const key of item.type === 'text' ? ['w'] : ['w', 'h']) {
           if (!Number.isInteger(item[key]) || item[key] <= 0) add(where + '.' + key, 'expected positive integer board pixels');
@@ -219,7 +223,7 @@ export function unplacedScreens(board, sizes, gap = 120) {
   const taken = new Set(board.pages.flatMap((page) => page.items.map((item) => item.id)));
   const placed = new Set(board.pages.flatMap((page) => page.items.filter((item) => item.type === 'screen').map((item) => item.screen)));
   const boxed = items.filter((item) => item.type !== 'connector');
-  let x = boxed.length ? Math.max(...boxed.map((item) => item.x + (item.type === 'screen' ? (item.device ? responsiveDevice(item.device).w : sizes.get(item.screen) || 0) : item.w))) + gap : 40;
+  let x = boxed.length ? Math.max(...boxed.map((item) => item.x + (item.type === 'screen' ? (item.device ? responsiveDevice(item.device).w : sizes.get(item.screen) || 0) : item.w || 0))) + gap : 40;
   const y = boxed.length ? Math.min(...boxed.map((item) => item.y)) : 40;
   return [...sizes].filter(([screen]) => !placed.has(screen)).map(([screen, w]) => {
     const item = { id: makeId(taken, 's', screen), type: 'screen', screen, x: Math.round(x), y };

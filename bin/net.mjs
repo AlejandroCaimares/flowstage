@@ -1,4 +1,5 @@
 // Small helpers the dev server and the projects home share.
+import http from 'node:http';
 import os from 'node:os';
 
 export const MIME = {
@@ -34,3 +35,24 @@ export function acceptsGzip(header = '') {
   }
   return wildcard;
 }
+
+/** The part of a file a Range header asks for: { start, end }, null for the whole file, or false when it can't be met. */
+export function byteRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec((header || '').trim());
+  if (!m || (!m[1] && !m[2])) return null;
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  if (m[1] && m[2] && Number(m[2]) < start) return null;
+  return start < size && start <= end ? { start, end } : false;
+}
+
+/** The first free port from `start`. Both loopback addresses count: Vite, for one, listens on ::1 only. */
+export async function freePort(start) {
+  for (let port = start; ; port++) if (await canListen(port, '127.0.0.1') && await canListen(port, '::1')) return port;
+}
+const canListen = (port, host) => new Promise((resolve, reject) => {
+  const s = http.createServer();
+  // A machine without IPv6 has no ::1 to be taken.
+  s.once('error', (e) => (e.code === 'ERR_SOCKET_BAD_PORT' ? reject(e) : resolve(host === '::1' && e.code !== 'EADDRINUSE')));
+  s.listen(port, host, () => s.close(() => resolve(true)));
+});

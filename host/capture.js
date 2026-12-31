@@ -5,9 +5,11 @@ import { authPath, localRoute } from './routes-path-core.js';
 import { fitPreview, resizePreview } from './component-size.js';
 import { createFrame } from './frame.js';
 import { mountSheet } from './capture-sheet.js';
+import { mountFlowCapture } from './flow-capture.js';
 
 export function mountCapture(root, ctx, route) {
   if (route.params.has('sheet')) return mountSheet(root, ctx);
+  if (route.params.has('flow')) return mountFlowCapture(root, ctx, route);
   document.body.classList.add('capture');
   const m = ctx.manifest;
   const p = route.params;

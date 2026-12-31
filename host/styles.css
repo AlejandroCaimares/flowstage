@@ -375,6 +375,7 @@ html[data-app-theme="dark"] .cv-notes b { color: #fff; }
 .st-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 
 .caption { position: absolute; left: 0; right: 0; bottom: var(--tool-space); display: flex; justify-content: center; pointer-events: none; padding: 0 24px; }
+.caption[hidden] { display: none; }
 .cap-in { max-width: 720px; background: rgba(18, 18, 24, .88); color: #fff; padding: 12px 18px; border-radius: 14px; backdrop-filter: blur(8px); box-shadow: 0 10px 30px -10px rgba(0,0,0,.4); }
 .cap-in .cap-top { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .cap-in .num { font-variant-numeric: tabular-nums; color: #a9a9ff; font-weight: 600; font-size: 12px; }
@@ -1202,7 +1203,7 @@ html.hand.ds-panning #view, html.hand.ds-panning #view *, html.hand .cv-viewport
 /* It sits above the tool bar; the caption moves up over it (flow.js fit() reserves the same 72px). */
 .flow-stage { --bar-y: var(--tool-space); }
 .flow-stage.has-player .caption { bottom: calc(var(--bar-y) + 72px); }
-.fs-player { position: absolute; left: 50%; bottom: var(--bar-y); transform: translateX(-50%); z-index: 3; width: min(780px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 8px; background: var(--bg); color: var(--text); border-radius: 14px; box-shadow: var(--float-shadow); transition: opacity .2s, transform .2s; }
+.fs-player { position: absolute; left: 50%; bottom: var(--bar-y); transform: translateX(-50%); z-index: 3; width: min(820px, calc(100% - 32px)); display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 8px; background: var(--bg); color: var(--text); border-radius: 14px; box-shadow: var(--float-shadow); transition: opacity .2s, transform .2s; }
 .fs-player[hidden] { display: none; }
 html[data-app-theme="dark"] .fs-player { --bg: #26262c; --bg2: #323239; --line: #3a3a42; --line2: #4a4a54; --text: #f0f0f4; --sub: #a0a0ac; --accent-bg: #1c3766; }
 .pl-segs { display: flex; gap: 3px; padding: 0 4px; }
@@ -3044,6 +3045,41 @@ button.dv-row:hover, .dv-jump:hover { background: var(--bg2); box-shadow: 0 0 0 
 
 /* Design panel: glass settings, each with its name above the number. */
 .ds-glass { display: grid; gap: 3px; min-width: 0; font-size: 11px; color: var(--muted); }
+
+/* ---------- user flows on the Canvas (flow-cards.js): a section per flow, a screen per step ---------- */
+.cv-board-object[data-type="flow"] { border: 1px solid color-mix(in srgb, var(--section-blue) 32%, var(--board-border)); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--section-blue) 7%, var(--board-section)); --section-tone: var(--section-blue); color: color-mix(in srgb, var(--section-tone) 65%, var(--board-text)); }
+.cv-flow-title { display: inline-block; padding: 3px 9px; border-radius: 5px; background: color-mix(in srgb, var(--section-tone) 15%, var(--board-section)); }
+.cv-flow-step { position: absolute; color: var(--board-text); }
+.cv-flow-step .cv-title { height: 30px; white-space: nowrap; }
+.cv-flow-step .cv-title b { overflow: hidden; text-overflow: ellipsis; }
+.cv-flow-step .cv-title .n, .cv-flow-step .cv-title .chip { flex: none; }
+.cv-flow-step .cv-notes { margin-top: 14px; }
+.cv-flow-pic { --glow: rgba(24, 24, 40, .1); position: relative; margin-top: 14px; overflow: hidden; border-radius: 36px; background: var(--bg); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+html[data-app-theme="dark"] .cv-flow-pic { --glow: rgba(255, 255, 255, .1); background: #17171b; }
+.cv-flow-pic img { display: block; width: 100%; height: 100%; user-select: none; pointer-events: none; }
+.cv-flow-pic p { position: absolute; inset: auto 24px; top: 40%; margin: 0; text-align: center; font-size: 17px; line-height: 1.5; color: var(--board-sub); }
+.cv-flow-pic p b { display: block; color: var(--board-text); }
+.cv-flow-pic.loading::before {
+  content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 20%, var(--glow) 50%, transparent 80%);
+  transform: translateX(-100%); animation: cv-sweep 1.8s cubic-bezier(.4, 0, .3, 1) infinite;
+}
+@media (prefers-reduced-motion: reduce) { .cv-flow-pic.loading::before { animation: none; } }
+.cv-flow-arrows { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
+.cv-flow-empty { padding: 0 40px; font-size: 20px; }
+/* Between the two: "View on canvas" in Flow, "View in Flow" beside a flow's title and on the step under the pointer. */
+.flow-links { padding: 0 16px 10px; }
+.cv-to-flow { display: inline-flex; align-items: center; gap: .45em; height: 2em; padding: 0 .75em; border: 0; border-radius: .6em; background: var(--accent); color: #fff;
+  font-family: inherit; font-size: calc(12px / var(--cv-z, 1)); font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; vertical-align: top; }
+.cv-to-flow svg { width: .85em; height: .85em; }
+.cv-to-flow:hover { background: color-mix(in srgb, var(--accent) 86%, #000); }
+.cv-to-flow:focus-visible { outline: calc(2px / var(--cv-z, 1)) solid var(--accent); outline-offset: calc(2px / var(--cv-z, 1)); }
+.cv-section-label > .cv-to-flow { margin-left: calc(8px / var(--cv-z, 1)); }
+.cv-flow-step > .cv-to-flow { position: absolute; left: 50%; top: calc(44px + var(--pic-h) - 12px / var(--cv-z, 1)); transform: translate(-50%, -100%); opacity: 0; pointer-events: none;
+  box-shadow: 0 .2em .9em rgba(0, 0, 0, .25); transition: opacity .12s; z-index: 1; }
+.cv-flow-step:hover > .cv-to-flow, .cv-flow-step > .cv-to-flow:focus-visible { opacity: 1; pointer-events: auto; }
+.cv-flow-step.here .cv-flow-pic { outline: calc(3px / var(--cv-z, 1)) solid var(--accent); outline-offset: calc(4px / var(--cv-z, 1)); }
+html.present .cv-to-flow, html.fs-image-export .cv-to-flow { display: none; }
 
 /* A screen whose content isn't clipped: nothing behind what reaches past its frame. */
 .fs-device.open { box-shadow: none; border-radius: 0; }

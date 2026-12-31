@@ -51,7 +51,7 @@ import { setupBrowser, warmBrowser } from './setup-browser.mjs';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
 import { publishCmd, unpublishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
 import { addProject, ensureLocationFor, findProject, projectAt, readList, setProject } from './projects.mjs';
-import { MIME, readBody, lanAddresses, acceptsGzip } from './net.mjs';
+import { MIME, readBody, lanAddresses, acceptsGzip, byteRange, freePort } from './net.mjs';
 import { createAppProxy, guestAppUrl, isLoopbackUrl } from './proxy.mjs';
 import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
 import { desktopCmd, offerDock } from './desktop.mjs';
@@ -102,7 +102,13 @@ async function sendFile(res, file, { inject = false, noCache = true, sandbox = f
       res.setHeader('Content-Encoding', 'gzip');
     }
   }
-  res.writeHead(200, {
+  // Safari only plays video and audio that it can ask for in pieces.
+  const media = /^(video|audio)\//.test(MIME[ext] || '');
+  const range = media ? byteRange(res.req.headers.range, body.length) : null;
+  if (range === false) { res.writeHead(416, { 'Content-Range': `bytes */${body.length}` }); return res.end(); }
+  if (range) { res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${body.length}`); body = body.subarray(range.start, range.end + 1); }
+  if (media) { res.setHeader('Accept-Ranges', 'bytes'); res.setHeader('Content-Length', body.length); }
+  res.writeHead(range ? 206 : 200, {
     'Content-Type': MIME[ext] || 'application/octet-stream',
     'Cache-Control': noCache ? 'no-store' : 'max-age=60',
     'Access-Control-Allow-Origin': '*',
@@ -182,14 +188,6 @@ function listen(server, port, address = '127.0.0.1') {
       server.listen(p, address, () => resolve(server.address().port));
     };
     tryPort(port, 20);
-  });
-}
-
-function freePort(start) {
-  return new Promise((resolve) => {
-    const s = http.createServer();
-    s.once('error', () => resolve(freePort(start + 1)));
-    s.listen(start, '127.0.0.1', () => s.close(() => resolve(start)));
   });
 }
 
@@ -1455,6 +1453,32 @@ async function dev(args) {
           (id, thumb) => { if (!gone.signal.aborted) res.write(JSON.stringify({ id, ...thumb }) + '\n'); }, gone.signal);
         return res.end();
       }
+      // Pictures of user flows, one JSON line per step as each is ready: { flow, n, spot } | { flow, error } | { flow, done }.
+      if (req.method === 'POST' && p === '/__fs/flow-shots') {
+        if (!shooter) return json(503, { error: `No ${BROWSER_NAMES} found for canvas pictures. Run flowstage setup-browser or set CHROME_PATH.` });
+        let body;
+        try { body = JSON.parse(await readBody(req, 1024 * 1024)); } catch { return json(400, { error: 'Expected JSON.' }); }
+        const m = await readManifest(dir);
+        const wanted = new Set(Array.isArray(body?.flows) ? body.flows : []);
+        const theme = typeof body?.theme === 'string' ? body.theme : 'light', tweaks = body?.tweaks && typeof body.tweaks === 'object' ? body.tweaks : {};
+        const gone = new AbortController();
+        res.on('close', () => gone.abort());
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
+        const line = (value) => { if (!gone.signal.aborted) res.write(JSON.stringify(value) + '\n'); };
+        await Promise.all((m.flows || []).filter((flow) => wanted.has(flow.id)).map((flow) =>
+          shooter.flows.flow(flow, m, theme, tweaks, (n, { spot }) => line({ flow: flow.id, n, spot }), gone.signal)
+            .then(() => line({ flow: flow.id, done: true }), (error) => line({ flow: flow.id, error: error.message }))));
+        return res.end();
+      }
+      if (p === '/__fs/flow-shot.png') {
+        const m = await readManifest(dir);
+        const flow = (m.flows || []).find((f) => f.id === u.searchParams.get('flow'));
+        let tw = {};
+        try { tw = JSON.parse(u.searchParams.get('tweaks') || '{}'); } catch {}
+        const file = shooter && flow && shooter.flows.file(flow, m, u.searchParams.get('theme') || 'light', tw, Number(u.searchParams.get('n')), u.searchParams.has('small'));
+        if (!file) { res.writeHead(404); return res.end('no such picture'); }
+        return sendFile(res, file);
+      }
       if (req.method === 'POST' && p === '/__fs/shots/clear') {
         if (shooter) await shooter.clear();
         broadcast('shots');
@@ -2167,7 +2191,8 @@ async function exportProject(dir, opts = {}) {
 
   console.log(`${c.green('✓')} host ${hostFiles} files · app ${appFiles} files${entry ? ` (entry ${entry})` : ''} · ${nComments} comment${nComments === 1 ? '' : 's'}`);
 
-  const shots = pictures ? await takePictures(out, em, opts) : null;
+  const flows = new Set((board.board?.pages || []).flatMap((page) => page.items.filter((item) => item.type === 'flow').map((item) => item.flow)));
+  const shots = pictures ? await takePictures(out, em, { ...opts, flows }) : null;
   const preview = await writeLinkPreview(out, em, {
     protectedCopy: opts.protectedCopy, url: opts.previewUrl,
   });
@@ -2213,7 +2238,8 @@ async function takePictures(out, em, opts = {}) {
   await fsp.mkdir(dest, { recursive: true });
   const jobs = [];
   let done = 0, failed = 0;
-  const total = (em.screens || []).length * themes.length;
+  const flows = (em.flows || []).filter((f) => opts.flows?.has(f.id));
+  const total = ((em.screens || []).length + flows.length) * themes.length;
   for (const sc of em.screens || []) for (const theme of themes) {
     jobs.push(shooter.get(sc, theme, tw).then(async (file) => {
       await fsp.copyFile(file, path.join(dest, shotName(sc.id, theme) + '.png'));
@@ -2223,6 +2249,15 @@ async function takePictures(out, em, opts = {}) {
       done++;
       if (process.stdout.isTTY) process.stdout.write(c.dim(`\r  pictures ${done}/${total}`));
     }, (e) => { failed++; console.log(`\n${c.yellow('  warn ')}${sc.id} (${theme}): ${e.message}`); }));
+  }
+  // The user flows placed on the Canvas: a picture per step, and what each step touched.
+  for (const flow of flows) for (const theme of themes) {
+    const name = 'flow-' + shotName(flow.id, theme), steps = {}, copies = [];
+    jobs.push(shooter.flows.flow(flow, em, theme, tw, (n, { file, small, spot }) => {
+      steps[n] = { spot };
+      copies.push(fsp.copyFile(file, path.join(dest, `${name}.${n}.png`)), fsp.copyFile(small, path.join(dest, `${name}.${n}.small.png`)));
+    }).then(() => { done++; }, (e) => { failed++; console.log(`\n${c.yellow('  warn ')}flow ${flow.id} (${theme}): ${e.message}`); })
+      .then(async () => { await Promise.all(copies); await fsp.writeFile(path.join(dest, name + '.json'), JSON.stringify({ steps })); }));
   }
   try { await Promise.all(jobs); }
   finally { shooter.stop(); server.close(); fs.rm(tmp, { recursive: true, force: true }, () => {}); }
