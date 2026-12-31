@@ -115,6 +115,13 @@ export function mountCanvas(root, ctx, route) {
       return [preferred, ...[...treeFrames].reverse().map(({ card }) => card)];
     },
     paint() { ctx.comments.paint(); drawArrows(); },
+    thumbs: true,
+    gpu: { host: board, view: () => ({ z, tx, ty }) },
+    onMove(on) {
+      // While it moves the board is one layer the GPU slides and scales; at rest it is drawn again, sharp.
+      board.classList.toggle('cv-moving-view', on);
+      if (!on) settleView();
+    },
   });
   const mountVisible = frames.schedule;
   const showNotes = () => ctx.prefs.canvasNotes !== false;
@@ -273,6 +280,7 @@ export function mountCanvas(root, ctx, route) {
   board.classList.toggle('no-notes', !showNotes());
 
   // ---------- pan / zoom ----------
+  const MIN_ZOOM = 0.02; // a page of hundreds of imported frames still fits
   let z = 1, tx = 40, ty = 40;
   const saved = ctx.prefs.zoom[zoomKey()];
   const p = route.params;
@@ -375,6 +383,7 @@ export function mountCanvas(root, ctx, route) {
       el = h('div', { class: 'cv-board-object', 'data-type': item.type });
       board.append(el);
       decorations.set(item.id, el);
+      if (item.type === 'section') el.style.setProperty('--cv-z', z);
     }
     previewBox(el, item);
     const fields = item.type === 'component' ? ['story','theme','args','name','locked'] : item.type === 'section' ? ['color', 'title', 'note']
@@ -433,7 +442,9 @@ export function mountCanvas(root, ctx, route) {
       cards.clear();
       const sections = items.filter((item) => item.type === 'section').sort(sectionOrder);
       const objects = items.filter((item) => item.type !== 'section').sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
-      const ranks = new Map([...sections, ...objects].map((item, i) => [item.id, i]));
+      // One rank is left free between them for the GPU canvas, which draws cards seen from afar (canvas-frames.js).
+      board.style.setProperty('--cv-gpu-z', sections.length);
+      const ranks = new Map([...sections, ...objects].map((item, i) => [item.id, i < sections.length ? i : i + 1]));
       for (const item of items) {
         let el;
         if (item.type === 'screen') {
@@ -465,14 +476,15 @@ export function mountCanvas(root, ctx, route) {
         if (!added.has(id)) { el.remove(); decorations.delete(id); }
       }
       // Links are drawn above all board objects, as in the automatic layout; connectors just under them.
-      svg.style.zIndex = items.length + 1;
-      conLayer.style.zIndex = items.length;
+      svg.style.zIndex = items.length + 2;
+      conLayer.style.zIndex = items.length + 1;
     }
     if (!value) {
       connectors = [];
       for (const el of decorations.values()) el.remove();
       decorations.clear();
       svg.style.zIndex = '';
+      board.style.removeProperty('--cv-gpu-z');
     }
     for (const [item, el] of entries) {
       el.dataset.boardId = item.id;
@@ -514,7 +526,11 @@ export function mountCanvas(root, ctx, route) {
   function sizeBoard() {
     if (!savedLayout) {
       board.style.width = board.style.height = '';
-      return { left: 0, top: 0, w: board.scrollWidth, h: board.scrollHeight };
+      // The GPU canvas covers the window, not the board: leave it out of the board's size.
+      board.classList.add('cv-measuring');
+      const size = { left: 0, top: 0, w: board.scrollWidth, h: board.scrollHeight };
+      board.classList.remove('cv-measuring');
+      return size;
     }
     // The board's CSS box starts at the origin; Fit uses only what is on it, so moved-away items are not shrunk by empty space.
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
@@ -584,7 +600,7 @@ export function mountCanvas(root, ctx, route) {
     zoom: () => z,
     moving() {
       if (moveFrame) return;
-      moveFrame = requestAnimationFrame(() => { moveFrame = 0; drawArrows(); redrawConnectors(); mountVisible(); });
+      moveFrame = requestAnimationFrame(() => { moveFrame = 0; drawArrows(); redrawConnectors(); frames.place(); mountVisible(); });
     },
   });
 
@@ -890,19 +906,21 @@ export function mountCanvas(root, ctx, route) {
   function apply(autoFit = false) {
     fitted = autoFit;
     board.style.transform = `translate(${tx}px, ${ty}px) scale(${z})`;
-    board.style.setProperty('--cv-z', z); // section titles keep their size on screen
     paintBoardBar();
     ctx.prefs.zoom[zoomKey()] = { z, tx, ty }; ctx.savePrefs();
-    mountVisible();
-    if (scaledAt !== z) {
-      scaledAt = z;
-      ctx.comments.rescale(); ctx.design.rescale();
-    }
+    frames.move();
     editor.paintOverlay();
     editor.paintConnectorTools();
   }
+  /** What keeps its size on screen at any zoom (section titles, pins, badges) catches up when the zoom rests. */
+  function settleView() {
+    if (scaledAt === z) return;
+    scaledAt = z;
+    for (const el of decorations.values()) if (el.dataset.type === 'section') el.style.setProperty('--cv-z', z);
+    ctx.comments.rescale(); ctx.design.rescale();
+  }
   function zoomAt(nz, cx, cy) {
-    nz = Math.min(2, Math.max(0.05, nz));
+    nz = Math.min(2, Math.max(MIN_ZOOM, nz));
     tx = cx - (cx - tx) * (nz / z); ty = cy - (cy - ty) * (nz / z); z = nz; apply();
   }
   function fit() {
@@ -914,7 +932,7 @@ export function mountCanvas(root, ctx, route) {
     const topPad = savedLayout ? 108 : 68; // section labels sit above saved cards
     const bottomPad = parseFloat(css.getPropertyValue('--tool-space')) || 82;
     z = Math.min(1, (W - 80) / w, (H - topPad - bottomPad) / h);
-    z = Math.max(.05, z);
+    z = Math.max(MIN_ZOOM, z);
     tx = inL + (W - w * z) / 2 - left * z;
     ty = Math.max(topPad, (H - h * z + topPad - bottomPad) / 2) - top * z;
     apply(true);
@@ -1069,13 +1087,14 @@ export function mountCanvas(root, ctx, route) {
     svg.innerHTML = '';
     if (!showArrows()) return;
     const NS = 'http://www.w3.org/2000/svg';
-    const bw = savedLayout ? board.offsetWidth : board.scrollWidth;
-    const bh = savedLayout ? board.offsetHeight : board.scrollHeight;
+    const auto = savedLayout ? null : sizeBoard();
+    const bw = auto ? auto.w : board.offsetWidth, bh = auto ? auto.h : board.offsetHeight;
     svg.setAttribute('width', bw); svg.setAttribute('height', bh);
     svg.innerHTML = `<defs><marker id="cv-head" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--arrow)"/></marker></defs>`;
     for (const [id, c] of cards) {
+      if (!c.screen.links?.some((l) => cards.has(l.to))) continue;
       const fr = rel(c.el.querySelector('.cv-frame'));
-      (c.screen.links || []).forEach((l, i) => {
+      c.screen.links.forEach((l, i) => {
         const t = cards.get(l.to);
         if (!t) return;
         const tr = rel(t.el.querySelector('.cv-frame'));
@@ -1141,6 +1160,7 @@ export function mountCanvas(root, ctx, route) {
     const sum = ctx.signoff.summary('screen');
     soSummary.replaceChildren(...(sum ? [sum] : []));
     soSummary.hidden = !sum;
+    mountVisible(); // dimmed cards are dimmed on the GPU canvas too
   }
 
   // ---------- toolbar ----------
@@ -1214,7 +1234,8 @@ export function mountCanvas(root, ctx, route) {
   function paintBoardBar() {
     const b = boardPage();
     root.classList.toggle('cv-pageboard', !!b);
-    zoomLabel.textContent = Math.round((b ? b.zoom() : z) * 100) + '%';
+    const text = Math.round((b ? b.zoom() : z) * 100) + '%';
+    if (zoomLabel.textContent !== text) zoomLabel.textContent = text; // the same text again would still lay the page out
   }
   ctx.onBoardState = paintBoardBar;
   ctx.onBoardZoom = () => { if (boardPage()) paintBoardBar(); };
@@ -1358,6 +1379,7 @@ export function mountCanvas(root, ctx, route) {
   });
   // Notes and fonts settle after first paint; arrows follow layout.
   const ro = new ResizeObserver(() => {
+    frames.resize();
     if (savedLayout) sizeBoard();
     else layoutAuto();
     drawArrows();
@@ -1392,7 +1414,7 @@ export function mountCanvas(root, ctx, route) {
     ];
     return captureCanvas({
       page, viewport, board, entries: layoutEntries, all: [...new Map([...page.items, ...layoutEntries.map(([item]) => item)].map((item) => [item.id, item])).values()],
-      resetZoom() { z = 1; board.style.setProperty('--cv-z', '1'); board.style.transform = 'none'; },
+      resetZoom() { z = 1; settleView(); board.style.transform = 'none'; },
       mount: (ids) => frames.capture(activeCards.filter((entry) => ids.has(entry.el.dataset.boardId))),
       draw(ids) {
         for (const [id, c] of cards) if (!ids.has(c.el.dataset.boardId)) cards.delete(id);

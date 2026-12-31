@@ -196,6 +196,7 @@ export function createComments(ctx) {
     const { el, opts } = L;
     el.classList.toggle('placing', open && pinning);
     el.classList.toggle('placing-agent', open && pinning && channel === 'agent'); // its own cursor: a spark, not the comment bubble
+    if (!el.firstElementChild && !store.comments.some((c) => isNote(c) && opts.match(c))) return; // most screens on a big board
     el.style.setProperty('--pin-k', scaleOf(L));
     el.querySelectorAll('.cm-pin:not(.draft)').forEach((p) => p.remove());
     for (const c of store.comments) {
@@ -220,7 +221,10 @@ export function createComments(ctx) {
 
   /** Zoom or fit changed: keep pins the same size and the popover beside its pin. */
   function rescale() {
-    for (const L of [...layers]) { if (!L.el.isConnected) { layers.delete(L); continue; } L.el.style.setProperty('--pin-k', scaleOf(L)); }
+    for (const L of [...layers]) if (!L.el.isConnected) layers.delete(L);
+    // Read every scale, then write: in turns, each read would lay the whole board out again.
+    const scales = [...layers].filter((L) => L.el.firstElementChild).map((L) => [L, scaleOf(L)]);
+    for (const [L, k] of scales) L.el.style.setProperty('--pin-k', k);
     placePop();
   }
 
@@ -335,7 +339,7 @@ export function createComments(ctx) {
    */
   function compose(L, anchor, look, opts = {}) {
     const draft = L ? h('div', { class: 'cm-pin draft', style: `left:${anchor.x}px;top:${anchor.y}px` }, h('span', null, '+')) : null;
-    if (L) L.el.append(draft);
+    if (L) { L.el.style.setProperty('--pin-k', scaleOf(L)); L.el.append(draft); }
     look = look || Promise.resolve(null);
     const forAgent = open && channel === 'agent'; // the Agent panel makes tasks, the Comments panel never does
     let info = null;

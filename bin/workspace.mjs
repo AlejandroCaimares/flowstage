@@ -1420,6 +1420,22 @@ async function dev(args) {
         const file = await shooter.get(captureScreen, u.searchParams.get('theme') || 'light', tw, over && Object.keys(over).length ? over : undefined, u.searchParams.get('device') || undefined, !!screen.controls && u.searchParams.get('fit')==='1');
         return sendFile(res, p.endsWith('.json') ? file.replace(/\.png$/, '.json') : file);
       }
+      // Canvas thumbnails, one JSON line per screen as each is ready: { id, webp (base64), info, stale? } or { id, error }.
+      // One response for a whole page of screens, so thousands of them never queue for the browser's few connections.
+      if (req.method === 'POST' && p === '/__fs/thumbs') {
+        if (!shooter) return json(503, { error: `No ${BROWSER_NAMES} found for canvas pictures. Run flowstage setup-browser or set CHROME_PATH.` });
+        let body;
+        try { body = JSON.parse(await readBody(req, 1024 * 1024)); } catch { return json(400, { error: 'Expected JSON.' }); }
+        const byId = new Map(((await readManifest(dir)).screens || []).map((screen) => [screen.id, screen]));
+        const wanted = [...new Set(Array.isArray(body?.screens) ? body.screens : [])].map((id) => byId.get(id)).filter(Boolean);
+        const gone = new AbortController();
+        res.on('close', () => gone.abort());
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
+        const tweaks = body.tweaks && typeof body.tweaks === 'object' ? body.tweaks : {};
+        await shooter.thumbs(wanted, typeof body.theme === 'string' ? body.theme : 'light', tweaks,
+          (id, thumb) => { if (!gone.signal.aborted) res.write(JSON.stringify({ id, ...thumb }) + '\n'); }, gone.signal);
+        return res.end();
+      }
       if (req.method === 'POST' && p === '/__fs/shots/clear') {
         if (shooter) await shooter.clear();
         broadcast('shots');
@@ -1523,7 +1539,9 @@ async function dev(args) {
   if (!isolated) { syncNow(); setInterval(syncNow, 120000).unref(); }
   const chromePath = findChrome();
   if (chromePath) {
-    shooter = createShooter({ chrome: chromePath, hostUrl: () => hostUrl, cacheDir: captureCache || path.join(assetsDir, 'shots'), concurrency: manifest.canvas?.concurrency || 3 });
+    shooter = createShooter({ chrome: chromePath, hostUrl: () => hostUrl, cacheDir: captureCache || path.join(assetsDir, 'shots'), concurrency: manifest.canvas?.concurrency || 3,
+      heavy: () => !!manifest.app?.waitForPaint,
+      manifestStamp: () => { try { return fs.statSync(path.join(dir, MANIFEST)).mtimeMs; } catch { return 0; } } });
     process.on('exit', () => shooter.stop()); // stop() below exits after killing the app
   }
   // The card picture on the projects home: one screen in its device (flowstage.json "cover", else the canvas's first),
@@ -2168,7 +2186,7 @@ async function takePictures(out, em, opts = {}) {
   const server = staticServer(out);
   const port = await listen(server, Number(opts.shotPort ?? 0));
   const tmp = await fsp.mkdtemp(path.join(os.tmpdir(), 'flowstage-export-'));
-  const shooter = createShooter({ chrome, hostUrl: () => `http://localhost:${port}`, cacheDir: tmp, concurrency: em.canvas?.concurrency || 3 });
+  const shooter = createShooter({ chrome, hostUrl: () => `http://localhost:${port}`, cacheDir: tmp, concurrency: em.canvas?.concurrency || 3, heavy: () => !!em.app?.waitForPaint });
   const themes = em.themes && em.themes.length ? em.themes : ['light'];
   const tw = tweakDefaults(em);
   const dest = path.join(out, '__fs', 'shots');
@@ -2180,6 +2198,8 @@ async function takePictures(out, em, opts = {}) {
     jobs.push(shooter.get(sc, theme, tw).then(async (file) => {
       await fsp.copyFile(file, path.join(dest, shotName(sc.id, theme) + '.png'));
       await fsp.copyFile(file.replace(/\.png$/, '.json'), path.join(dest, shotName(sc.id, theme) + '.json'));
+      // The small one the Canvas shows when zoomed out. Without it the Canvas uses the full picture.
+      await shooter.thumb(sc, theme, tw).then((small) => fsp.copyFile(small, path.join(dest, shotName(sc.id, theme) + '.webp'))).catch(() => {});
       done++;
       if (process.stdout.isTTY) process.stdout.write(c.dim(`\r  pictures ${done}/${total}`));
     }, (e) => { failed++; console.log(`\n${c.yellow('  warn ')}${sc.id} (${theme}): ${e.message}`); }));

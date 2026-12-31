@@ -177,7 +177,9 @@ Open `#/compare?screens=menu,menu@2` with two to four screen IDs. The first is t
 
 Each section starts as a row. Screens not listed go into a last "Other" row. On the first layout edit, Flowstage saves the current arrangement to `flowstage.board.json` next to the manifest. See [Editable Canvas layout](#editable-canvas-layout). `frozen` (default true) turns off CSS transitions and animations in canvas frames.
 
-At 35% zoom or higher, Canvas loads screens within the viewport plus half a viewport of margin on each side, up to 12. Cards nearest the viewport centre get priority. Away from that area or at smaller zooms, cards show a cached picture or a placeholder inside the device outline. When a card goes live, its picture fades out once the app is ready. With reduced motion, the swap is immediate. Design mode can keep a selected card live at any zoom, within the same cap.
+At 35% zoom or higher, Canvas loads screens within the viewport plus half a viewport of margin on each side, up to 12. Cards nearest the viewport centre get priority. Away from that area or at smaller zooms, cards show a cached picture. Every card on the page gets a small one, on-screen cards first; a card drawn larger than its small picture gets a full one. After an edit, the old picture stays until the new one is ready. Without Chrome there are no pictures, so up to 12 cards run live at any zoom. Live screens start once panning or zooming stops. When a card goes live, its picture fades out once the app is ready. With reduced motion, the swap is immediate. Design mode can keep a selected card live at any zoom, within the same cap.
+
+Cards that are off screen or too small to read are drawn together on one GPU canvas (WebGL 2), so panning and zooming stay smooth with thousands of screens. They still take clicks, drags and comment pins, and become ordinary cards when you zoom in. While you zoom out, live screens show their picture until you stop, except one you are designing. A browser without WebGL 2 shows ordinary cards throughout.
 
 Flowstage takes pictures in a headless Chromium browser and stores them in `.flowstage/shots/`. The current page fills its picture cache in the background, starting with the cards nearest the viewport. Set `CHROME_PATH` to choose a browser. App changes under `app.serve` or `app.watch` invalidate the cache. `settle` (ms, default 800) gives late fonts and other content time to load before capture. `concurrency` (default 3) limits parallel captures. For canvas renderers, set `app.waitForPaint` and call `Flowstage.painted()` when the first content is drawn. Add `.flowstage/` to `.gitignore`.
 
@@ -363,6 +365,7 @@ Flowstage.target('accept', () => element | { x, y, w, h })
 Flowstage.state('Waiting for order')       // shown above the device
 Flowstage.statusBar('light')        // white status bar ink over a dark header; null follows the theme
 Flowstage.painted()                 // first real frame is drawn (canvas renderers; see app.waitForPaint)
+Flowstage.painted({ settled: true }) // drawn, with fonts and pictures loaded: canvas pictures skip the canvas.settle wait
 ```
 
 CSS hooks on `<html>`: `data-fs` (inside Flowstage), `data-fs-theme`, `data-fs-device`, `data-fs-kind`, `--fs-safe-top`, `--fs-safe-bottom`.

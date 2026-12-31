@@ -274,6 +274,7 @@ export function createDesign(ctx) {
   function paintBadge(L) {
     const n = L.applied || 0;
     L.badge.hidden = !n;
+    if (!n) return;
     L.badge.style.setProperty('--k', Math.min(1.25, scaleOf(L))); // zoomed far out (Canvas), it shrinks with the screen
     L.badge.innerHTML = `${I.design}<span>${n} design ${n === 1 ? 'change' : 'changes'} · preview, not in code</span>`;
   }

@@ -809,7 +809,8 @@ async function boot() {
   onRoute();
   if (ctx.prefs.tweaksOpen) setTweaksOpen(true);
 
-  if (!ctx.static) listen();
+  // The capture page loads what it is told to; live reload would only pull a picture out from under the camera.
+  if (!ctx.static && route().name !== 'capture') listen();
   ctx.palette = createPalette(ctx, { setTool, setPresent, canPresent: () => PRESENTABLE.includes(current?.name), hasTweaks });
   window.addEventListener('keydown', (e) => {
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;

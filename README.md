@@ -241,7 +241,7 @@ Press `D`. **Layers** opens on the left (the selected screen's layer tree, like 
 - **Send to agent to code**: one task (a comment) with every change: the layer, its selector, the component and source file where the framework exposes them, and each property's old and new value (`var(--token)` when it's a token). Add a note for the agent if you like. The agent codes it in the app's own stack (`flowstage tasks` shows the changes). When it says it's done, the preview turns off for those changes so you see the real code; **Looks good** clears them, a reply sends them back and turns the preview on again.
 - It needs the bridge and a DOM. Apps drawn on a canvas (Compose/wasm, Flutter web) have no layers to select. Picture-mode canvas screens and published copies can't be designed on.
 
-The Canvas keeps up to 12 nearby screens live at 35% zoom or higher. The other cards show cached pictures as they become available. Use **Design** to wake a selected card at any zoom, or open a screen’s tree in **Layers** to zoom to it and read the app’s layers.
+The Canvas shows every screen at any zoom. Up to 12 nearby screens run live at 35% zoom or higher; the other cards show a small cached picture, and a full one when they are drawn large. Use **Design** to wake a selected card at any zoom, or open a screen’s tree in **Layers** to zoom to it and read the app’s layers.
 
 ## Keys
 

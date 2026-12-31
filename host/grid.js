@@ -121,6 +121,7 @@ export function mountGrid(root, ctx, route) {
       const over = { ...cell.set }; if (grid.x.theme) delete over[grid.x.key]; if (grid.y?.theme) delete over[grid.y.key];
       const src = `__fs/shot.png?screen=${encodeURIComponent(sc.id)}&theme=${encodeURIComponent(theme)}&tweaks=${encodeURIComponent(JSON.stringify(component ? ctx.components.values(sc.id) : ctx.prefs.tweaks || {}))}&over=${encodeURIComponent(JSON.stringify(over))}`;
       box = h('div', { class: 'cv-frame cv-pic loading', style: `width:${f.outerW}px;height:${f.outerH}px` }, h('span', { class: 'cv-pic-msg' }, 'Taking a picture…'));
+      box.dataset.theme = theme;
       const img = new Image(f.outerW, f.outerH);
       img.className = 'cv-pic-img'; img.draggable = false;
       img.onload = () => { box.classList.remove('loading'); box.replaceChildren(img); };

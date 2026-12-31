@@ -1512,7 +1512,7 @@
     /** Tell the host what the app is showing (appears under the device). */
     state: function (label) { post({ event: 'state', label: String(label) }); },
     /** The app has drawn its first real frame (canvas renderers: call it after the first frame with content). */
-    painted: function () { post({ event: 'painted' }); },
+    painted: function (options) { post({ event: 'painted', settled: !!(options && options.settled) }); },
     /** Status bar ink: 'light' (white, over a dark header), 'dark' (black), or null to follow the theme. */
     statusBar: function (tone) { post({ event: 'statusbar', tone: tone === 'light' || tone === 'dark' ? tone : null }); },
     /** Ask the host to move the flow on: {event:'advance'}; used by apps that finish async work. */

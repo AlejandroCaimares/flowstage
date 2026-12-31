@@ -263,6 +263,12 @@ code { font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; background: 
 html[data-app-theme="dark"] .cv-viewport { background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1px); }
 .cv-viewport.panning { cursor: grabbing; }
 .cv-board { position: absolute; top: 0; left: 0; transform-origin: 0 0; padding: 40px; display: flex; flex-direction: column; gap: 140px; width: max-content; }
+.cv-board.cv-moving-view { will-change: transform; }
+.cv-title.cv-quiet > *, .cv-quiet ~ .cv-notes.empty { display: none; }
+/* Cards seen from afar: the GPU canvas (canvas-gpu.js) draws their pictures, and the card is an empty box on top. */
+.cv-gpu { position: absolute; left: 0; top: 0; z-index: var(--cv-gpu-z, 0); transform-origin: 0 0; pointer-events: none; }
+.cv-resting > .fs-device { visibility: hidden; }
+.cv-far > .cv-frame > :is(.fs-device, .cv-card-picture), .cv-measuring > .cv-gpu { display: none; }
 .cv-section h2 { font-size: 40px; font-weight: 700; margin: 0 0 40px; letter-spacing: -.02em; display: flex; flex-direction: column; gap: 6px; }
 html[data-app-theme="dark"] .cv-section h2, html[data-app-theme="dark"] .cv-title { color: #f0f0f4; }
 .cv-section h2 .sub { font-size: 20px; font-weight: 400; color: var(--sub); letter-spacing: 0; max-width: 1400px; }
@@ -599,25 +605,34 @@ body.capture, body.capture #view { background: transparent; }
 .cap-wrap { position: absolute; top: 0; left: 0; }
 
 /* A Canvas card keeps its outline and overlays while its app is parked. */
-.cv-virtual:not(.cv-live) .fs-screen { background: var(--board-section); }
-.cv-virtual:not(.cv-live) .fs-screen::before {
-  content: ""; position: absolute; inset: 36% 18%; border-block: 12px solid var(--board-border);
-  border-radius: var(--radius);
+/* Until its picture or app is there: a blank screen, with a soft grey band passing over the ones in view.
+   No made-up layout: it fits any screen and nothing jumps when the picture lands. */
+.cv-virtual:not(.cv-live) .fs-screen { --glow: rgba(24,24,40,.1); background: #fff; }
+.cv-virtual:not(.cv-live) .fs-screen[data-theme="dark"] { --glow: rgba(255,255,255,.1); background: #17171b; }
+.cv-waiting .fs-screen::before, .cv-pic.loading::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(100deg, transparent 20%, var(--glow) 50%, transparent 80%);
+  transform: translateX(-100%); animation: cv-sweep 1.8s cubic-bezier(.4, 0, .3, 1) var(--sweep-at, 0s) infinite;
 }
+@keyframes cv-sweep { 70%, 100% { transform: translateX(100%); } }
+.cv-arriving .cv-card-picture { animation: cv-arrive .22s ease-out; }
+@keyframes cv-arrive { from { opacity: 0; } }
 .cv-virtual:not(.cv-live) .fs-iframe { opacity: 0; }
+.cv-parked .fs-device { display: none; }
 .cv-card-picture { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .cv-card-picture img { display: block; width: 100%; height: 100%; user-select: none; }
 .cv-live .cv-card-picture { opacity: 0; transition: opacity 140ms ease-out; }
 .cv-virtual:not(.cv-live) .ds-layer.on { pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .cv-live .cv-card-picture { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .cv-live .cv-card-picture { transition: none; } .cv-waiting .fs-screen::before, .cv-pic.loading::before, .cv-arriving .cv-card-picture { animation: none; } }
 
 /* canvas pictures ("render": "image") */
 .cv-pic { position: relative; overflow: hidden; border-radius: 14px; background: var(--bg); box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 12px 32px -12px rgba(0,0,0,.25); }
 .cv-pic-img { display: block; width: 100%; height: 100%; user-select: none; -webkit-user-drag: none; }
 .cv-pic-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--sub); font-size: 15px; }
-.cv-pic.loading { background: linear-gradient(100deg, var(--bg) 30%, var(--line) 50%, var(--bg) 70%) 0 0 / 300% 100%; animation: cv-shimmer 1.4s linear infinite; }
+.cv-pic.loading { --glow: rgba(24,24,40,.1); background: #fff; }
+.cv-pic.loading[data-theme="dark"] { --glow: rgba(255,255,255,.1); background: #17171b; }
+.cv-pic.loading .cv-pic-msg { opacity: 0; } /* for screen readers: the sweep says it */
 .cv-pic.failed .cv-pic-msg { color: var(--danger, #c4323a); }
-@keyframes cv-shimmer { to { background-position: -300% 0; } }
 
 /* ---------- comments ---------- */
 .cm-btn svg { display: block; opacity: .85; }
@@ -1616,7 +1631,7 @@ html[data-app-theme="dark"] {
 .cv-guide.x { width: 1px; }
 .cv-guide.y { height: 1px; }
 
-/* Section titles keep one size on screen at any zoom (A5; canvas.js sets --cv-z), as Figma's do. */
+/* Section titles keep one size on screen at any zoom (A5; canvas.js sets --cv-z on each), as Figma's do. */
 .cv-arranged .cv-section-label { font-size: calc(14px / var(--cv-z, 1)); padding-bottom: calc(6px / var(--cv-z, 1)); }
 .cv-arranged .cv-section-label .sub { font-size: calc(12px / var(--cv-z, 1)); }
 .cv-arranged .cv-section-label { max-width: none; }

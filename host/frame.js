@@ -119,7 +119,7 @@ export function createFrame(opts) {
       if (m.event === 'keyboard' && f.kb) { if (m.open) f.kb.show(); else f.kb.hide(); }
       if (m.event === 'keypress' && f.kb) f.kb.hit(m.key);
       if (m.event === 'statusbar') f.setStatusTone(m.tone || null);
-      if (m.event === 'painted') f.painted = true;
+      if (m.event === 'painted') { f.painted = true; f.settled = m.settled === true; }
       // A shortcut pressed while the app had the keyboard: the host handles it as its own.
       if (m.event === 'hostmove') { window.dispatchEvent(new Event('fs-hostmove')); return; }
       if (m.event === 'hostkey' && (!(m.meta || m.ctrl) || document.activeElement === iframe)) window.dispatchEvent(new KeyboardEvent('keydown', {
@@ -153,7 +153,7 @@ export function createFrame(opts) {
     f.iframe.name = 'fs:' + JSON.stringify(f.env || {});
     readyResolve(false);
     newReady();
-    f.loaded = f.painted = false;
+    f.loaded = f.painted = f.settled = false;
     f.url = url; f.href = null;
     if (f.kb) f.kb.hide();
     if (f.urlEl) f.urlEl.textContent = prettyUrl(url);
