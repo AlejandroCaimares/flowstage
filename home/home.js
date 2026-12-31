@@ -277,15 +277,49 @@ function paintWelcome() {
   </div>`;
 }
 
+// Keep unchanged nodes mounted so status updates don't reload the lazy cover images.
+function patchHome(current, next) {
+  if (current.isEqualNode(next)) return;
+  if (current.nodeName !== next.nodeName || current.dataset?.open !== next.dataset?.open) {
+    current.replaceWith(next.cloneNode(true));
+    return;
+  }
+  if (current.nodeType !== Node.ELEMENT_NODE) {
+    current.nodeValue = next.nodeValue;
+    return;
+  }
+  for (const name of current.getAttributeNames()) {
+    if (!next.hasAttribute(name)) current.removeAttribute(name);
+  }
+  for (const { name, value } of next.attributes) {
+    if (current.getAttribute(name) !== value) current.setAttribute(name, value);
+  }
+  for (const [index, child] of Array.from(next.childNodes).entries()) {
+    const existing = current.childNodes[index];
+    if (existing) patchHome(existing, child);
+    else current.append(child.cloneNode(true));
+  }
+  while (current.childNodes.length > next.childNodes.length) current.lastChild.remove();
+}
+
+let lastMarkup;
 function paint() {
+  const markup = `<div class="shell">${sidebar()}${main()}</div>`;
+  if (markup === lastMarkup) return;
+  lastMarkup = markup;
   const root = $('#root');
   const hadFocus = document.activeElement?.id === 'q';
   const caret = hadFocus ? document.activeElement.selectionStart : 0;
   const scroll = $('.body')?.scrollTop || 0, sideScroll = $('.side .tree')?.scrollTop || 0;
-  root.innerHTML = `<div class="shell">${sidebar()}${main()}</div>`;
+  const template = document.createElement('template');
+  template.innerHTML = markup;
+  if (root.firstElementChild) patchHome(root.firstElementChild, template.content.firstElementChild);
+  else root.append(template.content);
+  const search = $('#q');
+  if (search.value !== query) search.value = query;
   $('.body') && ($('.body').scrollTop = scroll);
   $('.side .tree') && ($('.side .tree').scrollTop = sideScroll);
-  if (hadFocus) { const q = $('#q'); q.focus(); q.setSelectionRange(caret, caret); }
+  if (hadFocus) { search.focus(); search.setSelectionRange(caret, caret); }
 }
 
 // ---------- dialogs ----------
