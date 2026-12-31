@@ -61,3 +61,20 @@ export async function copyText(text) {
   try { keep && keep.focus && keep.focus({ preventScroll: true }); } catch {}
   return ok;
 }
+
+/** "just now", "5m ago", "3d ago", then the date. */
+export function ago(iso) {
+  const t = Date.parse(iso);
+  if (!t) return '';
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d ago`;
+  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+/** Cmd/Ctrl+K. */
+export function paletteShortcut(e) {
+  return (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k';
+}

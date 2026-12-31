@@ -1,7 +1,7 @@
 import { openReferenceBuild, canBuildFigma } from './figma-import-ui.js';
 // Flowstage host: loads flowstage.json, owns shared state (device, theme, tweaks), routes between views.
-import { createLint } from './lint.js';
-import { h, debounce } from './util.js';
+import { h, debounce, paletteShortcut } from './util.js';
+import { optValue } from './grid-core.js';
 import { parseComponentDevice, isComponentId } from './components-core.js';
 import { componentCatalog } from './components-data.js';
 import { deviceTable } from './devices.js';
@@ -20,21 +20,22 @@ import { createMultiplayer } from './multiplayer.js';
 import { createDesign } from './design.js';
 import { createWhereUsed } from './where-used.js';
 import { createSwitcher, CHEVRON } from './switcher.js';
-import { createDeviceSheet, mountDevice, DEVICE_ICON } from './device.js';
 import { createRecorder } from './record.js';
 import { backgroundCss, backgroundTextColor, presentBackground } from './present-background-core.js';
 import { backgroundControl } from './present-background.js';
-import { createPalette, paletteShortcut } from './palette.js';
 import { createDockLayers } from './dock-layers.js';
 import { refreshPageLayouts } from './page-layout.js';
 
-// Device uses both Prototype and Flow. Other routes can load on first use.
-const views = { prototype: mountPrototype, flow: mountFlow, device: mountDevice };
+const DEVICE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="4.2" y="1.5" width="7.6" height="13" rx="1.8"/><path d="M7 12.4h2" stroke-linecap="round"/></svg>';
+
+// Prototype and Flow are where most visits start. Other routes load on first use.
+const views = { prototype: mountPrototype, flow: mountFlow };
 const loaders = {
   canvas: async () => (await import('./canvas.js')).mountCanvas,
   capture: async () => (await import('./capture.js')).mountCapture,
   grid: async () => (await import('./grid.js')).mountGrid,
   compare: async () => (await import('./compare.js')).mountCompare,
+  device: async () => (await import('./device.js')).mountDevice,
 };
 const $ = (s) => document.querySelector(s);
 
@@ -51,6 +52,19 @@ const ctx = {
 };
 
 ctx.components = componentCatalog(ctx);
+
+/** A panel whose code loads the first time it is used: `use(fn)` runs fn on it, `now` is the panel once it is here. */
+function lazy(load) {
+  let loading = null;
+  const it = {
+    now: null,
+    use: (fn) => (loading ||= load()).then((panel) => fn(it.now = panel), (error) => {
+      loading = null;
+      ctx.toast(`Could not load that. ${error.message}`, 'error');
+    }),
+  };
+  return it;
+}
 
 // ---------- URLs ----------
 function fill(s, vars) {
@@ -141,7 +155,6 @@ function defaultFor(t) {
   if (t.type === 'number' || t.type === 'range') return t.min ?? 0;
   return '';
 }
-const optValue = (o) => (o && typeof o === 'object' ? o.value : o);
 const pick = (o, keys) => Object.fromEntries(Object.entries(o).filter(([k]) => keys.includes(k)));
 ctx.savePrefs = debounce(() => localStorage.setItem(prefsKey(), JSON.stringify(ctx.prefs)), 150);
 
@@ -461,7 +474,7 @@ function renderTopbar() {
     ctx.share && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost sh-btn' + (ctx.share.isOpen() ? ' on' : ''), title: 'Share', 'aria-expanded': String(ctx.share.isOpen()), onclick: (e) => { ctx.share.toggle(e.currentTarget); renderTopbar(); },
       html: `${SHARE_ICON}<span>Share</span>` }) : null,
     // Open on device: a QR code for a phone on this Wi-Fi (this machine only; not for guests or a shared copy).
-    ctx.deviceSheet && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost dv-btn' + (ctx.deviceSheet.isOpen() ? ' on' : ''), title: 'Open on a phone or tablet', onclick: (e) => { ctx.deviceSheet.toggle(e.currentTarget); renderTopbar(); },
+    ctx.deviceSheet && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost dv-btn' + (ctx.deviceSheet.isOpen() ? ' on' : ''), title: 'Open on a phone or tablet', onclick: (e) => ctx.deviceSheet.toggle(e.currentTarget),
       html: `${DEVICE_ICON}<span>Device</span>` }) : null,
     PRESENTABLE.includes(name) ? h('button', { class: 'btn ghost pr-btn', title: 'Present full screen (P)', onclick: () => setPresent(true), html: `${PRESENT_ICON}<span>Present</span>` }) : null,
     h('button', { class: 'btn icon ghost', title: 'Reload frames (R)', onclick: () => ctx.view?.reload?.(), html: '&#8635;' }),
@@ -752,8 +765,17 @@ async function boot() {
   ctx.revealTweak = (c) => { if (!hasTweaks()) return null; setTweaksOpen(true); renderToolbar(); return tweaks.rowFor(c); };
   ctx.comments = createComments(ctx);
   if (!ctx.static) {
-    ctx.lint = createLint(ctx, renderTopbar);
-    $('#dock').append(ctx.lint.panel);
+    const lint = lazy(async () => {
+      const made = (await import('./lint.js')).createLint(ctx, renderTopbar);
+      $('#dock').append(made.panel);
+      return made;
+    });
+    ctx.lint = {
+      open: () => !!lint.now?.open(),
+      close: () => lint.now?.close(),
+      onTheme: () => lint.now?.onTheme(),
+      toggle: () => lint.use((panel) => panel.toggle()),
+    };
   }
   tweaks.rebuild(); // now it can ask the agent
   $('#comments').append(ctx.comments.panel);
@@ -790,7 +812,26 @@ async function boot() {
   ctx.design.load();
   if (!ctx.static) ctx.share = createShare(ctx);
   if (!ctx.static) ctx.switcher = createSwitcher(ctx);
-  if (!ctx.static) { ctx.deviceSheet = createDeviceSheet(ctx); ctx.deviceSheet.init(); }
+  if (!ctx.static) {
+    // The sheet loads when it is opened, or when a phone drives this window.
+    const sheet = lazy(async () => {
+      const made = (await import('./device.js')).createDeviceSheet(ctx);
+      await made.init();
+      return made;
+    });
+    let mirror = null;
+    ctx.deviceSheet = {
+      isOpen: () => !!sheet.now?.isOpen(),
+      toggle: (btn) => sheet.use((s) => { s.toggle(btn); renderTopbar(); }),
+      onPresence: () => sheet.now?.onPresence(),
+      onMirror(m) {
+        mirror = m;
+        if (sheet.now) sheet.now.onMirror(m);
+        else if (m.drive === 'phone') sheet.use((s) => s.onMirror(mirror));
+      },
+    };
+    fetch('__fs/mirror', { cache: 'no-store' }).then((r) => r.json()).then((m) => { if (!mirror) ctx.deviceSheet.onMirror(m); }).catch(() => {});
+  }
   // Multiplayer needs the dev server, or a published link with a live room; the capture page (canvas pictures) never joins.
   if (ctx.static && ctx.liveRoom && route().name !== 'capture') {
     ctx.room = connectRoom({
@@ -814,7 +855,11 @@ async function boot() {
 
   // The capture page loads what it is told to; live reload would only pull a picture out from under the camera.
   if (!ctx.static && route().name !== 'capture') listen();
-  ctx.palette = createPalette(ctx, { setTool, setPresent, canPresent: () => PRESENTABLE.includes(current?.name), hasTweaks });
+  const palette = lazy(async () => (await import('./palette.js')).createPalette(ctx,
+    { setTool, setPresent, canPresent: () => PRESENTABLE.includes(current?.name), hasTweaks }));
+  ctx.palette = { open: () => palette.use((p) => { if (!ctx.present) p.open(); }), close: () => palette.now?.close() };
+  // Fetched once the page is idle, so the first Cmd+K opens at once and what is typed next lands in it.
+  if (route().name !== 'capture') (window.requestIdleCallback || setTimeout)(() => palette.use(() => {}));
   window.addEventListener('keydown', (e) => {
     if (/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return;
     // A comment popover is open: letters are for it, not shortcuts (C would close it, R reload the app).

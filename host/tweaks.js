@@ -3,10 +3,10 @@
 // task on the comments pipeline, like "Send to agent", and shows here greyed until its tweak lands in flowstage.json.
 import { h } from './util.js';
 import { menu } from './menu.js';
+import { optValue } from './grid-core.js';
 import { newId, placeOf, hashOf } from './comments-core.js';
 import { TYPE_HINTS, suggestKey, tweakTaskText, pendingTweaks } from './tweak-requests.js';
 
-const optValue = (o) => (o && typeof o === 'object' ? o.value : o);
 const optLabel = (o) => (o && typeof o === 'object' ? o.label ?? String(o.value) : String(o));
 const SPARK = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l1.5 4.1 4.1 1.5-4.1 1.5L8 12.7 6.5 8.6 2.4 7.1l4.1-1.5zM12.8 10.6l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>';
 const STATUS = { sent: 'Waiting for agent', open: 'Not sent', working: 'Agent is adding it', question: 'Agent has a question', done: 'Done · review' };

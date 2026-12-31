@@ -1,5 +1,5 @@
 // A device frame around a live iframe of the app, with RPC to the bridge and a finger overlay.
-import { h } from './util.js';
+import { h, sleep } from './util.js';
 import { statusBar, cutout, navBar, deviceBody, keyboard } from './chrome.js';
 
 let seq = 0;
@@ -260,7 +260,6 @@ function syncHostTyping() {
 document.addEventListener('focusin', syncHostTyping);
 document.addEventListener('focusout', () => setTimeout(syncHostTyping, 0));
 
-export function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 function prettyUrl(u) {
   try { const x = new URL(u, location.href); return (x.host + x.pathname + x.search + x.hash).replace(/^localhost:\d+\/app\//, 'app/'); }

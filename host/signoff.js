@@ -2,7 +2,7 @@
 // The records are comments (see signoff-core.js), so they save, sync and come back exactly like comments do,
 // and anyone who can comment here can sign off: on the dev server, as a guest on --host, on a published link,
 // and in a shared copy (kept in the browser and sent back with "Download my comments").
-import { h } from './util.js';
+import { ago, h } from './util.js';
 import { newId } from './comments-core.js';
 import { SIGNOFF_LABEL, SIGNOFF_ORDER, entryOf, signoffComment, signoffOf, countBy } from './signoff-core.js';
 
@@ -197,15 +197,4 @@ export function createSignoff(ctx) {
     /** A view was mounted again: the menu goes with its pill. */
     reset() { close(); },
   };
-}
-
-function ago(iso) {
-  const t = Date.parse(iso);
-  if (!t) return '';
-  const s = Math.max(0, (Date.now() - t) / 1000);
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d ago`;
-  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }

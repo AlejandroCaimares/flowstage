@@ -33,7 +33,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     if (launching) return launching;
     if (launchFailure && Date.now() < launchFailure.retryAt) throw launchFailure.error;
     launching = (async () => {
-      const b = await launchChrome(chrome, { prefix: 'flowstage-shots-', basePort: 9800, args: GPU });
+      const b = await launchChrome(chrome, { prefix: 'flowstage-shots-', args: GPU });
       b.proc.on('exit', () => { if (browser && browser.proc === b.proc) browser = null; });
       browser = b;
       return browser;

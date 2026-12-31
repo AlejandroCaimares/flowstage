@@ -4,7 +4,6 @@
 // Pure: no file access. Token files stay canonical; DESIGN.md is generated from them and read back on Import.
 
 export const GROUPS = { colors: 'color', typography: 'typography', rounded: 'rounded', spacing: 'spacing' };
-const GROUP_OF_PREFIX = Object.fromEntries(Object.entries(GROUPS).map(([g, p]) => [p, g]));
 
 // ---------- a YAML subset: nested maps of scalars (what the token groups use) ----------
 function scalar(raw) {
@@ -182,5 +181,3 @@ export function diffDesignMd(parsed, current) {
   }
   return { added, changed, unchanged, empty: !added.length && !changed.length };
 }
-
-export const designMdPrefix = (path) => GROUP_OF_PREFIX[path.split('.')[0]] || null;

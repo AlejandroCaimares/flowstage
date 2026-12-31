@@ -1,8 +1,7 @@
 // Two-way sync between Flowstage and Figma / Storybook: which MCP the agent can use, and the task that
 // carries the owner's chosen direction for each discrepancy. Pure: no fs, no DOM. bin/mcp.mjs feeds it.
-import { displayValue } from './tokens-core.js';
+import { displayValue, isObj } from './tokens-core.js';
 
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // ---------- MCP detection ----------
 

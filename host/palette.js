@@ -1,4 +1,4 @@
-import { h } from './util.js';
+import { h, paletteShortcut } from './util.js';
 import { closeMenu } from './menu.js';
 import { restoreFrameFocus } from './frame.js';
 import { canvasPageHash } from './pages-core.js';
@@ -243,6 +243,7 @@ export function createPalette(ctx, tools) {
   }
 
   function open() {
+    if (isOpen()) return;
     previousFocus = document.activeElement;
     closeMenu();
     items = paletteProviders.flatMap((provider) => provider(ctx, tools));
@@ -281,6 +282,3 @@ export function createPalette(ctx, tools) {
   return { open, close };
 }
 
-export function paletteShortcut(e) {
-  return (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k';
-}

@@ -5,14 +5,13 @@
 //   REST variables JSON → figmaVariablesFiles() → buildModel();
 //   an exported DTCG file → readTokenFile() (bin/figma.mjs tags the source);
 //   the agent → figmaSyncTaskText(), which names the MCP tool and the output file.
-import { buildModel, displayValue, lengthPx, sameValue } from './tokens-core.js';
+import { buildModel, displayValue, isObj, lengthPx, sameValue } from './tokens-core.js';
 
 export const FIGMA_API = 'https://api.figma.com';
 // C3's colour tolerance: the same per-channel slack the token lint uses.
 export const FIGMA_TOLERANCE = 2;
 export const FIGMA_DEFAULT_TOKEN_FILE = 'tokens/figma.tokens.json';
 
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const list = (v) => (Array.isArray(v) ? v : []);
 const clean = (name) => String(name ?? '').trim();
 

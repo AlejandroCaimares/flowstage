@@ -10,7 +10,6 @@ import { qrSvg } from './qr.js';
 import { mountPrototype } from './prototype.js';
 import { mountFlow } from './flow.js';
 
-export const DEVICE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="4.2" y="1.5" width="7.6" height="13" rx="1.8"/><path d="M7 12.4h2" stroke-linecap="round"/></svg>';
 const MIRRORED = { prototype: mountPrototype, flow: mountFlow };
 
 /** A phone on #/device (its presence carries state.device). */

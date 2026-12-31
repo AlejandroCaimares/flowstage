@@ -6,11 +6,9 @@
 
 import { glassCss, isGlass } from './glass-core.js';
 
-export const TOKEN_TYPES = ['color', 'dimension', 'fontFamily', 'fontWeight', 'duration', 'cubicBezier', 'number',
-  'typography', 'shadow', 'glass', 'border', 'gradient', 'strokeStyle', 'transition'];
 export const TOKEN_FORMATS = ['auto', 'dtcg', 'tokens-studio', 'style-dictionary'];
 
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+export const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const ALIAS = /^\{([^{}]+)\}$/;
 const REFS = /\{([^{}]+)\}/g;
 

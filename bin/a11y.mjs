@@ -4,16 +4,12 @@ import path from 'node:path';
 import { A11Y_RULES, a11yTaskText, evaluateA11y, summarize } from '../host/a11y-core.js';
 import { deviceTable } from '../host/devices.js';
 import { BROWSER_NAMES } from './browsers.mjs';
-import { whereUsedUrl } from './components.mjs';
+import { cacheBust, whereUsedUrl } from './components.mjs';
 
 const SCAN_CALL = `(() => { try {
   const api = window.Flowstage;
   return api && typeof api.a11yScan === 'function' ? api.a11yScan() : { error: 'no-bridge' };
 } catch (error) { return { error: String(error && error.message || error) }; } })()`;
-
-function cacheBust(url) {
-  try { const u = new URL(url); u.searchParams.set('__fs_a11y', String(Date.now())); return u.href; } catch { return url; }
-}
 
 async function scanScreen(cdp, url, env, device) {
   const script = await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
@@ -21,7 +17,7 @@ async function scanScreen(cdp, url, env, device) {
   });
   try {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: device.w, height: device.h, deviceScaleFactor: 1, mobile: device.kind !== 'desktop' });
-    await cdp.send('Page.navigate', { url: cacheBust(url) });
+    await cdp.send('Page.navigate', { url: cacheBust(url, '__fs_a11y') });
     let scan = null;
     // Wait for the bridge, then for the page to stop changing size (fonts, data) before measuring.
     for (let attempt = 0, last = -1; attempt < 30; attempt++) {

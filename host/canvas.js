@@ -8,17 +8,13 @@ import { componentSet } from './component-set.js';
 import { buildScreens, componentShelf, configure, paintInstance, generate, scan, patternDialog, health, manageLibraries } from './component-studio.js';
 import { openLibraryConnect } from './connect-view.js';
 import { captureCanvas, downloadBoardImage } from './export-image.js';
-import { createCodeView } from './code-view.js';
-import { createComponentsView } from './components-view.js';
 import { editGuide } from './doc-embeds.js';
-import { createDocsView } from './docs-view.js';
 import { canvasFrames } from './canvas-frames.js';
 import { createPages } from './pages.js';
 import { paintVariationCard, variationMenu } from './variations.js';
 import { a11yItems } from './a11y.js';
 import { addPage, canvasPageHash } from './pages-core.js';
 import { zoomControls } from './zoom-controls.js';
-import { createTokensView } from './tokens-view.js';
 // Canvas: screen cards on a pan/zoom board, notes under each, arrows from touch points.
 import { h, md, esc, debounce, waitFor } from './util.js';
 import { createFrame } from './frame.js';
@@ -49,6 +45,15 @@ const CTX_ICONS = {
   back: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><rect x="6.5" y="6.5" width="7" height="7" rx="1"/><path d="M9.5 2.5h-7v7"/></svg>',
   tidy: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><path d="M2.5 4.5h11M2.5 8h7M2.5 11.5h9"/></svg>',
 };
+
+// Full pages load the first time one is opened: most visits only see the board.
+const PAGE_VIEWS = {
+  tokens: async () => (await import('./tokens-view.js')).createTokensView,
+  components: async () => (await import('./components-view.js')).createComponentsView,
+  docs: async () => (await import('./docs-view.js')).createDocsView,
+  code: async () => (await import('./code-view.js')).createCodeView,
+};
+const pageViews = {}; // the ones that are here
 
 export function mountCanvas(root, ctx, route) {
   const m = ctx.manifest;
@@ -1333,14 +1338,36 @@ export function mountCanvas(root, ctx, route) {
       count, designCount));
 
   // ---------- a Tokens page (Phase C) shows the design tokens instead of a board ----------
+  let unmounted = false;
+  const waiting = {}; // the params each page still loading was last opened with
+  /** The function that makes a full page's view, or null while it loads; `paint` runs again once it is here. */
+  function pageMaker(kind, paint, params) {
+    if (pageViews[kind]) return pageViews[kind];
+    const loading = kind in waiting;
+    waiting[kind] = params || waiting[kind];
+    if (!loading) PAGE_VIEWS[kind]().then((make) => {
+      pageViews[kind] = make;
+      if (unmounted) return;
+      paint(waiting[kind]);
+      paintBoardBar();
+      layers.paint();
+      props.update();
+      ctx.renderTopbar();
+    }).catch((error) => { if (!unmounted) ctx.toast(`Could not load this page. ${error.message}`, 'error'); })
+      .finally(() => { delete waiting[kind]; });
+    return null;
+  }
+  let codeView = null; // drawn over the page it was opened from, so the others go in below it, whichever loads first
   let componentsView = null;
   const isComponents = () => pageOf(model())?.kind === 'components';
   function paintComponentsPage(params) {
     root.classList.toggle('cv-components-page', isComponents());
     if (!isComponents()) { componentsView?.close(); return; }
     if (!componentsView) {
-      componentsView = createComponentsView(ctx, { pageId: () => pageId, refreshProps: () => props.update() });
-      root.append(componentsView.el);
+      const make = pageMaker('components', paintComponentsPage, params);
+      if (!make) return;
+      componentsView = make(ctx, { pageId: () => pageId, refreshProps: () => props.update() });
+      root.insertBefore(componentsView.el, codeView?.el || null);
     }
     componentsView.open(params);
   }
@@ -1352,13 +1379,14 @@ export function mountCanvas(root, ctx, route) {
   const isCode = () => canvasParams.has('code') || pageOf(model())?.kind === 'code';
   // Full pages hide drawing tools. Components supply their own Properties controls.
   const isFullPage = () => isComponents() || isDocs() || isTokensPage() || isCode();
-  let codeView;
   function paintCodePage() {
     root.classList.toggle('cv-code-page', isCode());
     side.classList.toggle('cp-pages-only', isCode());
     if (!isCode()) { codeView?.close(); return; }
     if (!codeView) {
-      codeView = createCodeView(ctx);
+      const make = pageMaker('code', paintCodePage);
+      if (!make) return;
+      codeView = make(ctx);
       root.append(codeView.el);
     }
     void codeView.open(canvasParams);
@@ -1367,8 +1395,10 @@ export function mountCanvas(root, ctx, route) {
     root.classList.toggle('cv-docs-page', isDocs());
     if (!isDocs()) { docsView?.close(); return; }
     if (!docsView) {
-      docsView = createDocsView(ctx, { pageId: () => pageId });
-      root.append(docsView.el);
+      const make = pageMaker('docs', paintDocsPage, params);
+      if (!make) return;
+      docsView = make(ctx, { pageId: () => pageId });
+      root.insertBefore(docsView.el, codeView?.el || null);
     }
     docsView.open(params);
   }
@@ -1379,7 +1409,9 @@ export function mountCanvas(root, ctx, route) {
     root.classList.toggle('cv-tokens-page', isTokens);
     if (!isTokens) return;
     if (!tokensView) {
-      tokensView = createTokensView(ctx, {
+      const make = pageMaker('tokens', paintTokensPage, params);
+      if (!make) return;
+      tokensView = make(ctx, {
         screens: () => screens,
         pageId: () => pageId,
         device: (id) => ctx.device(id),
@@ -1388,7 +1420,7 @@ export function mountCanvas(root, ctx, route) {
           ctx.go(canvasPageHash(page?.id || 'main', { focus: id }));
         },
       });
-      root.append(tokensView.el);
+      root.insertBefore(tokensView.el, codeView?.el || null);
     }
     tokensView.open(params);
   }
@@ -1517,6 +1549,7 @@ export function mountCanvas(root, ctx, route) {
       layers.refreshScreen(id);
     },
     unmount() {
+      unmounted = true;
       responsiveDialog?.close();
       if (captureMode) { delete window.__fsImageExport; document.documentElement.classList.remove('fs-image-export'); }
       clearTimeout(branchTimer);
@@ -1537,10 +1570,10 @@ export function mountCanvas(root, ctx, route) {
       resolveArrows.cancel();
       for (const list of pool.values()) for (const c of list) c.frame.destroy();
     },
-    reload: () => isComponents() ? componentsView.reload() : isDocs() ? docsView.reload() : reloadAll(),
+    reload: () => isComponents() ? componentsView?.reload() : isDocs() ? docsView?.reload() : reloadAll(),
     onTheme() {
-      if (isComponents()) return componentsView.onTheme();
-      if (isDocs()) return docsView.reload();
+      if (isComponents()) return componentsView?.onTheme();
+      if (isDocs()) return docsView?.reload();
       reloadAll();
     },
     onShots: reloadAll,
@@ -1595,7 +1628,7 @@ export function mountCanvas(root, ctx, route) {
     setAnnotationTool: (tool) => editor.setPlacement(isFullPage() ? null : tool),
     setSectionTool: (on) => editor.setDrawing(!isFullPage() && on),
     onToolChange() {
-      if (isComponents()) componentsView.onToolChange();
+      if (isComponents()) componentsView?.onToolChange();
       if (!ctx.design?.isOpen()) designCard = null;
       editor.paintOverlay();
       side.classList.toggle('gone', !layersOpen());

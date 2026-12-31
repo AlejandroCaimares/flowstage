@@ -300,8 +300,8 @@ const TREE_CALL = `(() => { try {
   return api && typeof api.componentTree === 'function' ? api.componentTree() : null;
 } catch (error) { return { error: String(error && error.message || error) }; } })()`;
 
-function cacheBust(url) {
-  try { const u = new URL(url); u.searchParams.set('__fs_where', String(Date.now())); return u.href; } catch { return url; }
+export function cacheBust(url, key = '__fs_where') {
+  try { const u = new URL(url); u.searchParams.set(key, String(Date.now())); return u.href; } catch { return url; }
 }
 
 async function readScreen(cdp, url, env, device) {

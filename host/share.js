@@ -1,5 +1,4 @@
 import { welcomeFigma } from './figma-import-ui.js';
-import { openFigma, watchCloud } from './figma-exchange.js';
 // Share: export a shared copy from the host (the same as `flowstage export`), download it as a zip, preview it.
 import { h, copyText } from './util.js';
 import { menu as dropdown, closeMenu } from './menu.js';
@@ -9,8 +8,12 @@ export const SHARE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill=
 
 const size = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
 
+// The Figma exchange is large and only some projects use it: loaded when it is opened, or when this project is linked to a file.
+const figma = () => import('./figma-exchange.js');
+const openFigma = (ctx, fromHome) => figma().then((m) => m.openFigma(ctx, fromHome), (error) => ctx.toast(`Could not load that. ${error.message}`, 'error'));
+
 export function createShare(ctx) {
-  watchCloud(ctx);
+  if (ctx.manifest.figma?.file) figma().then((m) => m.watchCloud(ctx)).catch(() => {});
   const url=new URL(location.href);
   if (url.searchParams.get('figma')==='created') {
     url.searchParams.delete('figma');

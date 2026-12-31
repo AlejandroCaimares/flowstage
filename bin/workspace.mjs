@@ -43,7 +43,7 @@ import { designMdFile, designMdStatus, exportDesignMd, importDesignMd } from './
 import { shotName } from '../host/canvas-pictures.js';
 import { LIVE_FRAME_LIMIT } from '../host/live-frames-core.js';
 import { launchChrome, firstPage, connect, sleep } from './cdp.mjs';
-import { videoCmd, startServer } from './video-cmd.mjs';
+import { dirSize, mb, videoCmd, startServer } from './video-cmd.mjs';
 import { exportImageCmd, renderBoardImage, boardImageName } from './export-image.mjs';
 import { exportImageOptions } from '../host/export-image-core.js';
 import { installKitAssets, installStarterKit, loadStarterKit } from './starter-kit.mjs';
@@ -94,6 +94,16 @@ async function sendFile(res, file, { inject = false, noCache = true, sandbox = f
   const isAsset = file.split(path.sep).includes(BOARD_ASSETS);
   let body = await fsp.readFile(file);
   if (inject && ext === '.html') body = Buffer.from(injectBridge(body.toString('utf8')));
+  // Flowstage's own files: the browser keeps them and asks each time if they changed, so a reload sends nothing twice.
+  // "private" keeps a tunnel's cache from storing what needs the access code.
+  if (hostAsset) {
+    const etag = `W/"${crypto.createHash('sha1').update(body).digest('base64url')}"`;
+    res.setHeader('ETag', etag);
+    if (String(res.req.headers['if-none-match'] || '').split(/\s*,\s*/).includes(etag)) {
+      res.writeHead(304, { 'Cache-Control': 'private, no-cache', 'Access-Control-Allow-Origin': '*', Vary: 'Accept-Encoding' });
+      return res.end();
+    }
+  }
   // Only compress Flowstage's own scripts and styles. Leave app and project files untouched.
   if (hostAsset && body.length >= 1024 && (ext === '.js' || ext === '.css')) {
     res.setHeader('Vary', 'Accept-Encoding');
@@ -110,7 +120,7 @@ async function sendFile(res, file, { inject = false, noCache = true, sandbox = f
   if (media) { res.setHeader('Accept-Ranges', 'bytes'); res.setHeader('Content-Length', body.length); }
   res.writeHead(range ? 206 : 200, {
     'Content-Type': MIME[ext] || 'application/octet-stream',
-    'Cache-Control': noCache ? 'no-store' : 'max-age=60',
+    'Cache-Control': hostAsset ? 'private, no-cache' : noCache ? 'no-store' : 'max-age=60',
     'Access-Control-Allow-Origin': '*',
     ...(sandbox ? { 'Content-Security-Policy': 'sandbox allow-scripts allow-forms', 'X-Content-Type-Options': 'nosniff' } : {}),
     ...(isAsset ? { 'X-Content-Type-Options': 'nosniff' } : {}),
@@ -1983,16 +1993,6 @@ async function copyTree(from, to, html, appRoot, folder = '', inherited = []) {
   }
   return n;
 }
-
-async function dirSize(d) {
-  let total = 0;
-  for (const e of await fsp.readdir(d, { withFileTypes: true })) {
-    const p = path.join(d, e.name);
-    total += e.isDirectory() ? await dirSize(p) : (await fsp.stat(p)).size;
-  }
-  return total;
-}
-const mb = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
 
 /** A static file server (flowstage serve, and the pictures an export takes). Unknown paths fall back to the nearest index.html. */
 function staticServer(root) {

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID, createHash } from 'node:crypto';
+import { sleep } from './cdp.mjs';
 import { HOME_PORT, addProject, homeDir, readList } from './projects.mjs';
 import {
   FIGMA_API, FIGMA_DEFAULT_TOKEN_FILE, checkFigmaConfig, codeConnectLinks, decorateStories, figmaDriftTaskText,
@@ -15,7 +16,6 @@ import { loadTokenFiles, globRe } from './tokens.mjs';
 import { newId } from '../host/comments-core.js';
 
 const SKIP = new Set(['node_modules', '.git', '.flowstage', 'dist', 'build', '.next', 'coverage', 'storybook-static', 'flowstage-export', 'flowstage-assets']);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // ---------- credentials ----------

@@ -1,7 +1,7 @@
 // Comments in the host: pins on screens (Canvas, Prototype, Flow), threads, and the Comments panel.
 // Storage: the dev server writes comments.json next to flowstage.json; a shared (exported) copy shows the
 // comments it was exported with and keeps the viewer's own in the browser, to download and send back.
-import { h } from './util.js';
+import { ago, h } from './util.js';
 import { applyOps, emptyStore, hashOf, isSent, mentionOf, newId, opsFile, placeOf, readStore, scopeKey, TASK_LABEL } from './comments-core.js';
 import { isSignoff } from './signoff-core.js';
 
@@ -688,14 +688,4 @@ export function createComments(ctx) {
 /** Enter sends, Shift+Enter is a new line (and Enter while an IME is composing a character is the IME's). */
 const sendKey = (e) => e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229;
 
-function ago(iso) {
-  const t = Date.parse(iso);
-  if (!t) return '';
-  const s = Math.max(0, (Date.now() - t) / 1000);
-  if (s < 60) return 'just now';
-  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
-  if (s < 86400 * 7) return `${Math.floor(s / 86400)}d ago`;
-  return new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'x';

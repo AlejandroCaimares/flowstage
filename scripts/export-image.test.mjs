@@ -48,7 +48,7 @@ test('barista exports a section PNG and a page PDF in light and dark', { timeout
   const dir = path.join(tmp, 'barista');
   await fs.cp('examples/barista', dir, { recursive: true });
   const manifest = JSON.parse(await fs.readFile(path.join(dir, 'flowstage.json')));
-  for (const theme of ['light', 'dark']) {
+  await Promise.all(['light', 'dark'].map(async (theme) => {
     const png = path.join(tmp, theme + '.png');
     const pdf = path.join(tmp, theme + '.pdf');
     const exportFile = (format, out, extra) => run(process.execPath, ['bin/flowstage.mjs', 'export-image', dir,
@@ -60,7 +60,7 @@ test('barista exports a section PNG and a page PDF in light and dark', { timeout
     await exportFile('pdf', pdf, []);
     const paper = (await fs.readFile(pdf)).toString('latin1');
     assert.equal(paper.match(/\/Type\s*\/Page\b/g)?.length, manifest.canvas.sections.length);
-  }
+  }));
 });
 
 test('a large page is exported at the largest scale Chrome can capture, not refused', async () => {

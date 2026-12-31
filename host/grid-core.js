@@ -9,7 +9,7 @@
 /** Chrome keeps about 16 WebGL contexts; live frames past ~24 also get slow. More than this and the grid asks to narrow it. */
 export const MAX_CELLS = 24;
 
-const optValue = (o) => (o && typeof o === 'object' ? o.value : o);
+export const optValue = (o) => (o && typeof o === 'object' ? o.value : o);
 const optLabel = (o) => (o && typeof o === 'object' ? o.label ?? String(o.value) : String(o));
 
 /** "theme" is the host theme unless the manifest has a tweak with that key. */

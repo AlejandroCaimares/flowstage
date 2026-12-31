@@ -21,7 +21,7 @@ const MANIFEST = 'flowstage.json';
 const CARD_MS = 2000;
 const TAIL_MS = 1200;
 const stripAnsi = (s) => String(s).replace(/\x1b\[[0-9;]*m/g, '');
-const mb = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+export const mb = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
 
 /** A failed step: the recording stops and nothing is written. */
 class FlowFailed extends Error {}
@@ -210,7 +210,7 @@ async function writeOutput(rec, { flow, project, opts, out, ffmpeg, tmp }) {
   return { file: out, duration, size: (await fsp.stat(out)).size, chapters };
 }
 
-async function dirSize(d) {
+export async function dirSize(d) {
   let n = 0;
   for (const e of await fsp.readdir(d, { withFileTypes: true })) n += e.isDirectory() ? await dirSize(path.join(d, e.name)) : (await fsp.stat(path.join(d, e.name))).size;
   return n;
@@ -273,7 +273,7 @@ export async function videoCmd(args, { c, readManifest }) {
       base = server.url;
     }
     tmpRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'flowstage-video-'));
-    browser = await launchChrome(chrome, { size: opts.size, prefix: 'flowstage-video-chrome-', basePort: 9600 });
+    browser = await launchChrome(chrome, { size: opts.size, prefix: 'flowstage-video-chrome-' });
     if (flows.length > 1) {
       const version = await (await fetch(`http://127.0.0.1:${browser.port}/json/version`)).json();
       root = await connect(version.webSocketDebuggerUrl);
