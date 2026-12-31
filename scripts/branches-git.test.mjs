@@ -16,6 +16,7 @@ function scratch() {
   fs.writeFileSync(path.join(repo, 'flowstage.json'), JSON.stringify({ app: { serve: 'app' }, screens: [{ id: 'menu', path: '#/' }] }));
   fs.writeFileSync(path.join(repo, 'app', 'index.html'), '<h1>Base</h1>\n');
   g(repo, 'init', '-q', '-b', 'main');
+  g(repo, 'config', 'user.name', 't'); g(repo, 'config', 'user.email', 't@t'); // Flowstage's own git calls need them too
   g(repo, 'add', '.');
   g(repo, 'commit', '-q', '-m', 'base');
   const api = createBranches({ dir: repo, getManifest: () => JSON.parse(fs.readFileSync(path.join(repo, 'flowstage.json'), 'utf8')), home });
@@ -60,6 +61,21 @@ test('main moved on: merge makes a merge commit; a conflict leaves everything as
     assert.equal(g(repo, 'rev-parse', 'HEAD'), head);
     assert.equal(g(repo, 'status', '--porcelain'), '');
     assert.ok(fs.existsSync(b.path), 'the branch stays for a manual merge');
+  } finally { fs.rmSync(base, { recursive: true, force: true }); }
+});
+
+test('a merge git refuses for another reason is not called a conflict', async () => {
+  const { base, repo, api } = scratch();
+  try {
+    const a = await api.create('A');
+    commitIn(a.path, 'app/a.txt', 'a\n', 'a');
+    commitIn(repo, 'app/main.txt', 'm\n', 'main');
+    g(repo, 'config', 'user.name', ''); // git will not sign a merge without a name
+    const head = g(repo, 'rev-parse', 'HEAD');
+    await assert.rejects(api.merge(a.slug), (e) => e.status === 409 && !e.extra.conflict && /Git said: [\s\S]*(name|identity)/i.test(e.message));
+    assert.equal(g(repo, 'rev-parse', 'HEAD'), head);
+    assert.equal(g(repo, 'status', '--porcelain'), '');
+    assert.ok(fs.existsSync(a.path));
   } finally { fs.rmSync(base, { recursive: true, force: true }); }
 });
 

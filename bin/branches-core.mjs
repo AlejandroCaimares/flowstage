@@ -48,6 +48,7 @@ export const git = {
   diffStat: (slug) => ['diff', '--stat', `HEAD...${branchName(slug)}`],
   mergeFF: (slug) => ['merge', '--ff-only', branchName(slug)],
   merge: (slug) => ['merge', '--no-ff', '--no-edit', '-m', `Merge iteration ${branchName(slug)} (Flowstage)`, branchName(slug)],
+  conflicts: () => ['diff', '--name-only', '--diff-filter=U'],
   mergeAbort: () => ['merge', '--abort'],
   // Branches (other than this one) that already contain its tip: its commits are merged somewhere.
   containing: (slug) => ['branch', '--format=%(refname:short)', '--contains', branchName(slug)],

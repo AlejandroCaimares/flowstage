@@ -166,7 +166,10 @@ export function createBranches({ dir, getManifest, projectId, home = os.homedir(
       catch {
         try { await run(t, git.merge(slug)); how = 'merge commit'; }
         catch (e) {
+          // Git can also stop for another reason, such as having no name and email to sign the merge with.
+          const conflict = !!(await run(t, git.conflicts()).catch(() => '')).trim();
           await run(t, git.mergeAbort()).catch(() => {});
+          if (!conflict) throw fail(409, `Git could not merge, so nothing was merged and everything is as it was. Git said: ${e.message}`, { conflict: false });
           throw fail(409, `The branch conflicts with ${into}, so nothing was merged and everything is as it was. To merge by hand: git merge ${branchName(slug)}, fix the conflicts, commit. Then Drop the branch here.`, { conflict: true, detail: e.message.split('\n').slice(0, 6).join('\n') });
         }
       }

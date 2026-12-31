@@ -28,6 +28,13 @@ function project(rel, name) {
   fs.writeFileSync(path.join(dir, 'app', 'index.html'), '<!doctype html><p>hi</p>');
   return dir;
 }
+/** Run the CLI without stopping this process: a long wait would leave the connections to home stale. */
+const cli = (...args) => new Promise((resolve) => {
+  const child = spawn(process.execPath, [CLI, ...args], { env: process.env });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; }); child.stderr.on('data', (d) => { stderr += d; });
+  child.on('close', (status) => resolve({ status, stdout, stderr }));
+});
 const post = (p, body, headers = {}) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, ...headers }, body: JSON.stringify(body) });
 
 before(async () => {
@@ -174,7 +181,7 @@ test('GitLab Pages: link from the remote, CI job for the branch, an encrypted pu
   const remote = path.join(TMP, 'remote.git');
   spawnSync('git', ['init', '-q', '--bare', remote]);
   // By default the copy is encrypted with a 12-character code: the host holds no readable files.
-  const locked = spawnSync(process.execPath, [CLI, 'publish', proj, '--to', 'gitlab', '--repo', remote], { encoding: 'utf8', env: process.env });
+  const locked = await cli('publish', proj, '--to', 'gitlab', '--repo', remote);
   assert.equal(locked.status, 0, locked.stdout + locked.stderr);
   const lf = spawnSync('git', ['-C', remote, 'ls-tree', '-r', '--name-only', 'flowstage-pages'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
   assert.ok(lf.includes('.gitlab-ci.yml') && lf.includes('public/index.html') && lf.includes('public/sw.js') && lf.includes('public/__lock/manifest'));
@@ -190,11 +197,11 @@ test('GitLab Pages: link from the remote, CI job for the branch, an encrypted pu
   assert.ok(files['index.html'] && files['flowstage.json'] !== undefined || Object.keys(files).length > 5);
   assert.throws(() => unseal(deriveKey('not the code', params.salt, params.iter), manifest));
   // Your own passphrase, and the same one next time.
-  const mine = spawnSync(process.execPath, [CLI, 'publish', proj, '--to', 'gitlab', '--repo', remote, '--code', 'my own long passphrase'], { encoding: 'utf8', env: process.env });
+  const mine = await cli('publish', proj, '--to', 'gitlab', '--repo', remote, '--code', 'my own long passphrase');
   assert.equal(mine.status, 0, mine.stdout + mine.stderr);
   assert.equal(JSON.parse(fs.readFileSync(path.join(proj, '.flowstage', 'published.json'), 'utf8')).sites.gitlab.code, 'my own long passphrase');
   // --open stays an option: plain files.
-  const r = spawnSync(process.execPath, [CLI, 'publish', proj, '--to', 'gitlab', '--open', '--repo', remote], { encoding: 'utf8', env: process.env });
+  const r = await cli('publish', proj, '--to', 'gitlab', '--open', '--repo', remote);
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const files2 = spawnSync('git', ['-C', remote, 'ls-tree', '-r', '--name-only', 'flowstage-pages'], { encoding: 'utf8' }).stdout.split('\n');
   assert.ok(files2.includes('.gitlab-ci.yml'));
@@ -202,8 +209,8 @@ test('GitLab Pages: link from the remote, CI job for the branch, an encrypted pu
   assert.ok(files2.some((f) => f.startsWith('public/__fs/')), 'open copies are plain');
 
   // Unpublish: needs --yes; GitLab gets a "no longer published" page and the files go.
-  assert.match(spawnSync(process.execPath, [CLI, 'unpublish', proj, '--to', 'gitlab'], { encoding: 'utf8' }).stderr, /--yes/);
-  const down = spawnSync(process.execPath, [CLI, 'unpublish', proj, '--to', 'gitlab', '--yes'], { encoding: 'utf8' });
+  assert.match((await cli('unpublish', proj, '--to', 'gitlab')).stderr, /--yes/);
+  const down = await cli('unpublish', proj, '--to', 'gitlab', '--yes');
   assert.equal(down.status, 0, down.stdout + down.stderr);
   const gone = spawnSync('git', ['-C', remote, 'ls-tree', '-r', '--name-only', 'flowstage-pages'], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
   assert.deepEqual(gone.sort(), ['.gitlab-ci.yml', 'public/index.html', 'public/sw.js']);
