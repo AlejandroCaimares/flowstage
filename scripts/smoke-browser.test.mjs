@@ -247,7 +247,8 @@ test('Ask for a change: the box takes the toolbar’s place, and clicking a part
   const exercise = async () => {
     localStorage.setItem('flowstage:author', 'Pat');
     const until = async (what, fn) => {
-      for (let i = 0; i < 80; i++) { const x = await fn(); if (x) return x; await new Promise((r) => setTimeout(r, 100)); }
+      // A busy machine (CI) can take a while over a step; a passing run never waits this long.
+      for (const end = Date.now() + 30000; Date.now() < end;) { const x = await fn(); if (x) return x; await new Promise((r) => setTimeout(r, 100)); }
       throw new Error('never: ' + what);
     };
     const $ = (s) => document.querySelector(s), fs = (n) => $(`[data-fs="${n}"]`);
@@ -259,10 +260,11 @@ test('Ask for a change: the box takes the toolbar’s place, and clicking a part
       press('q');
       if (!$('#askbox [data-fs="chat-input"]') || $('#askbox').hidden || document.activeElement !== fs('chat-input')) return 'the ask box did not open';
       type(fs('chat-input'), 'Make this green');
-      const layer = $('.cv-card[data-id="cart"] .cm-layer.placing-agent'), b = layer.getBoundingClientRect();
-      const at = { clientX: b.left + b.width / 2, clientY: b.top + b.height * 0.9, bubbles: true };
-      await until('the part outlined', () => { layer.dispatchEvent(new PointerEvent('pointermove', at)); return $('.cm-mark.hover'); });
-      layer.dispatchEvent(new MouseEvent('click', { ...at, cancelable: true }));
+      // Aimed anew each time: the canvas may still be moving, or draw the screen again.
+      const cart = () => $('.cv-card[data-id="cart"] .cm-layer.placing-agent');
+      const send = (Kind, type, y) => { const layer = cart(), b = layer?.getBoundingClientRect(); layer?.dispatchEvent(new Kind(type, { clientX: b.left + b.width / 2, clientY: b.top + b.height * y, bubbles: true, cancelable: true })); };
+      await until('the part outlined', () => { send(PointerEvent, 'pointermove', 0.9); return $('.cm-mark.hover'); });
+      send(MouseEvent, 'click', 0.9);
       await until('the part named', () => $('.ask-part .cm-what')?.textContent.includes('“Place order” button'));
       if ($('.cm-mark.hover')) return 'two outlines';
       if (fs('ask-part-input').value !== 'Make this green') return 'what was typed did not come along';
@@ -285,14 +287,13 @@ test('Ask for a change: the box takes the toolbar’s place, and clicking a part
       await until('pictures only', () => !$('.cv-live'));
       press('e');
       if ($('#aim-hint').hidden || !$('#askbox').hidden) return 'E did not start pointing';
-      const far = await until('the far screen', () => $('.cv-card[data-id="cart"] .cm-layer.placing-agent')), fb = far.getBoundingClientRect();
-      const there = { clientX: fb.left + fb.width / 2, clientY: fb.top + fb.height * 0.92, bubbles: true };
-      await until('the far part', () => { far.dispatchEvent(new PointerEvent('pointermove', there)); return $('.cm-mark.hover span')?.textContent.includes('“Place order” button'); });
+      await until('the far screen', cart);
+      await until('the far part', () => { send(PointerEvent, 'pointermove', 0.92); return $('.cm-mark.hover span')?.textContent.includes('“Place order” button'); });
       press('ArrowUp');
       await until('a larger part', () => { const s = $('.cm-mark.hover span')?.textContent; return s && !s.includes('button'); });
       press('ArrowDown');
       await until('the button again', () => $('.cm-mark.hover span')?.textContent.includes('“Place order” button'));
-      far.dispatchEvent(new MouseEvent('click', { ...there, cancelable: true }));
+      send(MouseEvent, 'click', 0.92);
       await until('what it is about', () => $('.ask-part .cm-what')?.textContent.includes('“Place order” button'));
       type(fs('ask-part-input'), 'Rounder');
       fs('part-up').click();
@@ -304,7 +305,7 @@ test('Ask for a change: the box takes the toolbar’s place, and clicking a part
       // A points too. Empty space picks nothing, a screen's name is the whole screen, and nobody is asked for a name.
       press('a');
       await until('A points', () => document.documentElement.classList.contains('pointing') && $('#agent.open'));
-      far.dispatchEvent(new MouseEvent('click', { clientX: fb.left + fb.width / 2, clientY: fb.top + fb.height * 0.75, bubbles: true, cancelable: true }));
+      send(MouseEvent, 'click', 0.75);
       await until('nothing picked there', () => !$('.cm-pop') && $('#toasts')?.textContent.includes('Nothing there to pick'));
       $('.cv-card[data-id="cart"] .cv-title b').click();
       await until('the whole screen', () => $('.ask-part .cm-what')?.textContent === 'Whole screen');
@@ -350,7 +351,7 @@ test('Ask for a change: the box takes the toolbar’s place, and clicking a part
   };
   try {
     const r = spawnSync(process.execPath, [CLI, 'shot', url + '/#/canvas?focus=cart', '--wait', '1000', '--eval', '(' + exercise + ')()',
-      '--out', path.join(tmp, 'shot.png')], { encoding: 'utf8', timeout: 60000 });
+      '--out', path.join(tmp, 'shot.png')], { encoding: 'utf8', timeout: 120000 });
     if (/No Chrome found/.test(r.stdout + r.stderr)) return t.skip('needs Chrome');
     assert.match(r.stdout + r.stderr, /eval: "ok"/, r.stdout + r.stderr);
     const [c, whole, far] = JSON.parse(fs.readFileSync(path.join(dir, 'comments.json'), 'utf8')).comments;
