@@ -33,7 +33,7 @@ export function emptyState({ tag, title, copy, actions = [], footer = null }) {
 
 function sourceCard(action) {
   const live = !!action.onclick && !action.disabled;
-  const attrs = { class: 'tk-source' + (live ? ' actionable' : '') + (action.primary ? ' primary' : '') + (action.disabled ? ' disabled' : '') + (action.pending ? ' pending' : '') };
+  const attrs = { 'data-cm-thread': action.thread || null, class: 'tk-source' + (live ? ' actionable' : '') + (action.primary ? ' primary' : '') + (action.disabled ? ' disabled' : '') + (action.pending ? ' pending' : '') };
   if (live) { attrs.type = 'button'; attrs.onclick = action.onclick; }
   return h(live ? 'button' : 'div', attrs,
     h('span', { class: 'tk-source-ico', 'aria-hidden': 'true', html: action.icon || SOURCE_ICONS.files }),

@@ -215,7 +215,7 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
       ctx.comments.layer({
         get w(){return d.w;}, get h(){return d.h;}, get device(){return d.id;}, key: 'card:' + screen.id, shows: () => screen.id,
         resolve: (target) => f.bridge ? f.rpc('rect', { target }, 1500).then((r) => r ? { x: r.x + r.w / 2, y: r.y + r.h / 2 } : null).catch(() => null) : card.rects?.[target],
-        inspect: (x, y) => f.bridge ? f.rpc('inspect', { x, y }, 1500) : null,
+        inspect: (x, y, how) => f.bridge ? f.rpc('inspect', { x, y, ...how }, 1500) : null,
         epoch: () => `${scheduler?.epoch()}:${card.geometry ?? 0}:${f.bridge}`,
         anchor: () => anchor(screen.id),
         match: (c) => c.anchor.screen === screen.id && c.anchor.view !== 'flow',
@@ -470,6 +470,8 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
     c.context.request === 'from-screens' && c.anchor.page === pageId() && !c.resolved);
   const filesTask = () => ctx.comments?.all?.().findLast((c) => c.context?.kind === 'components' &&
     c.context.request === 'from-files' && c.anchor.page === pageId() && !c.resolved);
+  /** How a task that was sent from here stands. */
+  const standing = (c) => ({ working: 'The agent is working on it', waiting: 'Waiting its turn', question: 'The agent has a question', choose: 'Two versions to pick from', done: 'Ready to review', stuck: 'The agent got stuck', stopped: 'Stopped' }[ctx.comments.stateOf?.(c)] || 'Sent, not started yet');
   const projectScreens = () => (ctx.manifest.screens || []).filter((s) => !s.external);
   /** One task: pull reusable components out of the screens already built. */
   async function addFromScreensTask() {
@@ -535,16 +537,16 @@ export function createComponentsView(ctx, { pageId, refreshProps }) {
     const openTask = (c) => (e) => ctx.comments.openThread(c.id, e.currentTarget);
     const actions = [
       fileTask
-        ? { icon: SOURCE_ICONS.files, pending: true, label: 'Adding component files', detail: fileTask.context?.files?.join(', ') || 'Waiting for the agent.', onclick: openTask(fileTask) }
+        ? { icon: SOURCE_ICONS.files, pending: true, label: 'Adding component files', detail: fileTask.context?.files?.join(', ') || 'Waiting for the agent.', thread: fileTask.id, onclick: openTask(fileTask) }
         : { icon: SOURCE_ICONS.files, label: 'Add component files', detail: 'Pick .tsx, .ts, .js, .jsx or a Markdown brief; the agent wires it in.', onclick: addComponentFiles },
       screens.length
         ? { icon: SOURCE_ICONS.screens, primary: !fromScreens, pending: !!fromScreens,
-          label: fromScreens ? 'Waiting for the agent' : 'Make components from the screens',
-          detail: fromScreens ? 'The task is in your Comments panel.' : `Extract the repeated UI on ${screens.length} screen${screens.length === 1 ? '' : 's'} into components and a gallery.`,
-          onclick: fromScreens ? openTask(fromScreens) : addFromScreensTask }
+          label: fromScreens ? standing(fromScreens) : 'Make components from the screens',
+          detail: fromScreens ? 'Make components from the screens. Click to open the task.' : `Extract the repeated UI on ${screens.length} screen${screens.length === 1 ? '' : 's'} into components and a gallery.`,
+          thread: fromScreens?.id, onclick: fromScreens ? openTask(fromScreens) : addFromScreensTask }
         : null,
       canAsk
-        ? (task ? { icon: SOURCE_ICONS.gallery, pending: true, label: task.task?.status === 'done' ? 'Gallery task complete' : 'Waiting for the agent', detail: 'The gallery task is in your Comments panel.', onclick: openTask(task) }
+        ? (task ? { icon: SOURCE_ICONS.gallery, pending: true, label: standing(task), detail: 'Add a components gallery. Click to open the task.', thread: task.id, onclick: openTask(task) }
           : { icon: SOURCE_ICONS.gallery, label: 'Add a components gallery route', detail: 'A route where each component opens by name.', onclick: addGalleryTask })
         : null,
       { icon: SOURCE_ICONS.storybook, label: src === 'storybook' ? 'Storybook' : 'Connect Storybook', detail: src === 'storybook' ? 'No stories found in the Storybook index.' : 'Paste a Storybook URL or a build folder.', onclick: connectStorybook },

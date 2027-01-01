@@ -3,16 +3,15 @@ import { copyText, h, md } from './util.js';
 import { AGENT_LOGOS } from './agent-logos.js';
 import { beforeAfter } from './before-after.js';
 import { createTray } from './agent-tray.js';
-import { BOTH, EFFORTS, SIGN_IN, activeTasks, blocks, dictated, stepsLabel, taskSummary, textOf, timeline } from './chat-core.js';
+import { BOTH, EFFORTS, SIGN_IN, activeTasks, blocks, stepsLabel, taskSummary, textOf, timeline } from './chat-core.js';
 import { whereNow } from './tweaks.js';
+import { createVoice } from './voice.js';
 
 const SEND = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M4 7.2L8 3.2l4 4"/></svg>';
 const STOP = '<svg width="16" height="16" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.6" fill="currentColor"/></svg>';
 const NEW = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8.5v3a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/><path d="M7 9l.5-2 5-5L14 3.5l-5 5z"/></svg>';
-const MIC = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><rect x="6" y="1.8" width="4" height="7.4" rx="2"/><path d="M3.5 7.6a4.5 4.5 0 0 0 9 0M8 12.1v2.1"/></svg>';
 const PIN = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><circle cx="8" cy="8" r="4.6"/><path d="M8 1.4v3.2M8 11.4v3.2M1.4 8h3.2M11.4 8h3.2" stroke-linecap="round"/></svg>';
 const SPOT = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5V3h2.5M10.500 3H13v2.500M13 10.500V13h-2.500M5.500 13H3v-2.500"/></svg>';
-const Speech = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
 const DOWN = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5l4 4 4-4"/></svg>';
 const CHECK = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>';
 const STATUS = { ready: 'Connected', signin: 'Sign in needed', unknown: 'Installed', checking: 'Checking…', missing: 'Not installed' };
@@ -33,6 +32,8 @@ export function createChat(ctx, root) {
     try {
       const r = await fetch('__fs/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const o = await r.json();
+      // This page is newer than the program that serves it.
+      if (o.error === 'Unknown chat action.') throw new Error('Flowstage was updated while this project was running. Stop it and start it again, then reload this page.');
       if (!r.ok) throw new Error(o.error || 'The agent chat did not answer.');
       setState(o);
       return true;
@@ -57,7 +58,7 @@ export function createChat(ctx, root) {
   const input = h('textarea', { class: 'ch-input', rows: '1', 'aria-label': 'Message to the agent', 'data-fs': 'chat-input' });
   const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 180) + 'px'; };
   async function submit() {
-    stopVoice();
+    voice.stop();
     const text = input.value.trim();
     if (!text) return;
     const asked = ctx.comments.isAsking(), busy = state.running, at = where();
@@ -79,14 +80,12 @@ export function createChat(ctx, root) {
     ctx.comments.setAsking(false);
     ctx.toast(busy ? `${agentName()} does this next. Press A to follow along.` : `${agentName()} is on it. Press A to follow along.`);
   }
-  input.addEventListener('input', () => { stopVoice(); grow(); paintFoot(); });
+  input.addEventListener('input', () => { voice.stop(); grow(); paintFoot(); });
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.stopPropagation(); if (voice) stopVoice(); else if (ctx.comments.isAsking()) ctx.comments.setAsking(false); else input.blur(); return; }
+    if (e.key === 'Escape') { e.stopPropagation(); if (voice.on()) voice.stop(); else if (ctx.comments.isAsking()) ctx.comments.setAsking(false); else if (ctx.comments.isPinning('agent')) ctx.comments.setPinning(false); else input.blur(); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); submit(); }
   });
-  // ---------- voice: the browser writes what you say into the box; you send it ----------
-  let voice = null; // the recognition that is listening
-  const mic = Speech ? h('button', { type: 'button', class: 'btn icon ghost ch-mic', html: MIC, 'data-fs': 'chat-mic', onclick: () => (voice ? stopVoice() : startVoice()) }) : null;
+  const voice = createVoice(input, () => { grow(); if (state) paintFoot(); });
   /** Ask about one spot: the next click on a screen leaves a task there (its thread opens from the pin, or its card here). */
   const point = h('button', { type: 'button', class: 'btn icon ghost ch-point', html: PIN, 'data-fs': 'chat-point', onclick: () => ctx.comments.setPinning(!ctx.comments.isPinning('agent')) });
   function paintPoint() {
@@ -96,107 +95,82 @@ export function createChat(ctx, root) {
     point.setAttribute('aria-label', on ? 'Stop pointing' : 'Point at something on a screen');
     point.setAttribute('aria-pressed', String(on));
   }
-  function paintMic() {
-    if (!mic) return;
-    mic.classList.toggle('live', !!voice);
-    mic.title = voice ? 'Stop listening (Esc)' : 'Speak your message. Your browser turns it into text; some browsers use their maker’s servers for that.';
-    mic.setAttribute('aria-label', voice ? 'Stop listening' : 'Speak your message');
-    mic.setAttribute('aria-pressed', String(!!voice));
-  }
-  /** Stop, and ignore anything still on its way: the text may already be sent or edited. */
-  function stopVoice() {
-    const was = voice;
-    voice = null;
-    if (was) { try { was.abort(); } catch {} paintMic(); }
-  }
-  async function startVoice() {
-    const rec = new Speech(), lang = navigator.language || 'en-US';
-    voice = rec; paintMic();
-    const base = input.value;
-    Object.assign(rec, { lang, continuous: true, interimResults: true });
-    rec.onresult = (e) => {
-      if (voice !== rec) return;
-      input.value = dictated(base, [...e.results].map((r) => r[0].transcript));
-      grow(); paintFoot(); input.scrollTop = input.scrollHeight;
-    };
-    rec.onerror = (e) => {
-      if (voice !== rec) return;
-      const why = { 'not-allowed': 'The microphone is blocked. Allow it for this page in your browser, then try again.', 'service-not-allowed': 'This browser does not allow speech to text here.',
-        'audio-capture': 'No microphone found.', network: 'Speech to text needs the internet in this browser.', 'language-not-supported': `This browser cannot write down ${lang} speech.` }[e.error];
-      if (why) ctx.toast(why, 'error', 6000);
-    };
-    rec.onend = () => { if (voice === rec) { voice = null; paintMic(); } }; // a long silence ends it
-    // Newer Chrome can do this without sending audio anywhere, when the language is already on the computer.
-    try { if (await Speech.available?.({ langs: [lang], processLocally: true }) === 'available') rec.processLocally = true; } catch {}
-    if (voice !== rec) return;
-    try { rec.start(); } catch (e) { stopVoice(); ctx.toast(e.message, 'error'); }
-    input.focus({ preventScroll: true });
-  }
-  paintMic();
-
   // ---------- model and reasoning ----------
-  const model = h('select', { 'aria-label': 'Model', title: 'Model', 'data-fs': 'chat-model' });
-  const effort = h('select', { 'aria-label': 'Reasoning', title: 'Reasoning: more is slower and uses more of your plan', 'data-fs': 'chat-effort' });
-  for (const el of [model, effort]) el.addEventListener('change', () => post({ action: 'options', agent: state.agent, model: model.value, effort: effort.value }));
-  const who = h('div', { class: 'ch-who', role: 'group', 'aria-label': 'Which agent answers' });
-  const menu = h('div', { class: 'ch-menu', role: 'dialog', 'aria-label': 'Agent, model and reasoning', hidden: true }, who,
-    h('label', null, h('span', null, 'Model'), model), h('label', null, h('span', null, 'Reasoning'), effort));
-  const pick = h('button', { type: 'button', class: 'ch-pick', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-fs': 'chat-options', onclick: () => openMenu(menu.hidden) });
-  function openMenu(on) {
-    menu.hidden = !on;
-    pick.setAttribute('aria-expanded', String(on));
-    if (on) menu.querySelector('.on')?.focus({ preventScroll: true });
-  }
-  document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && !pick.contains(e.target)) openMenu(false); }, true);
-  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); openMenu(false); pick.focus(); } });
-  let optionsKey = '';
-  /** The one button that says who answers, and how hard it thinks. */
-  function paintPick(a) {
-    const row = (id, name, small, on, disabled) => h('button', { type: 'button', class: on ? 'on' : '', disabled, 'aria-pressed': String(on), 'data-fs': 'chat-agent-' + id,
-      onclick: async () => { if (!on) await post({ action: 'agent', agent: id }); who.querySelector('.on')?.focus(); } }, logo(id), h('span', null, h('b', null, name), small), on ? h('i', { html: CHECK }) : null);
-    who.replaceChildren(...state.agents.map((x) => row(x.id, x.name, h('small', { class: x.status }, STATUS[x.status]), !both() && x.id === a.id, !x.installed)),
-      row('both', 'Both', h('small', null, 'Each makes a version, you keep one'), both(), !state.agents.every((x) => x.installed)));
-    for (const el of [model, effort]) el.parentElement.hidden = both(); // each uses its own settings
-    if (both()) {
-      pick.replaceChildren(logo('both'), h('span', { class: 'ch-pick-name' }, 'Both'), h('i', { html: DOWN }));
-      pick.title = 'Claude and Codex each make a version, and you keep one. Change'; pick.setAttribute('aria-label', 'Both agents. Change');
-      return;
+  /** The button that says who answers, and its menu. One for each message box; they all show the same choice. */
+  const picks = [];
+  function createPick(name = 'chat') {
+    const model = h('select', { 'aria-label': 'Model', title: 'Model', 'data-fs': name + '-model' });
+    const effort = h('select', { 'aria-label': 'Reasoning', title: 'Reasoning: more is slower and uses more of your plan', 'data-fs': name + '-effort' });
+    for (const el of [model, effort]) el.addEventListener('change', () => post({ action: 'options', agent: state.agent, model: model.value, effort: effort.value }));
+    const who = h('div', { class: 'ch-who', role: 'group', 'aria-label': 'Which agent answers' });
+    const menu = h('div', { class: 'ch-menu', role: 'dialog', 'aria-label': 'Agent, model and reasoning', hidden: true }, who,
+      h('label', null, h('span', null, 'Model'), model), h('label', null, h('span', null, 'Reasoning'), effort));
+    const pick = h('button', { type: 'button', class: 'ch-pick', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-fs': name + '-options', onclick: () => openMenu(menu.hidden) });
+    function openMenu(on) {
+      menu.hidden = !on;
+      pick.setAttribute('aria-expanded', String(on));
+      if (on) menu.classList.toggle('down', pick.getBoundingClientRect().top < menu.offsetHeight + 70);
+      if (on) menu.querySelector('.on')?.focus({ preventScroll: true });
     }
-    const o = a.options, was = a.defaults || {}, id = o.model || was.model;
-    const name = a.models.find((m) => m.id === id)?.name || id || a.name, level = EFFORTS[o.effort || (!o.model && was.effort)];
-    pick.replaceChildren(...[logo(a.id), h('span', { class: 'ch-pick-name' }, name), level ? h('span', { class: 'muted' }, level) : null, a.status === 'signin' ? dot('signin') : null, h('i', { html: DOWN })].filter(Boolean));
-    pick.title = `${a.name}: ${STATUS[a.status].toLowerCase()}. Change the agent, model or reasoning`;
-    pick.setAttribute('aria-label', `${a.name}, ${name}${level ? `, ${level} reasoning` : ''}. Change`);
+    menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); openMenu(false); pick.focus(); } });
+    let optionsKey = '';
+    /** The one button that says who answers, and how hard it thinks. */
+    function paintPick(a) {
+      const row = (id, title, small, on, disabled) => h('button', { type: 'button', class: on ? 'on' : '', disabled, 'aria-pressed': String(on), 'data-fs': name + '-agent-' + id,
+        onclick: async () => { if (!on) await post({ action: 'agent', agent: id }); who.querySelector('.on')?.focus(); } }, logo(id), h('span', null, h('b', null, title), small), on ? h('i', { html: CHECK }) : null);
+      who.replaceChildren(...state.agents.map((x) => row(x.id, x.name, h('small', { class: x.status }, STATUS[x.status]), !both() && x.id === a.id, !x.installed)),
+        row('both', 'Both', h('small', null, 'Each makes a version, you keep one'), both(), !state.agents.every((x) => x.installed)));
+      for (const el of [model, effort]) el.parentElement.hidden = both(); // each uses its own settings
+      if (both()) {
+        pick.replaceChildren(logo('both'), h('span', { class: 'ch-pick-name' }, 'Both'), h('i', { html: DOWN }));
+        pick.title = 'Claude and Codex each make a version, and you keep one. Change'; pick.setAttribute('aria-label', 'Both agents. Change');
+        return;
+      }
+      const o = a.options, was = a.defaults || {};
+      const title = modelName(a), level = EFFORTS[o.effort || (!o.model && was.effort)];
+      pick.replaceChildren(...[logo(a.id), h('span', { class: 'ch-pick-name' }, title), level ? h('span', { class: 'muted' }, level) : null, a.status === 'signin' ? dot('signin') : null, h('i', { html: DOWN })].filter(Boolean));
+      pick.title = `${a.name}: ${STATUS[a.status].toLowerCase()}. Change the agent, model or reasoning`;
+      pick.setAttribute('aria-label', `${a.name}, ${title}${level ? `, ${level} reasoning` : ''}. Change`);
+    }
+    /** Only drawn again when something changed: an open menu would close. */
+    function paintOptions() {
+      if (!state.enabled) return openMenu(false);
+      const a = state.agents.find((x) => x.id === state.agent);
+      const key = JSON.stringify([a, both(), state.agents.map((x) => [x.id, x.status])]);
+      if (!a || key === optionsKey) return;
+      optionsKey = key;
+      paintPick(a);
+      const fill = (el, list, value) => { el.replaceChildren(...list.map(([id, name]) => h('option', { value: id }, name))); el.value = value || ''; };
+      const levels = a.models.find((m) => m.id === a.options.model)?.efforts || Object.keys(EFFORTS);
+      const was = a.defaults || {}, usual = a.models.find((m) => m.id === was.model)?.name || was.model;
+      fill(model, [['', usual ? `Default (${usual})` : 'Default model'], ...a.models.map((m) => [m.id, m.name])], a.options.model);
+      fill(effort, [['', EFFORTS[was.effort] && !a.options.model ? `Default (${EFFORTS[was.effort]})` : 'Default reasoning'], ...levels.map((id) => [id, EFFORTS[id]])], a.options.effort);
+    }
+    const one = { pick, menu, paint: paintOptions, open: openMenu };
+    picks.push(one);
+    return one;
   }
-  /** Only drawn again when something changed: an open menu would close. */
-  function paintOptions() {
-    if (!state.enabled) return openMenu(false);
-    const a = state.agents.find((x) => x.id === state.agent);
-    const key = JSON.stringify([a, both(), state.agents.map((x) => [x.id, x.status])]);
-    if (!a || key === optionsKey) return;
-    optionsKey = key;
-    paintPick(a);
-    const fill = (el, list, value) => { el.replaceChildren(...list.map(([id, name]) => h('option', { value: id }, name))); el.value = value || ''; };
-    const levels = a.models.find((m) => m.id === a.options.model)?.efforts || Object.keys(EFFORTS);
-    const was = a.defaults || {}, name = a.models.find((m) => m.id === was.model)?.name || was.model;
-    fill(model, [['', name ? `Default (${name})` : 'Default model'], ...a.models.map((m) => [m.id, m.name])], a.options.model);
-    fill(effort, [['', EFFORTS[was.effort] && !a.options.model ? `Default (${EFFORTS[was.effort]})` : 'Default reasoning'], ...levels.map((id) => [id, EFFORTS[id]])], a.options.effort);
-  }
+  const { pick, menu, open: openMenu } = createPick();
+  /** The boxes that were closed since are forgotten. */
+  const paintOptions = () => { for (const p of [...picks]) if (p.pick === pick || p.pick.isConnected) p.paint(); else picks.splice(picks.indexOf(p), 1); };
+  document.addEventListener('pointerdown', (e) => { for (const p of picks) if (!p.menu.hidden && !p.menu.contains(e.target) && !p.pick.contains(e.target)) p.open(false); }, true);
   /** "Opus · High", when they were chosen: in the title of an answer. */
   const ranWith = (m) => [m.model && (state.agents.find((a) => a.id === m.agent)?.models.find((x) => x.id === m.model)?.name || m.model), EFFORTS[m.effort]].filter(Boolean).join(' · ');
 
   const list = h('div', { class: 'ch-list', role: 'log', 'aria-label': 'Chat with the agent' });
   const chip = h('button', { type: 'button', class: 'ch-where', onclick: () => { includeWhere = !includeWhere; paintFoot(); } });
   const buttons = h('div', { class: 'ch-buttons' });
-  const foot = h('div', { class: 'ch-foot' }, menu, chip, input, h('div', { class: 'ch-row' }, pick, h('div', { class: 'grow' }), buttons));
+  const foot = h('div', { class: 'ch-foot' }, menu, chip, input, voice.note, h('div', { class: 'ch-row' }, pick, h('div', { class: 'grow' }), buttons));
   foot.addEventListener('pointerenter', () => paintFoot()); // the Canvas selection may have changed
   input.addEventListener('focus', () => paintFoot());
   const head = h('header');
   const team = h('div', { class: 'ch-team', role: 'group', 'aria-label': 'Agents on tasks', hidden: true });
   const bar = h('div', { class: 'ch-bar', hidden: true });
-  const panel = h('div', { class: 'cm-panel ch-panel' }, head, bar, team, list, foot);
+  const teamName = h('div', { class: 'ch-part', hidden: true }, h('b', null, 'Tasks'), ' Each has its own agent'), listName = h('div', { class: 'ch-part', hidden: true }, h('b', null, 'Chat'));
+  const panel = h('div', { class: 'cm-panel ch-panel' }, head, bar, teamName, team, listName, list, foot);
 
   // ---------- drawing ----------
+  const modelName = (a) => { const id = a.options.model || a.defaults?.model; return a.models.find((m) => m.id === id)?.name || id || a.name; };
   const logo = (id) => h('i', { class: 'ch-logo', html: AGENT_LOGOS[id] || '' });
   const dot = (status) => h('span', { class: 'ch-dot ' + status });
   /** Installed but signed out: what to run, above the message box. */
@@ -215,8 +189,8 @@ export function createChat(ctx, root) {
     h('div', { class: 'ch-row' }, h('button', { class: 'btn', onclick: async () => { if (await copyText(SIGN_IN[a.id])) ctx.toast('Copied.'); } }, 'Copy'), h('button', { class: 'btn', 'data-fs': 'chat-check', onclick: () => post({ action: 'check' }) }, 'Check again'))];
   function paintHead() {
     const a = state.agents.find((x) => x.id === state.agent);
-    const says = !state.enabled || !a ? null : state.running ? `${a.name} is working` : both() ? 'Each makes a version, you keep one' : a.status === 'ready' ? `${a.name} is connected` : `${a.name}: ${STATUS[a.status].toLowerCase()}`;
-    head.replaceChildren(h('div', { class: 'ch-title' }, h('b', null, 'Agent'), says ? h('small', null, says) : null), h('div', { class: 'grow' }), ...[
+    const says = !state.enabled || !a ? null : state.running ? `${a.name} is answering` : both() ? 'Each makes a version, you keep one' : a.status === 'ready' ? `${a.name} is connected` : `${a.name}: ${STATUS[a.status].toLowerCase()}`;
+    head.replaceChildren(h('div', { class: 'ch-title' }, h('b', null, 'Chat'), says ? h('small', null, says) : null), h('div', { class: 'grow' }), ...[
       state.messages.length ? h('button', { class: 'btn icon ghost', html: NEW, title: 'New chat (clears this one; open tasks stay)', 'aria-label': 'New chat', disabled: state.running, onclick: () => post({ action: 'clear' }) }) : null,
       h('button', { class: 'btn icon ghost', html: '&times;', title: 'Close (A)', 'aria-label': 'Close', onclick: () => ctx.comments.setOpen(false) })].filter(Boolean));
   }
@@ -225,14 +199,14 @@ export function createChat(ctx, root) {
     if (foot.hidden) return;
     paintPoint();
     const asking = ctx.comments.isAsking();
-    input.placeholder = asking ? 'What should change? Write it, or click the part you mean.' : both() ? 'What should change on this screen?' : state.messages.length ? `Reply to ${agentName()}…` : `Describe what ${agentName()} should change…`;
+    input.placeholder = asking ? 'What should change? Write it, or click the part you mean.' : ctx.comments.isPinning('agent') ? 'Click what you mean, or write here…' : both() ? 'What should change on this screen?' : state.messages.length ? `Reply to ${agentName()}…` : `Describe what ${agentName()} should change…`;
     const label = where().label;
     chip.replaceChildren(h('i', { html: SPOT }), includeWhere ? label : 'No screen attached');
     chip.title = includeWhere ? `${both() ? 'They are' : agentName() + ' is'} told you are looking at ${label}. Click to leave it out.` : 'Click to tell the agent which screen you are looking at.';
     chip.setAttribute('aria-pressed', String(includeWhere));
     const stop = h('button', { class: 'btn icon ch-stop', html: STOP, title: `Stop ${agentName(state.agent)}`, 'aria-label': 'Stop', 'data-fs': 'chat-stop', onclick: () => post({ action: 'stop' }) });
     const go = h('button', { class: 'btn icon primary ch-send', html: SEND, title: state.running ? 'Send next (Enter)' : 'Send (Enter)', 'aria-label': 'Send', 'data-fs': 'chat-send', disabled: !input.value.trim(), onclick: submit });
-    buttons.replaceChildren(...[asking ? null : point, mic, state.running ? stop : null, go, asking ? closeAsk : null].filter(Boolean));
+    buttons.replaceChildren(...[asking ? null : point, voice.wave, voice.button, state.running ? stop : null, go, asking ? closeAsk : null].filter(Boolean));
   }
 
   function steps(labels, live) {
@@ -306,7 +280,8 @@ export function createChat(ctx, root) {
     if (!state) return;
     paintHead(); paintNotice(); paintFoot(); paintOptions(); paintBar();
     const every = ctx.comments?.tasks() || [], now = new Set(activeTasks(every, state.jobs).map((x) => x.c));
-    team.hidden = !now.size;
+    teamName.hidden = listName.hidden = team.hidden = !now.size;
+    listName.replaceChildren(h('b', null, 'Chat'), ` With ${agentName(state.agent)}`);
     team.replaceChildren(...[...now].map((c) => ctx.comments.taskCard(c)));
     const tasks = every.filter((c) => !now.has(c)), all = timeline(state.messages, tasks, state.since, older);
     const cards = all.items.map((x) => (x.task ? ctx.comments.taskCard(x.task) : put(x.message)));
@@ -337,7 +312,7 @@ export function createChat(ctx, root) {
   let tasksKey = '';
   /** The tasks, who is listening, or the thread beside the chat changed. */
   function onTasks() {
-    if (!visible()) stopVoice();
+    if (!visible()) voice.stop();
     root.classList.toggle('chatting', visible());
     if (!state) return;
     const key = JSON.stringify([ctx.comments.tasks(), ctx.mp?.listening?.() || []]);
@@ -380,6 +355,10 @@ export function createChat(ctx, root) {
     /** Turned on, with an agent to run: "Send to agent" can start it. */
     ready: () => !!state?.enabled && !!state.agent,
     agentName,
+    /** For a message box somewhere else: who answers, with its menu. */
+    picker(name) { const p = createPick(name); p.paint(); return p; },
+    /** What an agent runs with ("Opus"). */
+    modelName: (id) => { const a = state?.agents.find((x) => x.id === id); return a ? modelName(a) : agentName(id); },
     /** An agent for every task that was sent, or for these. */
     runTasks: startTasks,
     job: jobOf,
@@ -392,12 +371,12 @@ export function createChat(ctx, root) {
     steps,
     ask(text) { ctx.comments.leaveThread(); input.value = text; grow(); paintFoot(); input.focus(); },
     draft: () => input.value.trim(),
-    clearDraft() { stopVoice(); input.value = ''; grow(); },
+    clearDraft() { voice.stop(); input.value = ''; grow(); },
     running: () => !!state?.running || !!state?.jobs?.some((j) => j.status === 'running'),
     logo: () => AGENT_LOGOS[both() ? 'both' : state?.agent] || null,
     /** The ask box opens or closes: the message box goes there and back, with what is typed in it. */
     onAsking(on) {
-      stopVoice(); openMenu(false);
+      voice.stop(); openMenu(false);
       askBox.hidden = !on;
       (on ? askBox : panel).append(notice, foot);
       paintFoot(); grow();
@@ -405,9 +384,9 @@ export function createChat(ctx, root) {
     },
     /** With the sidebar open, its message box is the one to use. */
     point() { ctx.comments.leaveThread(); ctx.comments.setPinning(true); input.focus({ preventScroll: true }); },
-    onClose: stopVoice,
+    onClose: voice.stop,
     onOpen() { if (!shown()) return; paint(); list.scrollTop = list.scrollHeight; if (state.enabled) input.focus({ preventScroll: true }); },
-    onPinning() { if (state) paintPoint(); },
+    onPinning() { if (state) paintFoot(); },
     onRoute() { if (shown() || (state && ctx.comments.isAsking())) paintFoot(); },
     onEvent(data) {
       if (data.state) return setState(data.state);

@@ -6,7 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createTaskPictures } from '../bin/task-pictures.mjs';
-import { blocks, buildPrompt, codexDefaults, codexModels, dictated, pickOptions, signedIn, stepsLabel, CLAUDE_MODELS, newTurn, readLine, taskSummary, timeline, unseen } from '../host/chat-core.js';
+import { blocks, buildPrompt, codexDefaults, codexModels, dictated, micHelp, pickOptions, signedIn, stepsLabel, CLAUDE_MODELS, newTurn, readLine, taskSummary, timeline, unseen } from '../host/chat-core.js';
 import { partName } from '../host/comments-core.js';
 import { agentArgs } from '../bin/chat.mjs';
 import { runningPort } from '../bin/cli-common.mjs';
@@ -223,4 +223,10 @@ test('tasks sit in the chat by when they last changed, and finished ones from be
   assert.equal(all.items.at(-1).forTasks, true);
   assert.equal(ids(timeline(messages, tasks, t(5), true))[0], 'old');
   assert.deepEqual(taskSummary(tasks).map((x) => x.label), ['1 needs your answer', '1 to review']);
+});
+
+test('the microphone: every way it can fail says what to do', () => {
+  for (const code of ['blocked', 'dismissed', 'system', 'audio-capture', 'busy', 'no-speech', 'network', 'unsupported', 'insecure']) assert.notEqual(micHelp(code), micHelp('anything else'), code);
+  assert.match(micHelp('system', true), /System Settings/);
+  assert.doesNotMatch(micHelp('system', false), /Mac/);
 });

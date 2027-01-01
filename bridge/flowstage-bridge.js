@@ -653,16 +653,76 @@
   }
   ops.componentTree = componentTree;
   var STYLE_KEYS = ['color', 'backgroundColor', 'fontSize', 'fontWeight', 'fontFamily', 'padding', 'borderRadius', 'border', 'width', 'height', 'display', 'gap'];
+  /** The parts under a point, from the smallest to the largest (one per size), with the one a click most likely means. */
+  function partsAt(el, pick) {
+    var chain = [];
+    for (var n = el.closest('svg') || el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      var r = n.getBoundingClientRect(), last = chain[chain.length - 1];
+      if (last && Math.abs(last.w - r.width) < 1 && Math.abs(last.h - r.height) < 1) { if (n === pick) chain[chain.length - 1] = { el: n, w: r.width, h: r.height }; continue; }
+      if (r.width && r.height) chain.push({ el: n, w: r.width, h: r.height });
+    }
+    return chain.map(function (x) { return x.el; });
+  }
+  // ---------- pointing at one part: the smallest thing under the pointer a person would call by a name ----------
+  var CONTROL = 'button,a[href],input,select,textarea,label,[role=button],[role=tab],[role=option],[role=menuitem],[role=switch],[role=checkbox]';
+  var MEDIA = /^(IMG|PICTURE|VIDEO|CANVAS|SVG|INPUT|SELECT|TEXTAREA)$/i;
+  function saysText(el) { return [].some.call(el.childNodes, function (n) { return n.nodeType === 3 && n.nodeValue.trim(); }); }
+  function looks(el) {
+    var cs = getComputedStyle(el), none = /^(transparent|rgba\(.*, 0\))$/;
+    return !none.test(cs.backgroundColor) || cs.backgroundImage !== 'none' || cs.boxShadow !== 'none' ||
+      ['Top', 'Right', 'Bottom', 'Left'].some(function (s) { return parseFloat(cs['border' + s + 'Width']) && !none.test(cs['border' + s + 'Color']); });
+  }
+  /** One label at most: pointing at its words means the control. In a row with several, each is a part of its own. */
+  function simple(ctl) {
+    var n = saysText(ctl) ? 1 : 0, all = ctl.querySelectorAll('*');
+    for (var i = 0; i < all.length && n < 2; i++) if (saysText(all[i])) n++;
+    return n < 2;
+  }
+  function asPart(el) {
+    if (!el || el === document.body || el === document.documentElement) return null;
+    el = el.closest('svg') || el;
+    if (el.tagName === 'CANVAS') return el;
+    // Bold words in a sentence: the sentence.
+    while (el.parentElement && /^inline$/.test(getComputedStyle(el).display) && saysText(el.parentElement)) el = el.parentElement;
+    var ctl = el.closest(CONTROL);
+    if (ctl && simple(ctl)) return ctl;
+    if (saysText(el) || MEDIA.test(el.tagName)) return el;
+    var r = el.getBoundingClientRect();
+    if (r.width * r.height > innerWidth * innerHeight * 0.6) return null; // the screen's own background
+    return el === ctl || el.hasAttribute('data-fs') || looks(el) ? el : null;
+  }
+  /** near: how far beside a small part still counts, in the app's px. */
+  function partAt(x, y, near) {
+    var stack = document.elementsFromPoint(x, y), best = null, least = near || 0;
+    for (var i = 0; i < stack.length; i++) { var p = asPart(stack[i]); if (p) return p; }
+    if (!least) return null;
+    var all = document.body.querySelectorAll('*');
+    for (var j = 0; j < all.length && j < 4000; j++) {
+      if (!saysText(all[j]) && !MEDIA.test(all[j].tagName)) continue;
+      var r = all[j].getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      var d = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+      if (d < least && getComputedStyle(all[j]).visibility !== 'hidden') { least = d; best = all[j]; }
+    }
+    return best && asPart(best);
+  }
+  /** part: only what partAt finds ({ tag: 'none' } on empty space). up: that many parts larger (or, below zero, smaller) than the one a click means. */
   ops.inspect = function (m) {
     var p = { x: Number(m.x), y: Number(m.y) };
     var el = document.elementFromPoint(p.x, p.y);
     if (!el) return null;
+    var part = m.part ? partAt(p.x, p.y, Number(m.near) || 0) : null;
+    if (m.part && !part) return { tag: 'none' };
+    if (part) el = part.contains(el) ? el : part;
     if (el.tagName === 'CANVAS') return { tag: 'canvas', point: p, note: 'drawn on a canvas: no DOM element here' };
     // The thing a person means by "this": the nearest named element, else the nearest control, else what was hit.
     var named = el.closest('[data-fs]');
     var ctl = el.closest('button,a,input,select,textarea,label,[role=button],[role=tab],[role=option],[role=menuitem],li,img,svg,h1,h2,h3,h4,p');
     var pick = ctl && (!named || named.contains(ctl)) ? ctl : named || el;
     if (pick.closest('svg') && pick.tagName.toLowerCase() !== 'svg') pick = pick.closest('svg');
+    if (part) { pick = part; named = part.closest('[data-fs]'); }
+    var parts = partsAt(el, pick), base = cssPath(pick), i = parts.indexOf(pick), up = 0;
+    if (i >= 0) { up = Math.max(-i, Math.min(parts.length - 1 - i, Number(m.up) || 0)); pick = parts[i + up]; named = pick.closest('[data-fs]'); }
     var cs = getComputedStyle(pick), styles = {};
     STYLE_KEYS.forEach(function (k) { var v = cs[k]; if (v && !/^0px none/.test(v) && v !== 'none' && v !== 'normal' && v !== 'auto' && v !== '0px' && v !== 'rgba(0, 0, 0, 0)') styles[k] = v; });
     var fsChain = [];
@@ -681,6 +741,7 @@
       source: sourceOf(pick),
       path: location.pathname + location.search + location.hash,
       title: document.title || null,
+      pick: { of: base, up: up, more: i >= 0 && i + up < parts.length - 1, less: i + up > 0 },
     };
   };
 

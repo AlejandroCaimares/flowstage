@@ -263,8 +263,8 @@ export function createMultiplayer(ctx) {
     ctx.guest = !!(s && !s.local);
     if (ctx.guest) ctx.onGuest?.();
     if (!ctx.guest || ctx.comments.author() || ctx.route?.name === 'device') return; // a phone on #/device goes by its model
-    const input = h('input', { class: 'fs-input', placeholder: 'Your name', autofocus: true });
-    const go = () => { const v = input.value.trim(); if (!v) return input.focus(); ctx.comments.setAuthor(v); card.remove(); if (joined) send({ name: v }); else join(); ctx.comments.reload(); };
+    const input = h('input', { class: 'fs-input', placeholder: 'Your name (optional)', 'aria-label': 'Your name (optional)', autofocus: true });
+    const go = () => { const v = input.value.trim(); ctx.comments.setAuthor(v); card.remove(); if (joined) send({ name: name() }); else join(); ctx.comments.reload(); };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
     const card = h('div', { class: 'mp-welcome' },
       h('b', null, `Join ${ctx.manifest.name || 'this Flowstage'}`),

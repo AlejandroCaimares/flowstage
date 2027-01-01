@@ -334,7 +334,7 @@ async function dev(args) {
         if (name && (insideDir(path.resolve(watchDir, name), path.join(dir, BOARD_ASSETS)) || insideDir(path.resolve(watchDir, name), path.join(dir, '.flowstage')))) return;
         if (name && path.dirname(path.resolve(watchDir, name)) === dir) {
           const leaf = path.basename(name);
-          if (leaf === BOARD_FILE || (leaf.startsWith('.' + BOARD_FILE + '.') && leaf.endsWith('.tmp'))) return;
+          if (leaf === BOARD_FILE || leaf.startsWith('.' + COMMENTS + '.') || (leaf.startsWith('.' + BOARD_FILE + '.') && leaf.endsWith('.tmp'))) return;
         }
         clearTimeout(t2); t2 = setTimeout(async () => { components.update(); if (shooter) await shooter.clear({preserveComponents:true}); broadcast('app'); coverSoon(20000); }, 150);
       }).on('error', watchError);

@@ -38,6 +38,25 @@ export function dictated(base, heard) {
   return said ? base + (base && !/\s$/.test(base) ? ' ' : '') + said : base;
 }
 
+/** Why the microphone did not work, and what to do about it. */
+export function micHelp(code, mac = false, lang = 'en-US') {
+  return {
+    blocked: 'The microphone is blocked for this page. Click the icon at the left of the address bar, turn Microphone on, then try again.',
+    dismissed: 'The microphone was not allowed. Try again and choose Allow.',
+    system: mac ? 'Your Mac does not let this browser use the microphone. Turn it on in System Settings › Privacy & Security › Microphone, then try again.' : 'Your computer does not let this browser use the microphone. Turn it on in the system’s privacy settings, then try again.',
+    'audio-capture': 'No microphone found. Connect one, then try again.',
+    busy: 'Another app is using the microphone. Close it there, then try again.',
+    'no-speech': 'Nothing was heard. Check which microphone your computer uses, then try again.',
+    network: 'Your browser could not reach its speech service. Check your connection, then try again.',
+    'service-not-allowed': 'This browser does not allow speech to text here. Chrome, Edge and Safari do.',
+    'not-allowed': mac ? 'Speech to text is not allowed. In Safari, turn on Dictation in System Settings › Keyboard, then try again.' : 'Speech to text is not allowed in this browser.',
+    'language-not-supported': `This browser cannot write down ${lang} speech.`,
+    install: 'The download did not work. Try again with the internet connected.',
+    unsupported: 'This browser cannot turn speech into text. Chrome, Edge and Safari can.',
+    insecure: 'The microphone only works when Flowstage is open on localhost or over https.',
+  }[code] || 'The microphone stopped. Try again.';
+}
+
 /** Codex passes the API's error on as JSON: show its sentence. */
 function plainError(message) {
   try { const e = JSON.parse(message); return e.error?.message || e.message || message; } catch { return message; }
@@ -237,6 +256,8 @@ export function taskState(c, job) {
   // Sent back or done by another agent since: the older job says nothing any more.
   return now && (job.status === 'waiting' || job.status === 'running' || c.task.status === 'open') ? now : c.task.status;
 }
+/** How a task stands, in words. */
+export const TASK_SAYS = { open: 'Not started', working: 'Working', waiting: 'Waiting its turn', question: 'Has a question', choose: 'Two versions to pick from', done: 'Ready to review', stuck: 'Stuck', stopped: 'Stopped', accepted: 'Done' };
 const RANK = ['choose', 'question', 'stuck', 'done', 'working', 'waiting', 'stopped'];
 /** Tasks an agent has now, or that wait for the person, most pressing first: [{ c, job, state }]. */
 export function activeTasks(tasks, jobs = []) {

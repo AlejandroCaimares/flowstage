@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -28,8 +29,12 @@ export async function readComments(dir) {
   try { text = await fsp.readFile(file, 'utf8'); } catch { return emptyStore(); }
   try { return readStore(text); } catch (e) { throw new Error(`${file} is not valid JSON: ${e.message}`); }
 }
+/** All or nothing: an agent or another command reading it at this moment never sees half a file. */
 export async function writeComments(dir, store) {
-  await fsp.writeFile(path.join(dir, COMMENTS), JSON.stringify(store, null, 2) + '\n');
+  const named = path.join(dir, COMMENTS), file = await fsp.realpath(named).catch(() => named);
+  const temp = path.join(path.dirname(file), `.${COMMENTS}.${randomUUID()}.tmp`);
+  try { await fsp.writeFile(temp, JSON.stringify(store, null, 2) + '\n', { flag: 'wx' }); await fsp.rename(temp, file); }
+  finally { await fsp.rm(temp, { force: true }); }
 }
 
 /** The tweak values a fresh browser starts with (as the host computes them). */

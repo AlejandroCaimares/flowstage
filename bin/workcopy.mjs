@@ -14,7 +14,7 @@ const SKIP = new Set(['node_modules', '.git', '.flowstage', 'flowstage-export', 
 const OWN = new Set(['comments.json']); // the person's: agents answer through Flowstage
 const MOST = 30000; // files
 const short = (v) => crypto.createHash('sha1').update(String(v)).digest('hex').slice(0, 16);
-const skipped = (p) => OWN.has(p) || p.split('/').some((x) => SKIP.has(x) || x.endsWith('.fs-part'));
+const skipped = (p) => OWN.has(p) || /(^|\/)\.comments\.json\./.test(p) || p.split('/').some((x) => SKIP.has(x) || x.endsWith('.fs-part'));
 const MARK = /^<{7} /m;
 
 /** Every copy made for this project. */

@@ -3,17 +3,24 @@
 // comments it was exported with and keeps the viewer's own in the browser, to download and send back.
 import { ago, h } from './util.js';
 import { partName, applyOps, emptyStore, hashOf, isSent, lastActivity, mentionOf, newId, opsFile, placeOf, readStore, scopeKey } from './comments-core.js';
-import { BOTH, activeTasks, lastStep, taskState } from './chat-core.js';
+import { BOTH, TASK_SAYS, activeTasks, lastStep, taskState } from './chat-core.js';
 import { isSignoff } from './signoff-core.js';
 import { AGENT_LOGOS } from './agent-logos.js';
 import { beforeAfter, versions } from './before-after.js';
+import { createVoice } from './voice.js';
 
 const SPARK = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l1.5 4.1 4.1 1.5-4.1 1.5L8 12.7 6.5 8.6 2.4 7.1l4.1-1.5zM12.8 10.6l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>';
 const EYE = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>';
 const EYE_OFF = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6.3 3.7A6.4 6.4 0 0 1 8 3.5c4.1 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.7 2.2M4.2 4.9A11.3 11.3 0 0 0 1.5 8S3.9 12.5 8 12.5a6.5 6.5 0 0 0 3.2-.8M6.6 6.6a2 2 0 0 0 2.8 2.8M2 2l12 12"/></svg>';
+const AIM = '<svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.500 5V3.500a1 1 0 0 1 1-1H5M11 2.500h1.500a1 1 0 0 1 1 1V5M5 13.500H3.500a1 1 0 0 1-1-1V11"/><path d="M7 7l6.500 2.400-2.800 1.300L9.400 13.500z" fill="currentColor"/></svg>';
+const UP = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.500M4 7.200L8 3.200l4 4"/></svg>';
+const DOWN = UP.replace('<svg ', '<svg style="transform:rotate(180deg)" ');
 const TO_SIDE = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3h2a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-2z" fill="currentColor"/></svg>';
 const TO_FLOAT = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14 7V5a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><rect x="8" y="9" width="6.5" height="5" rx="1.2" fill="currentColor"/></svg>';
 const SEND = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M4 7.2L8 3.2l4 4"/></svg>';
+const SPOT = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5V3h2.5M10.500 3H13v2.500M13 10.500V13h-2.500M5.500 13H3v-2.500"/></svg>';
+const STOP = '<svg width="16" height="16" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.6" fill="currentColor"/></svg>';
+const CLOSE = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 const BACK = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 4L5.5 8l4 4"/></svg>';
 const BUBBLE = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 3.8c0-.7.6-1.3 1.3-1.3h8.4c.7 0 1.3.6 1.3 1.3v6c0 .7-.6 1.3-1.3 1.3H7l-3 2.4v-2.4h-.2c-.7 0-1.3-.6-1.3-1.3z"/></svg>';
 
@@ -99,8 +106,9 @@ export function createComments(ctx) {
   let pinsHidden = !!ctx.prefs.hideComments; // Shift+C: no pins on the screens (the panel still lists everything)
   const layers = new Set();
 
-  const placing = () => asking || (open && pinning);
-  const forAgents = () => asking || (open && channel === 'agent');
+  let aiming = false; // E: the next click picks a part for the agent
+  const placing = () => asking || aiming || (open && pinning);
+  const forAgents = () => asking || aiming || (open && channel === 'agent');
 
   const author = () => localStorage.getItem('flowstage:author') || me || '';
   const setAuthor = (v) => { v = String(v || '').trim(); if (v) localStorage.setItem('flowstage:author', v); };
@@ -159,6 +167,8 @@ export function createComments(ctx) {
   const busy = () => !!pop && (pop.kind === 'compose' || fieldsOf(pop.el).some((f) => f.value.trim()));
   let afterPop = null; // something waiting for the popover to close (a manifest reload)
 
+  const nothingHere = () => ctx.toast('Nothing there to pick. For the whole screen, click its name.');
+
   // ---------- pin layers: one per screen on stage, sized in device px ----------
   /**
    * opts: { w, h, anchor: () => anchor|null (where a new pin would go), match: (comment) => bool, where?: 'why not here' }
@@ -175,13 +185,23 @@ export function createComments(ctx) {
       const b = el.getBoundingClientRect();
       const x = Math.round(((e.clientX - b.left) / b.width) * opts.w), y = Math.round(((e.clientY - b.top) / b.height) * opts.h);
       // Ask the app what is under the pin, so "make this orange" says what "this" is.
-      const look = opts.inspect ? Promise.resolve(opts.inspect(x, y)).catch(() => null) : Promise.resolve(null);
-      compose(L, { ...a, x, y }, look);
+      const look = opts.inspect ? Promise.resolve(opts.inspect(x, y, forAgents() ? how(L.up || 0) : {})).catch(() => null) : Promise.resolve(null);
+      const go = () => compose(L, { ...a, x, y }, look);
+      if (!forAgents() || !opts.inspect) return go();
+      // Empty space is not a part. An app that is still starting: write meanwhile.
+      const wait = new Promise((r) => setTimeout(r, 400));
+      Promise.race([look, wait]).then((part) => {
+        if (!placing()) return;
+        if (part?.tag !== 'none') return go();
+        nothingHere();
+      });
     });
     el.addEventListener('dblclick', (e) => { if (placing()) e.stopPropagation(); });
     // Asking the agent: outline the part under the pointer, so a click is on what the person means.
     let at = null, looking = false;
-    const unmark = () => { at = null; L.hover?.remove(); L.hover = null; };
+    /** For the agent: one part, and a little beside it counts too, more so when the screen is small. */
+    const how = (up) => ({ part: true, near: 10 * scaleOf(L), up });
+    const unmark = () => { at = null; L.up = 0; L.of = null; L.hover?.remove(); L.hover = null; };
     L.unmark = unmark;
     const lookAt = async () => {
       if (looking) return;
@@ -189,7 +209,14 @@ export function createComments(ctx) {
       while (at && !at.seen) {
         const now = at;
         now.seen = true;
-        const info = await Promise.resolve(opts.inspect(now.x, now.y)).catch(() => null);
+        // A screen that shows its picture starts its app first: say so when that takes a moment.
+        const slow = setTimeout(() => { if (at && placing()) { L.hover?.remove(); L.hover = markEl(L, { rect: { x: 0, y: 0, w: opts.w, h: opts.h } }, 'Getting this screen ready…'); } }, 250);
+        const asked = L.up || 0;
+        let info = await Promise.resolve(opts.inspect(now.x, now.y, how(asked))).catch(() => null);
+        // Another part than before: back to the one a click most likely means.
+        if (asked && info?.pick && info.pick.of !== L.of) { L.up = 0; info = await Promise.resolve(opts.inspect(now.x, now.y, how(0))).catch(() => null); }
+        clearTimeout(slow);
+        if (info?.pick) { L.of = info.pick.of; if (at?.seen !== false || at !== now) L.up = info.pick.up; } // pressed again meanwhile: that one counts
         if (!at || pop?.draft || !forAgents() || !placing()) { L.hover?.remove(); L.hover = null; continue; }
         const key = JSON.stringify([info?.selector, info?.rect]);
         if (L.hover?.dataset.at === key) continue;
@@ -199,6 +226,8 @@ export function createComments(ctx) {
       }
       looking = false;
     };
+    /** The outlined part, one size larger (1) or smaller (-1). */
+    L.resize = (by) => { if (!at || !L.hover) return false; L.up = (L.up || 0) + by; at.seen = false; lookAt(); return true; };
     if (opts.inspect) {
       el.addEventListener('pointermove', (e) => {
         if (!placing() || !forAgents() || pop?.draft || e.target.closest('.cm-pin')) return unmark();
@@ -308,6 +337,7 @@ export function createComments(ctx) {
   // ---------- popover: composer and thread ----------
   function closePop(swap) {
     if (!pop) return;
+    pop.el.stopVoice?.();
     pop.el.remove();
     pop.draft?.remove();
     pop.mark?.remove();
@@ -320,7 +350,8 @@ export function createComments(ctx) {
 
   function placePop() {
     if (!pop) return;
-    let target = pop.draft || pop.pin;
+    // Beside the part it is about, so that stays in view.
+    let target = pop.mark?.isConnected ? pop.mark : pop.draft || pop.pin;
     // Rows in the Flows panel are drawn again when anything changes: find the new one.
     if (target && !target.isConnected && pop.signoff) target = pop.pin = signoffEl(pop.signoff);
     if (target && !target.isConnected && pop.scope) target = pop.pin = scopeEl(pop.scope);
@@ -330,8 +361,17 @@ export function createComments(ctx) {
     if (!target || !target.isConnected) return closePop();
     const r = target.getBoundingClientRect();
     const W = pop.el.offsetWidth || 300, H = pop.el.offsetHeight || 160;
-    let x = r.right + 10, y = r.top - 6;
-    if (x + W > innerWidth - 12) x = r.left - W - 10;
+    const beside = pop.el.classList.contains('ask-part') ? 16 : 10;
+    let x = r.right + beside, y = r.top - 6;
+    if (x + W > innerWidth - 12) x = r.left - W - beside;
+    // A task's conversation goes beside its screen, and leaves all of it in view.
+    const on = pop.kind === 'thread' && pop.el.classList.contains('for-agent') && target.closest('.cm-layer')?.getBoundingClientRect();
+    if (on) {
+      const right = on.right + 20, left = on.left - W - 20;
+      if (right + W < innerWidth - 12) { x = right; y = on.top; } else if (left > 12) { x = left; y = on.top; }
+    }
+    if (pop.at) { x = Math.min(pop.at[0], innerWidth - W - 8); y = pop.at[1]; }
+    if (x < 12 && pop.mark === target) { x = Math.min(r.left, innerWidth - W - 12); y = r.bottom + 10 + H > innerHeight - 12 ? r.top - H - 28 : r.bottom + 10; }
     x = Math.max(12, x);
     y = Math.max(60, Math.min(y, innerHeight - H - 12));
     pop.el.style.left = x + 'px'; pop.el.style.top = y + 'px';
@@ -358,19 +398,20 @@ export function createComments(ctx) {
     requestAnimationFrame(placePop);
   }
 
+  /** Only people's comments have it, and it can stay empty. */
   const nameField = () => {
     if (author()) return null;
-    const el = h('input', { class: 'fs-input cm-name', placeholder: 'Your name', value: '' });
+    const el = h('input', { class: 'fs-input cm-name', placeholder: 'Your name (optional)', 'aria-label': 'Your name (optional)', value: '' });
     el.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); el.parentElement?.querySelector('textarea')?.focus(); } });
     return el;
   };
 
   /** An outline around the element a pin sits on (layer px), so the person sees what "this" is. */
-  function markEl(L, info) {
+  function markEl(L, info, label = partName(info)) {
     const r = info && info.rect;
     if (!r || !r.w || !r.h) return null;
-    const el = h('div', { class: 'cm-mark', style: `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;--pin-k:${scaleOf(L)}` },
-      h('span', null, partName(info)));
+    const el = h('div', { class: 'cm-mark', style: `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;--pin-k:${scaleOf(L)};border-radius:${info.radius || info.styles?.borderRadius || '3px'}` },
+      h('span', r.y < 24 * scaleOf(L) ? { class: 'inside' } : null, label));
     L.el.append(el);
     return el;
   }
@@ -384,7 +425,9 @@ export function createComments(ctx) {
   /** After sending: say whether an agent got it now, or how to get one listening. */
   // Who's listening is read before sending: a waiting agent stops listening the moment it gets the task.
   const listeners = () => (ctx.static ? [] : ctx.mp?.listening?.() || []);
+  let told = false;
   function sentToast(n, label, on = listeners(), asked = null) {
+    told = true;
     const here = ctx.static ? [] : ctx.mp?.agents?.() || [];
     const what = label || (n === 1 ? 'Sent' : `${n} sent`);
     if (on.length) ctx.toast(`${what} to ${on[0]}. It's on its way.`);
@@ -401,12 +444,35 @@ export function createComments(ctx) {
   }
   /** What a waiting task waits for, in words. */
   const blockerName = (id) => { const c = store.comments.find((x) => x.id === id); return c ? `“${c.text.length > 40 ? c.text.slice(0, 39) + '…' : c.text}”` : id === 'chat' ? 'the chat’s answer' : 'another agent'; };
+  /** A task about all of a screen: its pin in the corner, below the ones that are there. */
+  const wholeAnchor = (L, a) => ({ ...a, whole: true, x: Math.round(L.opts.w - 14), y: 84 + (store.comments.filter((c) => c.anchor?.whole && !c.resolved && c.anchor.screen === a.screen).length % 8) * 36 });
+  // Pointing for the agent, a screen's name is the whole screen.
+  const namedLayer = (e) => {
+    if (!placing() || !forAgents() || e.target.closest?.('button, a, input, select')) return null;
+    const el = e.target.closest?.('.cv-title, .frame-label')?.closest('.cv-card, .surface')?.querySelector('.cm-layer');
+    return (el && [...layers].find((L) => L.el === el)) || null;
+  };
+  const wholeOf = (L) => ({ tag: 'html', rect: { x: 0, y: 0, w: L.opts.w, h: L.opts.h }, radius: L.opts.radius });
+  let named = null;
+  document.addEventListener('pointerover', (e) => {
+    const L = pop?.draft ? null : namedLayer(e);
+    if (L === named) return;
+    named?.unmark();
+    named = L;
+    if (L) { L.unmark(); L.hover = markEl(L, wholeOf(L)); L.hover.classList.add('hover'); }
+  });
+  document.addEventListener('click', (e) => {
+    const L = namedLayer(e), a = L?.opts.anchor();
+    if (!a?.screen) return;
+    e.stopPropagation(); e.preventDefault();
+    compose(L, wholeAnchor(L, a), Promise.resolve(wholeOf(L)));
+  }, true);
   /** The ask box, about a whole screen: a task with its pin in the screen's corner. false = that screen is not on stage. */
   async function askScreen(text, screen) {
     const L = findLayer(screen), a = L?.opts.anchor();
     if (a?.screen !== screen) return false;
-    const men = mentionOf(text, [...agentNames(), 'Codex']), n = store.comments.filter((c) => c.anchor?.whole && !c.resolved && c.anchor.screen === screen).length;
-    const c = { id: newId('c'), anchor: { ...a, whole: true, x: Math.round(L.opts.w - 14), y: 84 + (n % 8) * 36 }, text: men?.text.trim() || text, author: author() || 'Someone', created: new Date().toISOString(), theme: ctx.prefs.theme, device: L.opts.device, task: { to: men?.to || 'agent', status: 'open' } };
+    const men = mentionOf(text, [...agentNames(), 'Codex']);
+    const c = { id: newId('c'), anchor: wholeAnchor(L, a), text: men?.text.trim() || text, author: author() || 'Someone', created: new Date().toISOString(), theme: ctx.prefs.theme, device: L.opts.device, task: { to: men?.to || 'agent', status: 'open' } };
     if (ctx.prefs.tweaks && Object.keys(ctx.prefs.tweaks).length) c.tweaks = { ...ctx.prefs.tweaks };
     const on = listeners();
     if (!(await send([{ op: 'add', comment: c }, sendOp(c, c.task.to)]))) return false;
@@ -431,45 +497,68 @@ export function createComments(ctx) {
     if (L) { L.el.style.setProperty('--pin-k', scaleOf(L)); L.el.append(draft); }
     look = look || Promise.resolve(null);
     const forAgent = forAgents(); // the ask box and the Agent panel make tasks, the Comments panel never does
-    const fromBox = asking ? ctx.chat?.draft() || '' : ''; // typed in the ask box first, then clicked what it is about
+    // Another part was clicked while writing: what is written stays.
+    const typed = pop?.kind === 'compose' ? pop.el.querySelector('textarea')?.value || '' : '';
+    const fromBox = forAgent ? ctx.chat?.draft() || '' : ''; // typed in the ask box first, then clicked what it is about
     L?.unmark();
     let info = null;
-    const name = nameField();
+    const name = forAgent ? null : nameField();
     const text = h('textarea', { class: 'cm-text', rows: forAgent ? 1 : 3, 'data-fs': forAgent ? 'ask-part-input' : null });
-    if (opts.prefill || fromBox) text.value = opts.prefill || fromBox;
+    if (opts.prefill || typed || fromBox) text.value = opts.prefill || typed || fromBox;
     const post = forAgent ? h('button', { class: 'btn icon primary cm-reply', html: SEND, title: 'Send (Enter)', 'aria-label': SEND_LABEL, 'data-fs': 'ask-part-send' }) : h('button', { class: 'btn primary' });
     const taker = h('span', { class: 'cm-taker' });
-    const what = h('div', { class: 'cm-what muted' });
+    const picker = forAgent && ctx.chat?.ready() ? ctx.chat.picker('part') : null, voice = forAgent ? createVoice(text, () => { paint(); placePop(); }, 'part-mic') : null;
+    const what = h('div', { class: 'cm-what muted' }, forAgent && L?.opts.inspect ? 'Looking…' : null), sizes = h('div', { class: 'cm-sizes' });
     const title = h('b', { class: 'cm-title' });
     const paint = () => {
       const men = forAgent ? mentionOf(text.value, agentNames()) : null;
       if (forAgent) {
         const who = men && men.to !== 'agent' ? agentNames().find((n) => n.toLowerCase() === men.to) || men.to : ctx.chat?.ready() ? ctx.chat.agentName() : 'Your agent';
         taker.replaceChildren(faceOf({ kind: 'agent', author: who }), who);
+        taker.hidden = !!picker && !men;
+        if (picker) picker.pick.hidden = !taker.hidden;
         text.style.height = 'auto';
         if (text.scrollHeight) text.style.height = Math.min(text.scrollHeight, 180) + 'px';
       } else { title.textContent = opts.title || 'New comment'; post.textContent = 'Comment'; }
-      text.placeholder = !forAgent ? 'Add a comment for people' : info ? 'What should change here?' : 'What should change?';
+      text.placeholder = !forAgent ? 'Add a comment for people' : anchor.whole ? 'What should change on this screen?' : info ? `Change ${partName(info)}…` : 'What should change here?';
       post.disabled = !text.value.trim() || (men && !men.text.trim());
     };
-    look.then((x) => {
+    /** The same spot, one part larger or smaller. */
+    const size = (by, label, icon) => h('button', { type: 'button', class: 'btn icon ghost cm-size', title: label, 'aria-label': label, 'data-fs': by > 0 ? 'part-up' : 'part-down', disabled: !(by > 0 ? info.pick.more : info.pick.less), html: icon,
+      onclick: () => { look = Promise.resolve(L.opts.inspect(anchor.x, anchor.y, { part: true, near: 10 * scaleOf(L), up: info.pick.up + by })).catch(() => null).then((x) => x || info); look.then(found); text.focus(); } });
+    const found = (x) => {
       if (!pop || pop.el !== el) return;
+      if (x?.tag === 'none') { // the app took a while to say there is nothing here
+        if (!text.value.trim()) { closePop(); nothingHere(); return; }
+        x = null;
+      }
       info = x;
       if (info && L) {
+        pop.mark?.remove();
         pop.mark = markEl(L, info);
-        what.replaceChildren(...[forAgent ? null : 'On ', h('b', null, partName(info)), info.source?.file ? h('span', null, ' · ' + info.source.file.split('/').slice(-2).join('/')) : null].filter(Boolean));
+        draft.hidden = forAgent && !!pop.mark;
+        sizes.replaceChildren(...(info.pick ? [size(1, 'Larger part', UP), size(-1, 'Smaller part', DOWN)] : []));
+        what.replaceChildren(...[forAgent ? h('i', { html: SPOT }) : 'On ', h('b', null, partName(info)), info.source?.file ? h('span', null, ' · ' + info.source.file.split('/').slice(-2).join('/')) : null].filter(Boolean));
         paint();
         placePop();
-      }
-    });
+      } else if (L && forAgent) what.textContent = 'This spot';
+    };
+    look.then(found);
     const submit = async () => {
       let t = text.value.trim();
       if (!t) return;
-      if (name) { if (!name.value.trim()) return name.focus(); setAuthor(name.value); }
+      voice?.stop();
+      if (name) setAuthor(name.value);
       const men = forAgent ? mentionOf(t, agentNames()) : null;
       if (men) t = men.text.trim();
       if (!t) return;
       post.disabled = true;
+      info = await Promise.race([look, new Promise((r) => setTimeout(r, 4000, info))]); // sent before the part was known
+      if (info?.tag === 'none') info = null;
+      if (info?.pick) { info = { ...info }; delete info.pick; }
+      const r = forAgent && info?.rect;
+      if (anchor.whole) info = null;
+      else if (r?.w) anchor = { ...anchor, x: Math.round(Math.min(L.opts.w - 4, r.x + r.w)), y: Math.round(Math.max(4, r.y)) }; // its pin on the corner, not on the words
       const d = ctx.device();
       const c = { id: newId('c'), anchor: info?.target ? { ...anchor, target: info.target } : anchor, text: t, author: author() || 'Someone', created: new Date().toISOString(), theme: ctx.prefs.theme, device: L?.opts.device || d.id };
       if (info || opts.context) c.context = info || opts.context;
@@ -478,25 +567,29 @@ export function createComments(ctx) {
       closePop();
       const on = listeners();
       const ok = await send(c.task ? [{ op: 'add', comment: c }, sendOp(c, c.task.to)] : [{ op: 'add', comment: c }]);
-      if (ok && asking) { if (fromBox) ctx.chat?.clearDraft(); setAsking(false); }
+      if (ok && fromBox) ctx.chat?.clearDraft();
+      if (ok && asking) setAsking(false);
+      if (ok) setAiming(false);
       if (ok && c.task) sentToast(1, `Task #${store.comments.findIndex((x) => x.id === c.id) + 1} sent`, on);
     };
     text.addEventListener('input', paint);
-    text.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); submit(); } if (e.key === 'Escape') { e.stopPropagation(); closePop(); } });
+    text.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); submit(); } if (e.key === 'Escape') { e.stopPropagation(); if (voice?.on()) voice.stop(); else closePop(); } });
+    text.addEventListener('beforeinput', () => voice?.stop());
     post.addEventListener('click', submit);
     const el = forAgent ? h('div', { class: 'cm-pop for-agent ask-part' },
-      h('div', { class: 'cm-pop-head' }, what, h('span', { class: 'muted' }, placeOf(anchor, m())), h('div', { class: 'grow' }),
-        h('button', { class: 'btn icon ghost', title: 'Close (Esc)', 'aria-label': 'Close', html: '&times;', onclick: closePop })),
-      opts.above || null, name, text, h('div', { class: 'cm-pop-foot' }, taker, h('div', { class: 'grow' }), post))
+      picker?.menu || null, h('div', { class: 'cm-pop-head', title: placeOf(anchor, m()) }, what, h('div', { class: 'grow' }), sizes,
+        h('button', { type: 'button', class: 'btn icon ghost cm-size', title: 'Close (Esc)', 'aria-label': 'Close', 'data-fs': 'part-close', html: CLOSE, onclick: closePop })),
+      opts.above || null, text, voice.note, h('div', { class: 'cm-pop-foot' }, picker?.pick || null, taker, h('div', { class: 'grow' }), voice.wave, voice.button, post))
       : h('div', { class: 'cm-pop' + (L ? '' : ' scoped') },
       h('div', { class: 'cm-pop-head' }, title, h('span', { class: 'muted' }, placeOf(anchor, m())),
         L ? null : h('div', { class: 'grow' }), L ? null : h('button', { class: 'btn icon ghost', title: 'Close (Esc)', html: '&times;', onclick: closePop })),
       opts.above || null, what, name, text,
       h('div', { class: 'cm-pop-foot' }, h('div', { class: 'grow' }),
         h('button', { class: 'btn ghost', onclick: closePop }, 'Cancel'), post));
+    el.stopVoice = voice?.stop;
     openPop('compose', el, { draft, pin: opts.at || null, scope: scopeKey(anchor) });
     paint(); // on the page now, so its height is known
-    (opts.prefill ? text : name || text).focus();
+    text.focus();
   }
 
   /** The comment button on a flow step or a flow in the Flows panel: what's there already, and a composer. */
@@ -516,25 +609,39 @@ export function createComments(ctx) {
   }
   /** A task's mark: who has it, in a ring that says how it stands. */
   const taskFace = (c) => faceOf({ kind: 'agent', author: ctx.chat?.job(c.id)?.agent || c.task.by || (c.task.to !== 'agent' ? c.task.to : ctx.chat?.ready() ? ctx.chat.agentName() : ''), state: stateOf(c) });
+  /** Sent, and nobody has it: no agent runs on it here, and none is here from a terminal. */
+  const unstarted = (c) => isSent(c) && !ctx.static && !!ctx.chat?.available() && !ctx.chat.job(c.id) && !listeners().length && !ctx.mp?.agents?.().length;
   const stateOf = (c) => c.task && taskState(c, ctx.static ? null : ctx.chat?.job(c.id));
   /** What changed, in pictures: once the agent is done, for a task left on a screen. */
   const taskPictures = (c, onShow) => (!ctx.static && c.task?.status === 'done' && c.anchor.screen ? beforeAfter(c.id, c.task.at, { y: c.anchor.y, width: ctx.device(m().screens.find((s) => s.id === c.anchor.screen)?.device)?.w, onShow }) : null);
   /** A thread: floating beside its pin, or (docked) in the sidebar. The same conversation in both. */
   function threadEl(c, docked) {
     const status = c.task && !c.resolved ? c.task.status : null, who = c.task?.by || 'the agent';
-    const reply = h('textarea', { class: 'cm-text', rows: 1, 'aria-label': 'Reply', placeholder: stateOf(c) === 'choose' ? 'Or say what both should change…' : status === 'question' ? `Answer ${who}…` : status === 'done' ? 'Not quite? Say what to change…' : 'Reply…' });
+    const reply = h('textarea', { class: 'cm-text', rows: 1, 'aria-label': 'Reply', placeholder: stateOf(c) === 'choose' ? 'Or say what both should change…' : status === 'question' ? `Answer ${who}…` : status === 'done' ? 'Not quite? Say what to change…' : c.task?.by || ctx.chat?.job(c.id) ? `Reply to ${c.task.by || ctx.chat.agentName(ctx.chat.job(c.id).agent)}…` : 'Reply…' });
     const grow = () => { if (!reply.isConnected) return; reply.style.height = 'auto'; reply.style.height = Math.min(reply.scrollHeight, 140) + 'px'; if (!docked) placePop(); };
-    const name = nameField();
+    const name = c.task ? null : nameField();
     const send1 = h('button', { class: 'btn icon primary cm-reply', disabled: true, html: SEND, title: 'Reply (Enter)', 'aria-label': 'Reply' });
+    const job0 = c.task && !ctx.static ? ctx.chat?.job(c.id) : null, running = job0 && stateOf(c) === 'working';
+    const voice = c.task && !ctx.static ? createVoice(reply, () => reply.dispatchEvent(new Event('input')), 'thread-mic') : null;
+    /** While the agent works, the button stops it, until there is something to send. */
+    const paintSend = () => {
+      const t = reply.value.trim(), halt = running && !t;
+      send1.disabled = !t && !halt;
+      if (!running) return;
+      send1.innerHTML = halt ? STOP : SEND;
+      send1.title = halt ? 'Stop' : 'Reply (Enter)'; send1.setAttribute('aria-label', halt ? 'Stop' : 'Reply');
+      send1.dataset.fs = halt ? 'task-stop' : 'thread-reply';
+    };
     const submit = async () => {
       const t = reply.value.trim();
       if (!t) return;
-      if (name) { if (!name.value.trim()) return name.focus(); setAuthor(name.value); }
+      voice?.stop();
+      if (name) setAuthor(name.value);
       send1.disabled = true;
       const ops = [{ op: 'reply', parent: c.id, reply: { id: newId('r'), text: t, author: author() || 'Someone', created: new Date().toISOString() } }];
       // Answering the agent's question, or saying "not quite": the task goes back on its list.
       if (c.task && c.resolved) ops.push({ op: 'resolve', id: c.id, resolved: false, by: author() || null, at: new Date().toISOString() });
-      const back = c.task && c.task.status !== 'open' && c.task.status !== 'working', again = ['stuck', 'stopped'].includes(stateOf(c)), to = handTo;
+      const back = c.task && c.task.status !== 'open' && c.task.status !== 'working', again = ['stuck', 'stopped'].includes(stateOf(c)) || (unstarted(c) && ctx.chat.ready()), to = handTo;
       handTo = null;
       if (back) ops.push(sendOp(c)); // an answer, or "not quite": straight back to the agent
       // Empty the box first: the thread is drawn again with the reply in it, keeping only what is still being typed.
@@ -552,11 +659,12 @@ export function createComments(ctx) {
     /** The other agent takes the task, with what is typed in the box. */
     const hand = (to) => { if (reply.value.trim()) { handTo = to; submit(); } else ctx.chat.handOver(c.id, to); };
     reply.value = drafts.get(c.id) || '';
-    send1.disabled = !reply.value.trim();
-    reply.addEventListener('input', () => { send1.disabled = !reply.value.trim(); if (reply.value) drafts.set(c.id, reply.value); else drafts.delete(c.id); grow(); });
+    paintSend();
+    reply.addEventListener('input', () => { paintSend(); if (reply.value) drafts.set(c.id, reply.value); else drafts.delete(c.id); grow(); });
     requestAnimationFrame(grow); // a draft that came along
-    reply.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); submit(); } if (e.key === 'Escape') { e.stopPropagation(); if (docked) reply.blur(); else closePop(); } });
-    send1.addEventListener('click', submit);
+    reply.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); submit(); } if (e.key === 'Escape') { e.stopPropagation(); if (voice?.on()) voice.stop(); else if (docked) reply.blur(); else closePop(); } });
+    reply.addEventListener('beforeinput', () => voice?.stop());
+    send1.addEventListener('click', () => (running && !reply.value.trim() ? ctx.chat.stopTask(c.id) : submit()));
     const variation = c.context?.kind === 'variations';
     // The conversation: what you wrote on the right, everyone else on the left, and what the agent is waiting for.
     const all = [c, ...(c.replies || [])];
@@ -570,7 +678,7 @@ export function createComments(ctx) {
         onclick: () => { closePop(); send([parent ? { op: 'delete', id: x.id, parent: c.id, by: x.author } : { op: 'delete', id: c.id, by: x.author }]); } }) : null;
       return h('div', { class: 'cm-msg' + (me ? ' mine' : '') + (joined ? ' joined' : '') + (said ? ' says-' + said : '') + (x.kind === 'agent' ? ' from-agent' : '') + (x === asking ? ' asking' : '') },
         joined || (c.task && (me || x.kind === 'agent')) ? null : h('div', { class: 'cm-msg-head' }, me ? null : faceOf(x), me ? null : h('b', null, x.author || 'Someone'), h('span', { class: 'muted' }, ago(x.created))),
-        h('div', { class: 'cm-line' }, h('div', { class: 'cm-bubble' }, said ? h('b', { class: 'cm-says' }, said === 'done' ? 'Done' : x === asking ? choosing ? 'Pick one' : 'Needs your answer' : x.author === BOTH ? 'Two versions' : 'Asked') : null, h('p', null, x.text)), del));
+        h('div', { class: 'cm-line' }, h('div', { class: 'cm-bubble' }, said && !(c.task && said === 'done') ? h('b', { class: 'cm-says' }, said === 'done' ? 'Done' : x === asking ? choosing ? 'Pick one' : 'Needs your answer' : x.author === BOTH ? 'Two versions' : 'Asked') : null, h('p', null, x.text)), del));
     };
     const now = () => new Date().toISOString();
     const accept = c.task && c.task.status === 'done' && !c.resolved;
@@ -581,7 +689,7 @@ export function createComments(ctx) {
       const other = job && ctx.chat.otherAgent(job.agent);
       const handBtn = () => (other ? h('button', { class: 'btn small ghost cm-hand', 'data-fs': 'task-hand', title: `${ctx.chat.agentName(other)} goes on from here`, onclick: () => hand(other) }, `Hand over to ${ctx.chat.agentName(other)}`) : null);
       if (c.resolved) {
-        const by = c.resolvedBy && c.resolvedBy === author() ? 'You' : c.resolvedBy || 'Someone';
+        const by = (c.resolvedBy || '') === author() ? 'You' : c.resolvedBy || 'Someone';
         return h('p', { class: 'cm-event ok' }, `✓ ${by} ${c.task?.status === 'done' ? 'said it looks good' : 'resolved this'}${c.resolvedAt ? ' · ' + ago(c.resolvedAt) : ''}`);
       }
       if (accept) {
@@ -594,11 +702,11 @@ export function createComments(ctx) {
       if (st === 'choose') return versions(c.id, job.versions, { pick: (agent) => ctx.chat.pick(c.id, agent), onShow: () => { if (!docked) placePop(); } });
       if (job?.versions && st === 'working') {
         return h('div', { class: 'cm-job' }, h('div', { class: 'vs-now' }, ...job.versions.map((v) => h('p', { class: 'vs-line' }, h('i', { class: 'ch-logo', html: AGENT_LOGOS[v.agent] }),
-          v.status === 'done' ? h('span', null, 'Ready') : v.status === 'error' ? h('span', null, 'Could not finish') : h('span', { class: 'vs-step' }, (v.parts || []).findLast((p) => p.type === 'step')?.label || 'Getting started…')))), act('Stop', 'task-stop', () => ctx.chat.stopTask(c.id)));
+          v.status === 'done' ? h('span', null, 'Ready') : v.status === 'error' ? h('span', null, 'Could not finish') : h('span', { class: 'vs-step' }, (v.parts || []).findLast((p) => p.type === 'step')?.label || 'Getting started…')))));
       }
       if (job && st === 'working') {
         const steps = (job.parts || []).filter((p) => p.type === 'step').map((p) => p.label);
-        return h('div', { class: 'cm-job' }, steps.length ? ctx.chat.steps(steps, true) : h('p', { class: 'ch-working', role: 'status' }, h('span', null, 'Getting started…')), act('Stop', 'task-stop', () => ctx.chat.stopTask(c.id)));
+        return h('div', { class: 'cm-job' }, steps.length ? ctx.chat.steps(steps, true) : h('p', { class: 'ch-working', role: 'status' }, h('span', null, 'Getting started…')));
       }
       if (st === 'waiting') {
         const first = store.comments.find((x) => x.id === job.behind);
@@ -608,25 +716,35 @@ export function createComments(ctx) {
       if (st === 'stuck' || st === 'stopped') return h('div', { class: 'cm-hold' + (st === 'stuck' ? ' warn' : '') }, h('b', null, st === 'stuck' ? `${ctx.chat.agentName(job.agent)} got stuck` : 'Stopped'),
         h('span', null, st === 'stuck' ? job.error : job.versions ? 'Nothing in the project was changed.' : 'What it had changed is kept.'), h('div', { class: 'row' }, act(st === 'stuck' ? 'Try again' : 'Go on', 'task-again', () => ctx.chat.runTasks([c.id])), handBtn()));
       if (status === 'working') return h('p', { class: 'ch-working', role: 'status' }, h('span', null, `${c.task.by || 'Your agent'} is working on it…`));
+      if (unstarted(c)) {
+        const ready = ctx.chat.ready();
+        return h('div', { class: 'cm-hold' }, h('b', null, 'Not started yet'), h('span', null, ready ? 'This is saved, but no agent has picked it up.' : 'This is saved, but no agent is connected.'),
+          h('div', { class: 'row' }, ready ? act(`Start ${ctx.chat.agentName()}`, 'task-start', () => ctx.chat.runTasks([c.id])) : act('Connect an agent', 'task-connect', () => { closePop(); side = null; setOpen(true, 'agent', false); })));
+      }
       if (isSent(c)) return h('p', { class: 'cm-event' }, `Sent to your agent · ${ago(c.task.sent)}`);
       return null;
     };
     let stand = where(accept);
+    // What it read and changed, folded into one line above what it says.
+    const labels = !running && !job0?.versions ? (job0?.parts || []).filter((p) => p.type === 'step').map((p) => p.label) : [];
+    const did = labels.length ? ctx.chat.steps(labels) : null, lastSaid = did && all.findLast((x) => x.kind === 'agent');
     const el = h('div', { class: (docked ? 'cm-side' : 'cm-pop') + ' thread' + (c.resolved ? ' is-resolved' : '') + (c.task ? ' for-agent' : '') },
       h('div', { class: 'cm-pop-head' },
         docked ? h('button', { class: 'btn icon ghost', title: side.ch === 'people' ? 'All comments' : ctx.chat?.available() ? 'Back to the chat' : 'All tasks', 'aria-label': 'Back', 'data-fs': 'thread-back', html: BACK, onclick: () => { side = null; paintPanel(); paintAll(); } }) : null,
-        ...(c.task ? [taskFace(c), h('div', { class: 'cm-who', title: `Task #${numberOf(c)}` }, h('b', null, c.text), docked ? null : whereLine(c))] : [h('span', { class: 'cm-num' }, String(numberOf(c))), h('div', { class: 'grow' })]),
+        ...(c.task ? [taskFace(c), h('div', { class: 'cm-who', title: `Task #${numberOf(c)}` }, h('b', null, c.text), h('small', { title: placeOf(c.anchor, m()) }, [...(docked ? [] : ['Task', screenName(c)]), isSent(c) && !unstarted(c) && stateOf(c) === 'open' ? 'Sent' : TASK_SAYS[stateOf(c)]].filter(Boolean).join(' · ')))] : [h('span', { class: 'cm-num' }, String(numberOf(c))), h('div', { class: 'grow' })]),
         sendable(c) && !accept && !(c.task && c.task.status === 'question') ? h('button', { class: 'btn ghost cm-send', title: c.task ? 'Send this task to your agent now' : 'Make this a task and send it to your agent now', html: SPARK + '<span>Send to agent</span>', onclick: () => sendToAgent([c]) }) : null,
-        accept || (variation && !c.resolved) ? null : h('button', { class: 'btn ghost cm-resolve' + (c.resolved ? ' on' : ''), title: c.resolved ? 'Reopen' : c.task ? 'Close this task without the agent' : 'Resolve', 'aria-label': c.resolved ? 'Reopen' : c.task ? 'Close this task' : 'Resolve',
+        accept || running || (variation && !c.resolved) ? null : h('button', { class: 'btn ghost cm-resolve' + (c.resolved ? ' on' : ''), title: c.resolved ? 'Reopen' : c.task ? 'Close this task without the agent' : 'Resolve', 'aria-label': c.resolved ? 'Reopen' : c.task ? 'Close this task' : 'Resolve',
           onclick: () => send([{ op: 'resolve', id: c.id, resolved: !c.resolved, by: author() || null, at: now() }, ...(c.task && c.resolved ? [{ op: 'task', id: c.id, status: 'open', by: author() || null, at: now() }] : [])]) }, c.resolved ? 'Reopen' : c.task ? '✓' : '✓ Resolve'),
         docked ? h('button', { class: 'btn icon ghost', title: 'Float beside the design', 'aria-label': 'Float beside the design', 'data-fs': 'thread-float', html: TO_FLOAT, onclick: () => undock(c) })
           : dockable(c) ? h('button', { class: 'btn icon ghost', title: 'Keep in the sidebar', 'aria-label': 'Keep in the sidebar', 'data-fs': 'thread-dock', html: TO_SIDE, onclick: () => { setSide(true); dock(c); typeIn(side.el); } }) : null,
-        docked ? null : h('button', { class: 'btn icon ghost', title: 'Close (Esc)', html: '&times;', onclick: closePop })),
+        docked ? null : h('button', { class: 'btn icon ghost', title: 'Close (Esc)', 'aria-label': 'Close', html: CLOSE, onclick: closePop })),
       docked ? h('button', { class: 'cm-goto', title: 'Show this spot on the design', 'data-fs': 'thread-goto', onclick: () => goTo(c) }, whereLine(c), h('span', null, 'Show')) : c.task ? null : whereLine(c),
       ['design', 'edits'].includes(c.context?.kind) ? editsBlock(c.context.edits || []) : null,
-      h('div', { class: 'cm-msgs', role: 'log', 'aria-label': 'Conversation' }, ...all.map(msg), taskPictures(c, () => { const box = el.querySelector('.cm-msgs'); box.scrollTop = box.scrollHeight; if (!docked) placePop(); }), stand),
+      h('div', { class: 'cm-msgs', role: 'log', 'aria-label': 'Conversation' }, ...all.flatMap((x, i) => [x === lastSaid ? did : null, msg(x, i)]), taskPictures(c, () => { const box = el.querySelector('.cm-msgs'); box.scrollTop = box.scrollHeight; if (!docked) placePop(); }), stand),
       name,
-      h('div', { class: 'cm-compose' }, reply, send1));
+      h('div', { class: 'cm-compose' + (voice ? ' full' : '') }, reply, voice?.note || null, voice ? h('div', { class: 'ch-row' }, job0 ? h('span', { class: 'cm-with' }, h('i', { class: 'ch-logo', html: AGENT_LOGOS[job0.versions ? 'both' : job0.agent] || SPARK }), job0.versions ? 'Both' : ctx.chat.modelName(job0.agent)) : null, h('div', { class: 'grow' }), voice.wave, voice.button, send1) : send1));
+    if (!docked && c.task) draggable(el);
+    el.stopVoice = voice?.stop;
     /** New steps: only the end of the conversation is drawn again. */
     el.onJob = () => {
       if (!stand?.classList.contains('cm-job')) return;
@@ -640,6 +758,20 @@ export function createComments(ctx) {
     };
     return el;
   }
+  const screenName = (c) => { const s = m().screens.find((x) => x.id === c.anchor?.screen); return s ? s.title || s.id : placeOf(c.anchor, m()); };
+  /** Held by its header, a conversation can be moved off what it covers. */
+  function draggable(el) {
+    const bar = el.querySelector('.cm-pop-head');
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.button || e.target.closest('button')) return;
+      const r = el.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+      const move = (n) => { if (pop?.el === el) { pop.at = [n.clientX - dx, n.clientY - dy]; placePop(); } };
+      const end = () => { bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', end); bar.removeEventListener('pointercancel', end); };
+      bar.setPointerCapture(e.pointerId); // the apps underneath would take the pointer otherwise
+      bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
+      e.preventDefault();
+    });
+  }
   /** A long thread opens at its newest reply. Drawn again while someone reads further up, it stays there. */
   function readingAt(was) {
     const old = was?.querySelector('.cm-msgs');
@@ -649,8 +781,9 @@ export function createComments(ctx) {
 
   function showThread(c, pin) {
     if (side?.id === c.id) { side = null; paintPanel(); } // one place at a time
-    const el = threadEl(c, false), scroll = readingAt(pop?.id === c.id ? pop.el : null);
-    openPop('thread', el, isSignoff(c) ? { id: c.id, pin, signoff: c } : { id: c.id, pin, scope: scopeKey(c.anchor) });
+    const el = threadEl(c, false), scroll = readingAt(pop?.id === c.id ? pop.el : null), at = pop?.id === c.id ? pop.at : null;
+    if (pop?.id !== c.id) el.classList.add('fresh');
+    openPop('thread', el, isSignoff(c) ? { id: c.id, pin, at, signoff: c } : { id: c.id, pin, at, scope: scopeKey(c.anchor) });
     markOn();
     scroll(el);
   }
@@ -685,6 +818,7 @@ export function createComments(ctx) {
     if (side.key === key && side.el?.parentElement === panel) { panel.firstElementChild.replaceWith(head); return; }
     const typing = side.el ? fieldsOf(side.el) : [], scroll = readingAt(side.el);
     side.key = key;
+    side.el?.stopVoice?.();
     side.el = threadEl(c, true);
     panel.replaceChildren(head, side.el);
     restoreFields(side.el, typing);
@@ -765,7 +899,7 @@ export function createComments(ctx) {
       h('button', { class: 'btn icon ghost', onclick: () => setOpen(false), html: '&times;', title: isAgent ? 'Close (A)' : 'Close (C)' }));
     if (side?.ch === ch) {
       const c = store.comments.find((x) => x.id === side.id);
-      if (c) return paintSide(panel, c, head);
+      if (c) { if (c.task) head.querySelector('b').textContent = `Task #${numberOf(c)}`; return paintSide(panel, c, head); }
       side = null; // deleted
     }
     if (isAgent && ctx.chat?.available()) { panel.replaceChildren(); return; } // the chat shows the tasks (chat.js)
@@ -856,14 +990,41 @@ export function createComments(ctx) {
   /** The cursor changed between the normal one and the one that picks a spot. */
   function onPlacing() {
     document.documentElement.classList.toggle('commenting', placing());
+    document.documentElement.classList.toggle('pointing', placing() && forAgents());
     paintAll();
     ctx.chat?.onPinning();
     ctx.view?.onCommentMode?.(placing());
   }
+  /** E: point at a part of a screen, click it, and write what should change there. */
+  const aimHint = h('div', { id: 'aim-hint', role: 'status', hidden: true }, h('i', { html: AIM }), h('b', null, 'Click what you want to change'),
+    h('span', null, h('kbd', null, '↑'), h('kbd', null, '↓'), 'larger or smaller'), h('span', null, 'Whole screen: click its name'), h('span', null, h('kbd', null, 'Esc'), 'stop'));
+  document.body.append(aimHint);
+  function setAiming(v) {
+    v = !!v;
+    if (v === aiming) return;
+    if (v && asking) setAsking(false);
+    if (v && open && pinning) { pinning = false; paintPanel(); }
+    if (pop?.kind === 'compose') closePop();
+    aiming = v;
+    aimHint.hidden = !v;
+    onPlacing();
+    ctx.onAiming?.(v);
+    // The part already under the pointer, without moving it.
+    const el = v && lastAt && document.elementFromPoint(lastAt.clientX, lastAt.clientY)?.closest('.cm-layer.placing');
+    if (el) el.dispatchEvent(new PointerEvent('pointermove', { ...lastAt, bubbles: true }));
+  }
+  let lastAt = null;
+  window.addEventListener('pointermove', (e) => { lastAt = { clientX: e.clientX, clientY: e.clientY }; }, { passive: true });
+  window.addEventListener('keydown', (e) => {
+    const by = { ArrowUp: 1, ArrowDown: -1 }[e.key];
+    if (!by || e.metaKey || e.ctrlKey || e.altKey || !placing() || !forAgents() || (e.target.closest?.('input, textarea, select, [contenteditable]') && e.target.value !== '')) return;
+    if ([...layers].some((L) => L.hover && L.el.isConnected && L.resize(by))) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
   /** The ask box (chat.js draws it): write, or click the part of a screen you mean. */
   function setAsking(v) {
     v = !!v;
     if (v === asking) return;
+    setAiming(false);
     if (v && open) setOpen(false);
     asking = v;
     if (!v && pop?.kind === 'compose') closePop();
@@ -873,6 +1034,7 @@ export function createComments(ctx) {
 
   function setOpen(v, ch = 'people', pin = true) {
     if (asking) setAsking(false);
+    setAiming(false);
     v = !!v; pin = v && pin;
     if (open === v && (!v || channel === ch) && pinning === pin) return;
     open = v; pinning = pin;
@@ -888,6 +1050,7 @@ export function createComments(ctx) {
     if (e.key !== 'Escape') return;
     if (pop) { closePop(); return; }
     if (asking) return setAsking(false);
+    if (aiming) return setAiming(false);
     if (pinning) setOpen(true, channel, false); // back to the normal cursor, panel stays
     else if (open) setOpen(false);
   });
@@ -924,7 +1087,15 @@ export function createComments(ctx) {
     /** Open a comment's thread beside an element that is not a pin (a row in the Tweaks panel). */
     openThread(id, at) { const c = store.comments.find((x) => x.id === id); if (c && at) showThread(c, at); },
     loaded: () => loadedOnce,
-    apply: send,
+    /** Ops from elsewhere (Components, Tokens, Figma…). A task among them gets its agent here, unless the caller says so itself with sentToast. */
+    async apply(ops) {
+      const sent = ops.filter((o) => o.op === 'send').length, on = listeners();
+      told = false;
+      const ok = await send(ops);
+      if (ok && sent) setTimeout(() => { if (!told) sentToast(sent, sent === 1 ? 'Task sent' : `${sent} tasks sent`, on); }, 60);
+      return ok;
+    },
+    stateOf,
     sentToast,
     /** Comments on a flow step or a whole flow that are not pins (for the Flows panel's buttons). */
     countScope: (key) => store.comments.filter((c) => isNote(c) && !c.resolved && scopeKey(c.anchor) === key).length,
@@ -943,8 +1114,11 @@ export function createComments(ctx) {
     /** A task as a card in the chat; clicking it goes to its spot and opens the thread. */
     taskCard: taskRow,
     tasks: () => store.comments.filter((c) => c.task),
-    isPinning: (ch) => placing() && (!ch || (asking ? 'agent' : channel) === ch),
+    isPinning: (ch) => placing() && (!ch || (asking || aiming ? 'agent' : channel) === ch),
+    aimIcon: AIM,
     isAsking: () => asking,
+    isAiming: () => aiming,
+    setAiming,
     askScreen, taskFace,
     /** What agents are doing changed: pins, rings, rows and open threads say so. */
     onJobs() { if (loadedOnce) refresh(); },
@@ -955,14 +1129,14 @@ export function createComments(ctx) {
       if (row && job.status === 'running') row.textContent = lastStep(job) || 'Working…';
     },
     setAsking,
-    setPinning(v) { if (asking && !v) setAsking(false); else if (open) setOpen(true, channel, !!v); },
+    setPinning(v) { if (asking && !v) setAsking(false); else if (aiming && !v) setAiming(false); else if (open) setOpen(true, channel, !!v); },
     hidden: () => pinsHidden,
     setHidden,
     toggleHidden: () => setHidden(!pinsHidden),
     eyeOff: EYE_OFF, eye: EYE,
     setOpen,
     // Closed: open with the comment cursor. Open with the normal cursor: switch to the comment cursor. Open with the comment cursor: close.
-    // pin = false (the Agent chat): just open and close. A thread kept there comes back with the normal cursor first.
+    // pin = false (the Agent chat): opened before an agent was chosen: just open and close. A thread kept there comes back with the normal cursor first.
     toggle: (ch = 'people', pin = true) => { if (open && channel === ch && (pinning || !pin)) setOpen(false); else setOpen(true, ch, pin && !(!open && side?.ch === ch)); },
     count: (ch) => store.comments.filter((c) => !c.resolved && (ch ? inChannel(c, ch) : isNote(c) || c.task)).length,
     /** Open comments whose anchor passes a test (for the States and Flows lists). */

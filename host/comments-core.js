@@ -172,7 +172,10 @@ const KINDS = { button: 'button', a: 'link', input: 'field', textarea: 'field', 
 /** What a person would call the part under a pin: “Place order” button, before its name in the code. */
 export function partName(info) {
   if (!info) return '';
+  if (['body', 'html'].includes(info.tag)) return 'Whole screen';
   const kind = KINDS[info.tag], text = (info.text || '').trim();
   if (kind && text && text.length <= 32) return `“${text}” ${kind}`;
+  // A part inside a named one has the name of the whole: say its own words first.
+  if (info.target && info.within?.[0] === info.target && text) return `“${text.slice(0, 30)}${text.length > 30 ? '…' : ''}”`;
   return info.target?.replace(/[-_]+/g, ' ') || info.source?.components?.[0] || (text ? `“${text.slice(0, 30)}${text.length > 30 ? '…' : ''}”` : kind || info.tag || '');
 }

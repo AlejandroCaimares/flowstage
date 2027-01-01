@@ -565,7 +565,7 @@ function setTool(id) {
   else if (id === 'hand') { ctx.design?.setOpen(false); ctx.comments?.setPinning(false); setHand(true); }
   else if (id === 'design') { setHand(false); ctx.view?.closeProps?.(); ctx.design.setOpen(true); }
   else if (id === 'props') { setHand(false); ctx.design?.setOpen(false); setTweaksOpen(false); ctx.comments?.setOpen(false, 'people', false); ctx.view?.toggleProps?.(); }
-  else if (id === 'comments' || id === 'agent') { setHand(false); ctx.view?.closeProps?.(); ctx.design?.setOpen(false); setTweaksOpen(false); ctx.comments.setOpen(true, id === 'agent' ? 'agent' : 'people', !(id === 'agent' && ctx.chat?.available())); }
+  else if (id === 'comments' || id === 'agent') { setHand(false); ctx.view?.closeProps?.(); ctx.design?.setOpen(false); setTweaksOpen(false); ctx.comments.setOpen(true, id === 'agent' ? 'agent' : 'people', id !== 'agent' || !ctx.chat?.available() || ctx.chat.ready()); }
   else if (id === 'tweaks') { ctx.view?.closeProps?.(); ctx.design?.setOpen(false); setTweaksOpen(true); }
   if (id === 'section') ctx.view?.setSectionTool?.(true);
   if (['sticky', 'text', 'shape', 'connector'].includes(id)) ctx.view?.setAnnotationTool?.(id);
@@ -593,11 +593,23 @@ function toggleTool(id) {
   if (id === 'props') return setTool('props');
   if (id === 'comments' || id === 'agent') {
     ctx.design?.setOpen(false); setTweaksOpen(false);
-    ctx.comments.toggle(id === 'agent' ? 'agent' : 'people', !(id === 'agent' && ctx.chat?.available())); // normal cursor → comment cursor → closed
+    ctx.comments.toggle(id === 'agent' ? 'agent' : 'people', id !== 'agent' || !ctx.chat?.available() || ctx.chat.ready()); // normal cursor → comment cursor → closed
     return renderToolbar();
   }
   if (toolsOn()[id]) { if (id === 'design') ctx.design.setOpen(false); else setTweaksOpen(false); renderToolbar(); }
   else setTool(id);
+}
+/** Point at a part of a screen and ask about that. */
+function aimAtPart() {
+  if (!ctx.chat?.available()) return;
+  if (!ctx.chat.ready()) return setTool('agent');
+  if (ctx.comments.isAiming()) return ctx.comments.setAiming(false);
+  if (ctx.comments.isOpen('agent')) { ctx.comments.setPinning(!ctx.comments.isPinning('agent')); return renderToolbar(); }
+  setHand(false);
+  ctx.view?.setSectionTool?.(false);
+  ctx.view?.setAnnotationTool?.(null);
+  ctx.design?.setOpen(false);
+  ctx.comments.setAiming(true);
 }
 /** Ask for a change: the message box takes the toolbar's place, or (sidebar open) gets the caret there. */
 function askForChange() {
@@ -659,6 +671,7 @@ function renderToolbar() {
       onclick: () => ctx.comments.toggleHidden(), html: ctx.comments.hidden() ? ctx.comments.eyeOff : ctx.comments.eye || ctx.comments.icon }) : null,
   ];
   const ask = [
+    ctx.chat?.available() ? h('button', { class: 'tb-btn', 'data-fs': 'ask-target', 'data-tb': 'Change a part of a screen', 'data-tbk': 'E', 'aria-label': 'Change a part of a screen (E)', onclick: aimAtPart, html: ctx.comments.aimIcon }) : null,
     ctx.chat?.available() ? h('button', { class: 'tb-ask' + (ctx.chat.running() ? ' busy' : ''), 'data-fs': 'ask-open', 'data-tb': ctx.chat.running() ? `${ctx.chat.agentName()} is working. Ask for something else` : 'Ask for a change', 'data-tbk': 'Q', 'aria-label': 'Ask for a change (Q)', onclick: askForChange },
       h('i', { html: ctx.comments.agentIcon }), h('span', null, 'Ask for a change')) : null,
   ];
@@ -840,6 +853,7 @@ async function boot() {
     ctx.chat?.onAsking(on);
     renderToolbar();
   };
+  ctx.onAiming = (on) => { document.documentElement.classList.toggle('aiming', on); renderToolbar(); };
   let agentOpen = false;
   ctx.onCommentsOpen = (open) => {
     $('#comments').classList.toggle('open', ctx.comments.isOpen('people'));
@@ -965,6 +979,7 @@ async function boot() {
     else if (e.key === 't' || e.key === 'T') toggleTool('tweaks');
     else if ((e.key === 'a' || e.key === 'A') && ctx.comments && !ctx.static) { e.preventDefault(); toggleTool('agent'); } // not typed into the message box it opens
     else if ((e.key === 'q' || e.key === 'Q') && ctx.chat?.available() && route().name !== 'capture') { e.preventDefault(); askForChange(); }
+    else if (e.key.toLowerCase() === 'e' && !e.shiftKey && !e.altKey && !e.repeat && ctx.chat?.available() && route().name !== 'capture') { e.preventDefault(); aimAtPart(); }
     else if ((e.key === 'c' || e.key === 'C') && e.shiftKey) ctx.comments.toggleHidden();
     else if (e.key === 'c' || e.key === 'C') toggleTool('comments');
     else if ((e.key === 'd' || e.key === 'D') && ctx.design?.enabled() && route().name !== 'capture') toggleTool('design');

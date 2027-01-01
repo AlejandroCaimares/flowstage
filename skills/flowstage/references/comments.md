@@ -52,7 +52,7 @@ Work it like any task (`task start` → code → `shot` → `task done`), and:
 
 ## Chat in the host
 
-People can also write to Claude Code or Codex in the host: **Ask for a change** (`Q`, in the toolbar; clicking a part of a screen leaves a task on it) or **Agent chat** (`A`), where their tasks are lines in the same chat. Flowstage runs that agent itself, in the project's folder, and while Chat is on **Send to agent** starts it when nobody is listening. Each task gets an agent of its own in a copy of the project, and Flowstage brings its changes in and writes its replies: there, don't run `flowstage task`. If you were started that way (your first message says so), new messages reach you on their own: don't run `flowstage wait`, `watch` or `dev`.
+People can also write to Claude Code or Codex in the host: **Ask for a change** (`Q`, in the toolbar; clicking a part of a screen leaves a task on it, its name means the whole screen) or **Agent chat** (`A`), where their tasks are lines in the same chat. Flowstage runs that agent itself, in the project's folder, and while Chat is on **Send to agent** starts it when nobody is listening. Each task gets an agent of its own in a copy of the project, and Flowstage brings its changes in and writes its replies: there, don't run `flowstage task`. If you were started that way (your first message says so), new messages reach you on their own: don't run `flowstage wait`, `watch` or `dev`.
 
 ## Listening ("listen for my comments")
 

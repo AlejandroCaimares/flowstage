@@ -179,7 +179,7 @@ export function mountPrototype(root, ctx, route) {
       f.screen.append(ctx.comments.layer({ w: d.w, h: d.h, device: d.id, radius: f.screen.style.borderRadius, key: 'app:' + s.id,
         shows: () => screenOf(f)?.id, epoch: () => hrefOf(f) + (f.bridge ? '|b' : ''),
         resolve: (t) => (f.bridge ? f.rpc('rect', { target: t, timeout: 1500 }).then((r) => r && { x: r.x + r.w / 2, y: r.y + r.h / 2 }) : null),
-        inspect: (x, y) => (f.bridge ? f.rpc('inspect', { x, y }, 1500) : null),
+        inspect: (x, y, how) => (f.bridge ? f.rpc('inspect', { x, y, ...how }, 1500) : null),
         anchor: () => { const sc2 = screenOf(f); return sc2 ? { view: 'prototype', screen: sc2.id, surface: s.id } : { view: 'prototype', surface: s.id, path: pathOf(f) }; },
         match: (c) => { const a = c.anchor; if (a.view === 'flow') return false; const sc2 = screenOf(f); return sc2 ? a.screen === sc2.id : !a.screen && a.surface === s.id && a.path === pathOf(f); } }));
       // Design mode: select and change layers on this screen (a preview over the app).

@@ -83,7 +83,7 @@ async function send(ctx, page, text, dialog, control) {
     context:{kind:'components',request:'generate'},task:{to:'agent'} };
   control.disabled = true;
   const ok = await ctx.comments.apply([{op:'add',comment},{op:'send',id:comment.id,to:'agent',by:author,at}]).catch(()=>false);
-  if (ok) { dialog.close(); ctx.toast('Task queued for the project agent.'); }
+  if (ok) { dialog.close(); }
   else { control.disabled = false; ctx.toast('Could not queue the task.', 'error'); }
 }
 

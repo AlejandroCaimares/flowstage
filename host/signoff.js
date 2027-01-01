@@ -104,10 +104,10 @@ export function createSignoff(ctx) {
     const author = ctx.comments.author();
     const note = h('textarea', { class: 'cm-text so-note', rows: 3, placeholder: pop.choice === 'changes' ? 'What needs to change? (required)' : 'Note (optional)' });
     note.value = pop.typed;
-    const name = author ? null : h('input', { class: 'fs-input cm-name', placeholder: 'Your name', value: pop.name || '' });
+    const name = author ? null : h('input', { class: 'fs-input cm-name', placeholder: 'Your name (optional)', 'aria-label': 'Your name (optional)', value: pop.name || '' });
     name?.addEventListener('input', () => { pop.name = name.value; ok(); });
     const go = h('button', { class: 'btn primary', type: 'button' }, VERB[pop.choice] || 'Save');
-    const ok = () => { go.disabled = !pop.choice || (pop.choice === 'changes' && !note.value.trim()) || (name && !name.value.trim()); };
+    const ok = () => { go.disabled = !pop.choice || (pop.choice === 'changes' && !note.value.trim()); };
     note.addEventListener('input', () => { pop.typed = note.value; ok(); });
     note.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); if (!go.disabled) go.click(); } });
     go.addEventListener('click', () => submit(note.value, name ? name.value : null));

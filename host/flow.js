@@ -104,7 +104,7 @@ export function mountFlow(root, ctx, route) {
       f.screen.append(ctx.comments.layer({ w: d.w, h: d.h, device: d.id, radius: f.screen.style.borderRadius, key: 'flow:' + s.id,
         epoch: () => `${flow.id}:${done}:${f.bridge ? 1 : 0}`,
         resolve: (t) => (f.bridge ? f.rpc('rect', { target: t, timeout: 1500 }).then((r) => r && { x: r.x + r.w / 2, y: r.y + r.h / 2 }) : null),
-        inspect: (x, y) => (f.bridge ? f.rpc('inspect', { x, y }, 1500) : null),
+        inspect: (x, y, how) => (f.bridge ? f.rpc('inspect', { x, y, ...how }, 1500) : null),
         where: 'Pause the flow to comment on a step.',
         anchor: () => (still() ? { view: 'flow', flow: flow.id, step: done, surface: s.id, ...(iteration && { iteration }) } : null),
         match: (c) => still() && c.anchor.view === 'flow' && !c.anchor.scope && c.anchor.flow === flow.id && (c.anchor.iteration ?? null) === iteration && (c.anchor.step || 0) === done && (c.anchor.surface || surfaces[0].id) === s.id }));

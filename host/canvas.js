@@ -121,6 +121,7 @@ export function mountCanvas(root, ctx, route) {
   const showArrows = () => ctx.prefs.canvasArrows !== false;
   const imageOnly = cfg.render === 'image';
   let designCard = null;
+  let aimed = null; // the screen someone is picking a part of: its app runs, at any zoom
   const treeFrames = new Set();
   const frames = canvasFrames(ctx, viewport, {
     cards: () => isComponents() || captureMode ? [] : activeCards, zoom: () => z,
@@ -129,7 +130,7 @@ export function mountCanvas(root, ctx, route) {
       const preferred = ctx.design?.isOpen() && (designCard
         || activeCards.find((c) => ids.has(c.el.dataset.boardId))
         || cards.get(editor.selected()));
-      return [preferred, ...[...treeFrames].reverse().map(({ card }) => card)];
+      return [preferred, aimed, ...[...treeFrames].reverse().map(({ card }) => card)];
     },
     paint() { ctx.comments.paint(); drawArrows(); },
     thumbs: true,
@@ -219,7 +220,7 @@ export function mountCanvas(root, ctx, route) {
     const pins = h('div', { class: 'cv-pins', style: `left:${f.screenOffset.x}px;top:${f.screenOffset.y}px;width:${d.w}px;height:${d.h}px` },
       ctx.comments.layer({ w: d.w, h: d.h, device: d.id, radius, key: 'card:' + id, shows: () => id,
         resolve: (t) => f.bridge ? f.rpc('rect', { target: t, timeout: 1500 }).catch(() => null).then((r) => r ? { x: r.x + r.w / 2, y: r.y + r.h / 2 } : entry.rects?.[t]) : entry.rects?.[t],
-        inspect: (x, y) => f.bridge ? f.rpc('inspect', { x, y }, 1500) : null,
+        inspect: (x, y, how) => inspectCard(entry, { x, y, ...how }),
         epoch: () => `${frames.epoch()}:${entry.geometry ?? 0}:${f.bridge}`,
         anchor: () => ({ view: 'canvas', page: pageId, screen: id }), match: (c) => c.anchor.view !== 'flow' && c.anchor.screen === id }));
     pins.append(ctx.design.layer(f, { screen: () => id, anchor: () => ({ view: 'canvas', page: pageId, screen: id }), name: () => sc.title || sc.id }));
@@ -923,6 +924,19 @@ export function mountCanvas(root, ctx, route) {
   /** The Tokens, Components or Docs view of the page that is open (null for a board page). */
   const pageView = () => { const k = pageOf(model())?.kind; return k === 'tokens' ? tokensView : k === 'components' ? componentsView : k === 'docs' ? docsView : null; };
   ctx.refreshLayers = () => layers?.paint();
+  /** The part of a screen at a point. A card that shows its picture starts its app first. */
+  async function inspectCard(c, at) {
+    const f = c.frame, asleep = !f.bridge;
+    if (aimed !== c) { aimed = c; mountVisible(); }
+    if (asleep) await waitFor(() => f.bridge || aimed !== c, 8000, 60);
+    // Just started, the app may not have drawn yet.
+    for (let tries = asleep ? 12 : 1; f.bridge; tries--) {
+      const part = await f.rpc('inspect', at, 1500).catch(() => null);
+      if (tries <= 1 || aimed !== c || (part && !['body', 'html', 'none'].includes(part.tag))) return part;
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    return null;
+  }
   async function withLayerFrame(id, fn, missing = { message: 'This screen has no Flowstage bridge, so its layers can’t be read.' }) {
     const c = activeCards.find((card) => card.el.dataset.boardId === id);
     if (!c) return missing;
@@ -1129,7 +1143,8 @@ export function mountCanvas(root, ctx, route) {
   viewport.addEventListener('pointermove', (e) => {
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (!drag.moved && Math.abs(dx) + Math.abs(dy) > 3) { drag.moved = true; viewport.classList.add('panning'); viewport.setPointerCapture(drag.id); }
+    // Picking a part, a click that slips a little is still a click.
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) > (ctx.comments.isPinning() ? 12 : 3)) { drag.moved = true; viewport.classList.add('panning'); viewport.setPointerCapture(drag.id); }
     if (!drag.moved) return;
     tx = drag.tx + dx; ty = drag.ty + dy; apply();
   });
@@ -1640,6 +1655,7 @@ export function mountCanvas(root, ctx, route) {
       paintSectionMenu();
       mountVisible();
     },
+    onCommentMode(on) { if (!on && aimed) { aimed = null; mountVisible(); } },
     onTweak() { reloadAll(); },
     onBranches: () => refreshBranches(),
     onTokens: () => tokensView?.refresh(),

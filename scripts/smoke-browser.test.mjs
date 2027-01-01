@@ -207,7 +207,7 @@ test('a task thread shows the question, the review and the acceptance; a comment
       const box = $('.cm-pop.thread textarea');
       box.value = 'The dark one'; box.dispatchEvent(new Event('input'));
       box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-      await until('the question answered', () => !$('.cm-msg.asking') && $('.cm-msg.says-question') && $('.cm-event'));
+      await until('the question answered', () => !$('.cm-msg.asking') && $('.cm-msg.says-question') && $('.cm-pop .cm-event, .cm-pop .cm-hold'));
       const at = new Date().toISOString();
       await ops([{ op: 'reply', parent: 'c1', reply: { id: 'd1', text: 'Dark orange now.', author: 'Claude', kind: 'agent', says: 'done', created: at } }, { op: 'task', id: 'c1', status: 'done', by: 'Claude', at }]);
       (await until('the review', () => $('.cm-pop.thread [data-fs="thread-good"]'))).click();
@@ -237,6 +237,8 @@ test('a task thread shows the question, the review and the acceptance; a comment
 test('Ask for a change: the box takes the toolbar’s place, and clicking a part asks about it with what was typed', async (t) => {
   const { tmp, dir } = tmpProject();
   const fake = path.join(tmp, 'claude'), was = process.env.FLOWSTAGE_CLAUDE_BIN;
+  const file = path.join(dir, 'flowstage.json'), { components, ...bare } = JSON.parse(fs.readFileSync(file, 'utf8')); // no gallery yet: the Components page offers to ask for one
+  fs.writeFileSync(file, JSON.stringify(bare, null, 2));
   fs.writeFileSync(fake, `#!${process.execPath}\nif (process.argv[2] === 'auth') console.log('{"loggedIn":true}');\nelse { console.log('{"type":"system","session_id":"s"}'); console.log('{"type":"result","is_error":false}'); }\n`, { mode: 0o755 });
   process.env.FLOWSTAGE_CLAUDE_BIN = fake;
   let host;
@@ -277,10 +279,72 @@ test('Ask for a change: the box takes the toolbar’s place, and clicking a part
       document.activeElement.blur(); press('q'); type(fs('chat-input'), 'Calmer, please');
       fs('chat-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       await until('another agent', () => $('#askbox').hidden && $('#agent-tray .tray-pill.st-done .tray-text')?.textContent === 'Calmer, please');
-      press('q'); type(fs('chat-input'), 'half typed');
+      // E, zoomed out, where a screen is only a picture: its app starts, and the part can be made larger.
+      document.activeElement.blur();
+      for (let i = 0; i < 8; i++) press('-');
+      await until('pictures only', () => !$('.cv-live'));
+      press('e');
+      if ($('#aim-hint').hidden || !$('#askbox').hidden) return 'E did not start pointing';
+      const far = await until('the far screen', () => $('.cv-card[data-id="cart"] .cm-layer.placing-agent')), fb = far.getBoundingClientRect();
+      const there = { clientX: fb.left + fb.width / 2, clientY: fb.top + fb.height * 0.92, bubbles: true };
+      await until('the far part', () => { far.dispatchEvent(new PointerEvent('pointermove', there)); return $('.cm-mark.hover span')?.textContent.includes('“Place order” button'); });
+      press('ArrowUp');
+      await until('a larger part', () => { const s = $('.cm-mark.hover span')?.textContent; return s && !s.includes('button'); });
+      press('ArrowDown');
+      await until('the button again', () => $('.cm-mark.hover span')?.textContent.includes('“Place order” button'));
+      far.dispatchEvent(new MouseEvent('click', { ...there, cancelable: true }));
+      await until('what it is about', () => $('.ask-part .cm-what')?.textContent.includes('“Place order” button'));
+      type(fs('ask-part-input'), 'Rounder');
+      fs('part-up').click();
+      await until('larger, text kept', () => !$('.ask-part .cm-what').textContent.includes('button') && fs('ask-part-input').value === 'Rounder');
+      fs('part-down').click();
+      await until('smaller', () => $('.ask-part .cm-what').textContent.includes('“Place order” button'));
+      fs('ask-part-send').click();
+      await until('pointing over', () => $('#aim-hint').hidden && !$('.cm-pop') && $('#toolbar [data-fs="ask-target"]'));
+      // A points too. Empty space picks nothing, a screen's name is the whole screen, and nobody is asked for a name.
+      press('a');
+      await until('A points', () => document.documentElement.classList.contains('pointing') && $('#agent.open'));
+      far.dispatchEvent(new MouseEvent('click', { clientX: fb.left + fb.width / 2, clientY: fb.top + fb.height * 0.75, bubbles: true, cancelable: true }));
+      await until('nothing picked there', () => !$('.cm-pop') && $('#toasts')?.textContent.includes('Nothing there to pick'));
+      $('.cv-card[data-id="cart"] .cv-title b').click();
+      await until('the whole screen', () => $('.ask-part .cm-what')?.textContent === 'Whole screen');
+      if ($('.cm-name')) return 'asked for a name';
+      // Talking: it asks for the microphone first, and says so when it is refused.
+      const media = (f) => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: f } });
+      window.SpeechRecognition = class { start() { this.onstart(); this.onresult({ results: [[{ transcript: 'calmer' }], [{ transcript: 'please' }]] }); } abort() {} };
+      media(() => Promise.reject(new DOMException('Permission denied by system', 'NotAllowedError')));
+      fs('part-mic').click();
+      await until('why not', () => /System Settings|privacy settings/.test($('.ask-part .ch-voice').textContent));
+      let asked = 0;
+      media(async () => { asked++; return { getTracks: () => [{ stop() {} }] }; });
+      fs('part-mic').click();
+      await until('what was said', () => fs('ask-part-input').value === 'calmer please' && $('.ask-part .ch-mic.live'));
+      if (asked !== 1 || !$('.ask-part .ch-voice').hidden) return 'the microphone was not asked for';
+      fs('part-mic').click();
+      if ($('.ch-mic.live')) return 'still listening';
+      fs('part-close').click();
+      if ($('.cm-pop')) return 'the box did not close';
+      press('a');
+      await until('A closes', () => !$('#agent.open') && !document.documentElement.classList.contains('pointing'));
+      // A task that was saved while no agent took it says so, and starts from its thread.
+      const sent = new Date().toISOString();
+      await fetch('__fs/comments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ops: [{ op: 'add', comment: { id: 'cleft', anchor: { view: 'canvas', screen: 'cart', x: 40, y: 200 }, text: 'Left behind', author: 'Pat', created: sent, task: { to: 'agent' } } }, { op: 'send', id: 'cleft', to: 'agent', by: 'Pat', at: sent }] }) });
+      (await until('its pin', () => $('.cv-card[data-id="cart"] .cm-pin[data-id="cleft"]'))).click();
+      (await until('not started', () => $('.cm-pop')?.textContent.includes('Not started yet') && fs('task-start'))).click();
+      await until('started', () => $('.cm-pop .cm-review'));
+      // A button elsewhere that sends a task starts an agent too.
+      location.hash = '#/canvas?page=page-components';
+      const card = (text) => [...document.querySelectorAll('.tk-source')].find((x) => x.textContent.includes(text));
+      (await until('the gallery button', () => card('Add a components gallery route'))).click();
+      await until('the gallery task done', () => card('Ready to review'));
+      location.hash = '#/canvas?focus=cart';
+      await until('back', () => $('.cv-card[data-id="cart"]'));
+      if ($('.cm-pop')) press('Escape'); // shortcuts wait while a conversation is open
+      press('q'); if ($('#askbox').hidden) return 'Q did nothing';
+      type(fs('chat-input'), 'half typed');
       document.activeElement.blur(); // in the box, A is a letter
       press('a');
-      if (!$('#agent.open .ch-panel [data-fs="chat-input"]') || fs('chat-input').value !== 'half typed' || !$('#askbox').hidden) return 'the sidebar did not take the message box';
+      if (!$('#agent.open .ch-panel [data-fs="chat-input"]') || fs('chat-input').value !== 'half typed' || !$('#askbox').hidden) return 'the sidebar did not take the message box: ' + JSON.stringify([!!$('#agent.open'), !!$('#agent.open .ch-panel [data-fs="chat-input"]'), fs('chat-input').value, $('#askbox').hidden, $('.cm-pop')?.className, document.activeElement.tagName]);
       return 'ok';
     } catch (e) { return e.message; }
   };
@@ -289,8 +353,9 @@ test('Ask for a change: the box takes the toolbar’s place, and clicking a part
       '--out', path.join(tmp, 'shot.png')], { encoding: 'utf8', timeout: 60000 });
     if (/No Chrome found/.test(r.stdout + r.stderr)) return t.skip('needs Chrome');
     assert.match(r.stdout + r.stderr, /eval: "ok"/, r.stdout + r.stderr);
-    const [c, whole] = JSON.parse(fs.readFileSync(path.join(dir, 'comments.json'), 'utf8')).comments;
+    const [c, whole, far] = JSON.parse(fs.readFileSync(path.join(dir, 'comments.json'), 'utf8')).comments;
     assert.deepEqual([whole.anchor.screen, whole.anchor.whole, whole.task.status], ['cart', true, 'done']);
+    assert.deepEqual([far.text, far.anchor.target, far.context.tag, far.context.pick], ['Rounder', 'place', 'button', undefined]);
     assert.equal(c.text, 'Make this green');
     assert.equal(c.anchor.target, 'place');
     assert.ok(c.task.sent);
