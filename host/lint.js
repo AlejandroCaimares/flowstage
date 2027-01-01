@@ -46,7 +46,7 @@ export function createLint(ctx, refresh) {
     if (open()) {
       close();
       refresh();
-      document.querySelector('[data-fs="lint"]')?.focus();
+      document.querySelector('[data-fs="more"]')?.focus();
       return;
     }
     panel.hidden = false;

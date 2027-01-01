@@ -1,5 +1,5 @@
 // Figma plugin sandbox. Only accepts a declarative snapshot or a read request.
-figma.showUI(__html__, { width: 380, height: 560, themeColors: true, title: 'Flowstage · Sync' });
+figma.showUI(__html__, { width: 380, height: 600, themeColors: true, title: 'Flowstage · Sync' });
 const key = 'flowstage';
 const tag = (node, data) => node.setPluginData(key, JSON.stringify(data));
 const read = node => JSON.parse(node.getPluginData(key) || 'null');
@@ -1454,7 +1454,9 @@ async function describeFrame(root) {
   return {links,layers};
 }
 
-async function review(project,scope,pageIds,pinned) {
+const exportable = n => !!(n.visible && n.width && n.height && n.absoluteBoundingBox);
+
+async function review(project,scope,pageIds,pinned,progress) {
   const changes = [], frames = [], variablesData = [], page = figma.currentPage;
   if (scope === 'changes') {
     const latest = linkedFrames(project);
@@ -1478,16 +1480,19 @@ async function review(project,scope,pageIds,pinned) {
       const c = collections.find(c => c.id === v.variableCollectionId);
       variablesData.push({id:v.id,name:v.name,collection:c && c.name,collectionId:v.variableCollectionId,defaultModeId:c && c.defaultModeId,modes:c && c.modes,type:v.resolvedType,values:v.valuesByMode});
     }
-    let total = 0, top = 0;
-    for (const p of pages) {
-      const nodes = pinned || (scope === 'selection' ? p.selection : p.children.filter(n => {
-        if (['COMPONENT','COMPONENT_SET'].includes(n.type) && (read(n) || {}).component) return false;
-        return ['FRAME','COMPONENT','COMPONENT_SET','INSTANCE','SECTION'].includes(n.type);
-      }));
+    let total = 0, top = 0, done = 0;
+    const sources = pages.map(p => pinned || (scope === 'selection' ? p.selection : p.children.filter(n => {
+      if (['COMPONENT','COMPONENT_SET'].includes(n.type) && (read(n) || {}).component) return false;
+      return ['FRAME','COMPONENT','COMPONENT_SET','INSTANCE','SECTION'].includes(n.type);
+    })));
+    const count = sources.reduce((n,nodes) => n+nodes.filter(exportable).length,0);
+    for (const [index,p] of pages.entries()) {
+      const nodes = sources[index];
       if (!nodes.length) continue;
       const minY = Math.min(...nodes.map(n=>n.y));
       for (const n of nodes) {
-        if (!n.visible || !n.width || !n.height || !n.absoluteBoundingBox) continue;
+        if (!exportable(n)) continue;
+        if (progress) progress(n.name,++done,count);
         const png = figma.base64Encode(await n.exportAsync({format:'PNG',useAbsoluteBounds:true,constraint:{type:'SCALE',value:Math.min(1,2400/Math.max(n.width,n.height))}}));
         total += png.length;
         if (total > 120*1024*1024) throw Error('Over 120 MiB. Send a smaller selection.');
@@ -1534,6 +1539,13 @@ async function checkSelection(msg) {
   return Object.assign(result,status,{sourceId:figma.root.getPluginData('flowstageFile')});
 }
 
+// Tell the panel what is selected, so it can offer that first. Sent without a request: nothing waits for it.
+function tellSelection() {
+  const frames = figma.currentPage.selection.filter(exportable);
+  figma.ui.postMessage({type:'selection',count:frames.length,names:frames.slice(0,3).map(n=>n.name)});
+}
+if (figma.on) for (const event of ['selectionchange','currentpagechange']) figma.on(event,tellSelection);
+
 let pending = null, busy = false;
 figma.ui.onmessage = async msg => {
   const reply = result => figma.ui.postMessage(Object.assign({request:msg.request,project:msg.project},result));
@@ -1543,6 +1555,7 @@ figma.ui.onmessage = async msg => {
     if (msg.action === 'init') {
       const pairing = figma.root.getPluginData('flowstageFile') && await figma.clientStorage.getAsync(localKey());
       reply({type:'ready',pairing,file:figma.root.name});
+      if (figma.on) tellSelection();
     } else if (msg.action === 'sourceEdits') {
       reply({type:'sourceSaved',message:await editSource(msg.file,msg.edits)});
     } else if (msg.action === 'pages') {
@@ -1626,7 +1639,7 @@ figma.ui.onmessage = async msg => {
     } else if(msg.action==='watch' || msg.action==='poll') {
       reply(JSON.parse(JSON.stringify(await checkSelection(msg))));
     } else if (msg.action === 'review') {
-      const result=await review(msg.project,msg.scope,msg.pageIds);
+      const result=await review(msg.project,msg.scope,msg.pageIds,null,(name,done,count)=>reply({type:'progress',name,done,count}));
       // A node ID is unique only within its file. Reuse the non-secret pairing identifier.
       if(msg.editable && !figma.root.getPluginData('flowstageFile'))figma.root.setPluginData('flowstageFile',msg.request);
       result.sourceId=figma.root.getPluginData('flowstageFile');

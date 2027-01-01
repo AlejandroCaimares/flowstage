@@ -10,7 +10,7 @@ An app with its own dev server (`app.url` on localhost) reaches guests through F
 
 ## Open on a phone or tablet
 
-When the user wants to see it on their phone: tell them to press **Device** (top right) and scan the QR code. (From the terminal the same link is `http://<lan-ip>:<port>/?key=<code>#/device` once the server runs with `--host`.)
+When the user wants to see it on their phone: tell them to choose **Share → Open on device** (top right) and scan the QR code. (From the terminal the same link is `http://<lan-ip>:<port>/?key=<code>#/device` once the server runs with `--host`.)
 
 - The sheet puts the server on the Wi-Fi if it isn't yet (a local-only switch that adds an access code; anyone on the Wi-Fi with the code can open it, until the server stops). Don't switch it on for them unprompted.
 - `#/device` shows the app alone, full screen at the phone's real size, safe areas reported to the app as `--fs-safe-top` / `--fs-safe-bottom` (the same variables a drawn device sets). `#/device?screen=<id>` starts on a screen.

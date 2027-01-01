@@ -31,20 +31,17 @@ nav button[aria-pressed=true],.seg button[aria-pressed=true]{background:var(--bg
 summary{cursor:pointer}summary::after{content:"⌄"}details[open] summary::after{transform:rotate(180deg)}#refresh{height:24px;padding:0 4px}#meta{color:var(--sub);font-size:11.5px;overflow-wrap:anywhere}#preview{border:1px solid var(--line);border-radius:12px;margin-top:10px;overflow:hidden}
 #totals{display:flex;gap:0;background:var(--bg2);padding:10px 0}#totals span{flex:1;display:flex;align-items:center;flex-direction:column;color:var(--sub);font-size:11px}
 #totals span+span{border-left:1px solid var(--line2)}#totals b{font-size:17px;font-variant-numeric:tabular-nums;color:var(--text)}#totals .warn b,.warn{color:var(--warn)}
-#changes{overflow:auto;max-height:169px}.change{padding:9px 11px;gap:9px;border-top:1px solid var(--line);display:flex;align-items:center;font-size:12px}
+#changes{overflow:visible}.change.both{flex-wrap:wrap}.change.both>.grow{flex-basis:100%}.change.both>[aria-pressed]{flex:1 1 auto;min-width:0;gap:0;white-space:pre;font-size:11px;padding:0 5px}.change{padding:9px 11px;gap:9px;border-top:1px solid var(--line);display:flex;align-items:center;font-size:12px}
 .change small{display:block;font-size:11px;margin:2px 0 0}.change button{font-size:11px;height:26px;padding:0 7px}
 .change .locate{flex:none;width:26px;padding:0}.change .locate:hover{background:var(--tint);color:var(--accent)}.change label{cursor:pointer}.change em{color:var(--accent);font-weight:600;font-size:16px;font-style:normal}
 .actions{margin:10px 0}.actions button{flex:1;font-size:12px;padding:0 6px}
-#more{display:flex;flex-direction:column;margin:14px 0;gap:6px}#more button{text-align:left;justify-content:space-between}
-#more button[aria-pressed=true]{background:var(--tint);color:var(--accent);border-color:var(--accent)}
-#more button[aria-pressed=true]::after{content:'✓'}
 #activity{border-top:1px solid var(--line);margin-top:10px;padding-top:13px}
 #activity div{font-size:12px;padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 #activity small{display:block;margin:0}#status{font-size:12px;background:var(--bg2);border-radius:9px;padding:10px;margin:10px 0 0;overflow-wrap:anywhere}
 #status:empty{display:none}#status.error{color:var(--warn)}#version{margin-top:6px}#autoRow{margin-top:13px}
 #newProject{margin:10px 0 6px}
 #start .row{margin-bottom:15px}#start h2{font-size:16px}
-#start label{margin:9px 0}#pageList{overflow:auto;max-height:106px;padding:0 6px}
+#start label{margin:9px 0}#pageList{overflow:auto;max-height:148px;padding:0 6px}
 #start .seg{margin:7px 0 12px}#reviewBox{padding:12px;border-radius:10px;background:var(--bg2);margin:12px 0;overflow-wrap:anywhere}
 #reviewBox p{margin:4px 0}#start button.primary{margin-top:10px}
 #pair .illustration{height:106px;margin-bottom:16px}
@@ -57,14 +54,47 @@ nav button[data-tab=components]{flex:1.55}
 .family .token b{max-width:51%;text-align:right}
 .family .token.long{display:block}.family .token.long b{display:block;max-width:none;text-align:left;margin-top:4px;line-height:1.45;color:var(--text)}
 .family .token{display:flex;gap:8px;align-items:center;font:11px ui-monospace,monospace;padding:5px;background:var(--bg2);border-radius:5px}
-#families{max-height:244px;overflow:auto}
+#start legend,.group{font-weight:600;font-size:12px;margin:14px 0 0;display:block}
+.actions .primary{height:36px}
+.steps{margin:12px 0;padding:0;list-style:none;counter-reset:step}
+.steps li{counter-increment:step;display:flex;gap:9px;font-size:12px;color:var(--sub);margin:8px 0}
+.steps li::before{content:counter(step);flex:none;width:19px;height:19px;border-radius:50%;background:var(--tint);color:var(--accent);font-size:11px;font-weight:600;display:grid;place-items:center}
+.steps b{color:var(--text)}
+.thumbs{display:flex;justify-content:center;align-items:center;height:112px;margin:4px 0 12px}
+.thumbs img{height:92px;max-width:104px;object-fit:cover;object-position:top;border-radius:7px;border:1px solid var(--line2);background:var(--bg);box-shadow:0 4px 12px #1010201f;margin:0 -9px;animation:deal .42s cubic-bezier(.2,.9,.3,1.2) backwards}
+.thumbs img:nth-child(1){rotate:-5deg}.thumbs img:nth-child(3){rotate:5deg}.thumbs img:only-child{rotate:none}
+.thumbs img:nth-child(2){z-index:1;animation-delay:.07s}.thumbs img:nth-child(3){animation-delay:.14s}
+@keyframes deal{from{opacity:0;translate:0 14px;scale:.92}}
+.done{text-align:center;padding:18px 15px}.done svg{width:42px;height:42px;color:var(--good);display:block;margin:0 auto 8px}
+.done b{font-size:14px}.done p{margin:4px 0 0}
+.done.fresh circle{stroke-dasharray:64;animation:draw .45s ease-out backwards}.done.fresh path{stroke-dasharray:20;animation:draw .28s .32s ease-out backwards}
+@keyframes draw{from{stroke-dashoffset:64}}
+.sw{display:inline-block;width:10px;height:10px;border-radius:3px;border:1px solid var(--line2);margin-right:4px;vertical-align:-1px}
+#status.moving{position:relative;overflow:hidden;padding-bottom:13px}
+#status.moving::after{content:'';position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--accent);transform-origin:left;transform:scaleX(var(--done,0));transition:transform .2s}
+header{position:relative;flex:none}
+body{display:flex;flex-direction:column;height:100vh}main{flex:1;min-height:0;overflow:auto}
+#status{flex:none;margin:0 12px 12px;max-height:120px;overflow:auto}
+.actions{position:sticky;bottom:-17px;margin:0 -18px;padding:10px 18px;background:var(--bg);z-index:1}
+.figma-dark :is(nav,.seg) button[aria-pressed=true]{background:#4a4a54}
+#pair.connecting .illustration,#pair.returning .illustration{display:none}
+#saved{padding:14px;border:1px solid var(--line);border-radius:12px;margin-bottom:18px}#saved p{margin:3px 0 11px}
+#sourceEdits label{padding:9px 11px;border:1px solid var(--line);border-top:0}#sourceEdits label:first-of-type{border-top:1px solid var(--line);border-radius:10px 10px 0 0;background:var(--bg2);font-weight:550}
+#sourceEdits label:last-of-type{border-radius:0 0 10px 10px}#sourceEdits>small{display:block}#sourceEdits label small{display:block;margin:2px 0 0}#sourceEdits .primary{margin-top:12px}
+.note{font-size:11.5px;color:var(--sub);margin:8px 0 0}
+#working{position:absolute;left:0;right:0;bottom:-1px;height:2px;overflow:hidden;opacity:0;transition:opacity .15s}
+.working #working{opacity:1;transition-delay:.3s}
+#working::after{content:'';position:absolute;inset:0 65% 0 0;background:var(--accent);animation:slide 1.1s ease-in-out infinite alternate}
+@keyframes slide{to{transform:translateX(186%)}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 <header>
 <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="5" width="10.4" height="22" rx="3" fill="#5b5bf7"/><rect x="16.7" y="5" width="12.3" height="15" rx="3" fill="#22c3a6"/></svg>
-<b>Flowstage</b><span id="state">Offline</span>
+<b>Flowstage</b><span id="state">Not connected</span><i id="working"></i>
 </header>
 <main>
 <section id="pair">
+<div id="saved" hidden><b id="savedName" class="ell" style="display:block"></b><p>Open this project in Flowstage and choose <b>Figma</b> in the top bar.</p><button class="primary block" id="reconnect">Reconnect</button><button id="clear" class="ghost block">Forget this project</button></div>
 <div class="illustration">
 <svg viewBox="0 0 225 100" fill="none" aria-hidden="true">
 <rect x="6" y="13" width="83" height="74" rx="10" fill="var(--bg)" stroke="var(--line2)"/>
@@ -81,32 +111,33 @@ nav button[data-tab=components]{flex:1.55}
 <path d="M156 22h4v4h-4zM196 22h4v4h-4zM156 74h4v4h-4zM196 74h4v4h-4z" stroke="#3598fa" fill="var(--bg)"/>
 </svg>
 </div>
-<h2>Start with this file</h2>
+<h2>A design canvas for your agents</h2>
+<p>Your Figma designs, in code. Work in Flowstage and keep them in sync with Figma.</p>
 <button id="newProject" class="primary block">Create a Flowstage project</button>
-<button id="existing" class="block">Connect existing project</button>
+<button id="existing" class="block" style="margin-top:8px" aria-expanded="false" aria-controls="existingFields">Connect existing project</button>
 <div id="existingFields" hidden>
-<p>In Flowstage, choose <b>Share → Connect to Figma</b>. Keep that window open while you sync.</p>
-<div id="saved" hidden><button class="block" id="reconnect">Reconnect</button><button id="clear" class="ghost">Forget saved connection</button></div>
+<ol class="steps"><li><span>In Flowstage, choose <b>Figma</b> in the top bar.</span></li><li><span>Choose <b>Copy code</b>, then paste it here. It connects by itself.</span></li></ol>
 <label for="code">Pairing code</label>
 <input id="code" type="password" autocomplete="off" placeholder="Paste your Flowstage code">
 <label><input type="checkbox" id="remember" checked> Remember this file on this device</label>
 <button id="connect" class="primary block">Connect to Flowstage</button></div>
+<p class="note">Flowstage runs on your computer. <a href="https://github.com/AlejandroCaimares/flowstage#readme" target="_blank" rel="noopener" style="color:inherit">Get Flowstage</a></p>
 </section>
 <section id="start" hidden>
 <div class="row"><button class="ghost" id="back">‹ Back</button><h2 class="grow">New project</h2></div>
 <b id="filename"></b>
-<p>Choose what to bring into Flowstage.</p>
-<div id="source" class="seg"><button data-kind="selection" aria-pressed="false">Selection</button><button data-kind="pages" aria-pressed="true">Pages</button><button data-kind="file" aria-pressed="false">Entire file</button></div>
+<div id="source" class="seg" role="group" aria-label="What to bring in"><button data-kind="selection" aria-pressed="false">Selection</button><button data-kind="pages" aria-pressed="true">Pages</button><button data-kind="file" aria-pressed="false">Entire file</button></div>
+<p id="picked" hidden></p>
 <div id="pageList"></div>
-<div id="options"><b>Project type</b>
-<div class="seg" id="modes"><button aria-pressed="true">Reference</button><button aria-pressed="false">Editable</button><button aria-pressed="false">Agent build</button></div>
-<p id="how">Explore linked previews on Canvas with layer specs and local variables.</p>
-<p>All local variables are included, even for a selection.</p>
-<button id="prepare" class="primary block">Review import</button></div>
-<div id="confirm" hidden><div id="reviewBox"></div>
-<p>Start Flowstage Home on port 4400. Choose your folder in the browser and keep this plugin open.</p>
+<div id="options"><b class="group">Bring them in as</b>
+<div class="seg" id="modes" role="group" aria-label="Project type"><button data-mode="editable" aria-pressed="true">Editable</button><button data-mode="reference" aria-pressed="false">Reference</button><button data-mode="agent" aria-pressed="false">Agent build</button></div>
+<p id="how"></p>
+<button id="prepare" class="primary block">Continue</button>
+<p style="margin-top:8px">You choose a name and folder next. The file’s variables come along.</p></div>
+<div id="confirm" hidden><div class="thumbs" id="thumbs"></div><div id="reviewBox"></div>
+<p id="handoff"></p>
 <label><input type="checkbox" id="rememberNew" checked> Remember this project on this device</label>
-<button class="primary block" id="continue">Continue in Flowstage</button>
+<button class="block" id="continue">Open Flowstage again</button>
 <button class="ghost block" id="editScope">Change selection</button></div>
 </section>
 <section id="linked" hidden>
@@ -118,8 +149,9 @@ nav button[data-tab=components]{flex:1.55}
 <nav id="tabs" aria-label="Workspace"><button data-tab="sync" aria-pressed="true">Sync</button><button data-tab="components" aria-pressed="false">Components</button><button data-tab="import">Import</button><button data-tab="history">History</button></nav>
 <div id="sync">
 <div id="sourceEdits" hidden></div>
-<div class="row"><b class="grow">Changes</b><span id="meta"></span><button id="refresh" class="ghost" title="Check Figma edits against the last preview" aria-label="Refresh changes" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 15-3l2 4M20 15a8.5 8.5 0 0 1-15 3l-2-4"/></svg></button></div>
-<div id="empty" class="empty"><b>Ready for screens</b><p>Choose a screen or the entire project in Flowstage, then click Send to Figma.</p></div>
+<div class="row" id="changesHead"><b class="grow">Changes</b><span id="meta"></span><button id="refresh" class="ghost" title="Check Figma edits against the last preview" aria-label="Refresh changes" hidden><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 15-3l2 4M20 15a8.5 8.5 0 0 1-15 3l-2-4"/></svg></button></div>
+<div id="empty" class="empty"><b>Ready for screens</b><p>In Flowstage, choose <b>Send to Figma</b>. You review everything here before it lands.</p></div>
+<div id="done" class="done" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.4 3 3 6-6.6"/></svg><b></b><p></p></div>
 <div id="preview" hidden><div id="totals"></div><div id="changes"></div></div>
 <div class="actions"><button id="build" class="primary" hidden>Apply updates</button><button id="send">Send edits for review</button></div>
 <label id="autoRow"><input type="checkbox" id="auto">Auto-apply safe updates on this page</label>
@@ -131,16 +163,16 @@ nav button[data-tab=components]{flex:1.55}
 </div>
 <div id="import" hidden>
 <b>Import into Flowstage</b>
-<p>Review screens, positions and links in Flowstage. Entire file also checks for removed screens.</p>
-<div id="more"><button aria-pressed="true" data-scope="selection">Selection</button><button aria-pressed="false" data-scope="page">Current page</button><button aria-pressed="false" data-scope="file">Entire file</button></div>
+<p>You review the result in Flowstage before anything changes. Entire file also checks for removed screens.</p>
+<div id="more" class="seg" role="group" aria-label="What to send"><button aria-pressed="true" data-scope="selection">Selection</button><button aria-pressed="false" data-scope="page">Current page</button><button aria-pressed="false" data-scope="file">Entire file</button></div>
 <button id="export" class="primary block">Send to Flowstage</button>
 <label style="margin-top:14px"><input type="checkbox" id="watchFrames">Watch selected frames</label>
 <small id="watchInfo" style="display:block">Check this selection every 8 seconds. Changes go to Flowstage for review.</small>
 </div>
-<div id="history" hidden><b>Recent updates</b><p>Use Figma’s Undo immediately after an update to revert that batch.</p><div id="activity"></div></div>
+<div id="history" hidden><b>Recent updates</b><p>To take back the last one, use Figma’s Undo right after it.</p><div id="activity"></div></div>
 </section>
-<div id="status" role="status" aria-live="polite"></div>
 </main>
+<div id="status" role="status" aria-live="polite"></div>
 <script>
 // Both ends use this transfer envelope. Keep small packets readable by the
 // original plugin. Large packets travel in ordered chunks with backpressure.
@@ -208,13 +240,61 @@ const make = (tag,text,cls='') => {
   return el;
 };
 let socket, wire, project, saved, view, waiting, scope='selection', reconnectTimer, retries=0, queued;
-let newScope='pages',snapshot,agent=false,editable=false,homeSocket,homeTimer,joining=false;
+let newScope='pages',snapshot,agent=false,editable=true,homeSocket,homeTimer,joining=false;
 const structural=prop=>['move layers','layers','layer order','screen name','screen size','screen position','prototype link','archive screen','restore screen'].includes(prop);
 let autoPage, automatic=false, selected=new Set(), returning=new Set(), includeNew=true;
 const statusText = (text='',error=false) => {
   $('status').textContent=text;
   $('status').classList.toggle('error',error);
+  $('status').classList.remove('moving');
 };
+const progressText = (text,i,n) => {
+  statusText(text);
+  $('status').classList.add('moving');
+  $('status').style.setProperty('--done',i/n);
+};
+const transferText = (verb,i,n) => progressText(verb+' · '+Math.round(i/n*100)+'%',i,n);
+const COLOR=/^#[0-9a-f]{6}([0-9a-f]{2})?$/i;
+// Show the color itself beside its value: easier to judge than two hex codes.
+function values(from,to) {
+  const el=make('small','','ell');
+  [from,to].forEach((value,i)=>{
+    if(i)el.append(' → ');
+    if(COLOR.test(value)){const dot=make('i','','sw');dot.style.background=value;el.append(dot);}
+    el.append(String(value));
+  });
+  return el;
+}
+let chosen={count:0,names:[]};
+const frameCount=n=>n+(n===1?' frame':' frames');
+function setScope(kind) {
+  newScope=kind;
+  for(const b of $('source').children)b.setAttribute('aria-pressed',b.dataset.kind===kind);
+  $('pageList').hidden=kind!=='pages';
+  drawSelection();
+}
+function drawSelection() {
+  const {count,names}=chosen, more=count-names.length;
+  $('source').children[0].textContent=$('more').children[0].textContent='Selection'+(count?' · '+count:'');
+  $('picked').hidden=newScope!=='selection' || !$('confirm').hidden;
+  $('picked').textContent=count?names.join(', ')+(more>0?' and '+more+' more':''):'Select frames on the page. They show up here.';
+  const pages=$('pageList').querySelectorAll(':checked').length;
+  $('prepare').textContent=newScope==='selection' && count?'Continue with '+frameCount(count):
+    newScope==='pages' && pages>1?'Continue with '+pages+' pages':'Continue';
+  $('export').textContent=scope==='selection' && count?'Send '+frameCount(count)+' to Flowstage':'Send to Flowstage';
+  if(!waiting) {
+    $('prepare').disabled=newScope==='selection' && !count || newScope==='pages' && !pages && !!$('pageList').childElementCount;
+    $('watchFrames').disabled=!count && !watchId;
+    $('export').disabled=scope==='selection' && !count;
+  }
+}
+$('pageList').onchange=()=>drawSelection();
+const HOW={
+  editable:'Text and layouts become screens you can edit, with your variables.',
+  reference:'Pictures of your frames, linked together, with their specs.',
+  agent:'Your coding agent builds working screens from these frames.'
+};
+$('how').textContent=HOW.editable;
 function tab(name) {
   for (const b of $('tabs').children) {
     const active=b.dataset.tab===name;
@@ -226,20 +306,23 @@ for (const b of $('tabs').children) b.onclick=()=>tab(b.dataset.tab);
 for (const b of $('more').children) b.onclick=()=>{
   scope=b.dataset.scope;
   for (const item of $('more').children) item.setAttribute('aria-pressed',item===b);
+  drawSelection();
 };
 function run(action,args={}) {
   if(waiting)return;
   $('prepare').disabled=$('continue').disabled=$('newProject').disabled=true;
   const request=crypto.getRandomValues(new Uint32Array(4)).join('-');
   waiting={request,action};
+  if(!['init','poll','locate','remember','status'].includes(action))document.body.classList.add('working');
   for(const id of ['refresh','build','send','export','copy','disconnect','connect','reconnect']) $(id).disabled=true;
   parent.postMessage({pluginMessage:{action,request,project:project?.id,...args}},'*');
 }
 function remembered(info) {
   saved=info||null;
   $('saved').hidden=!saved;
-  if(saved)$('existingFields').hidden=false;
-  if(saved)$('reconnect').textContent='Reconnect to '+saved.name;
+  $('pair').classList.toggle('returning',!!saved);
+  $('savedName').textContent=saved?.name || '';
+  $('newProject').classList.toggle('primary',!saved);
 }
 let watchId,watchTimer,knownFrames=[];
 function stopWatch() {
@@ -255,20 +338,41 @@ $('watchFrames').onchange=()=>{
   $('watchInfo').textContent='Reading selected frames…';
   run('watch');
 };
+const PROPS={text:'text',color:'text color',backgroundColor:'fill',borderRadius:'corner radius',fontSize:'font size',opacity:'opacity'};
 function reviewSource(m) {
   stopWatch();
   tab('sync');
   const list=$('sourceEdits');
   list.hidden=false;
-  list.replaceChildren(make('b','Update original layers'),make('p','Select matching frames in the source file. Check the file key before applying.'),make('small',m.file));
+  for(const id of ['changesHead','empty','preview','done','version'])$(id).hidden=true;
+  $('build').hidden=$('send').hidden=$('autoRow').hidden=true;
+  list.replaceChildren(make('b','Update your original layers'),
+    make('p','Select the frames these edits belong to, then choose what to change. Undo takes it back.'),
+    make('small','Made for file '+m.file+', the code in its link.'));
+  const every=make('label',''), all=make('input','');
+  all.type='checkbox';
+  every.append(all,'All edits');
+  list.append(every);
   const choices=m.edits.map(e=>{
     const label=make('label',''), input=make('input','');
     input.type='checkbox';
-    label.append(input,make('span',e.name+' · '+e.prop+' · '+e.before+' → '+e.after));
+    const text=make('span',e.name+' · '+(PROPS[e.prop] || e.prop),'grow');
+    text.append(values(e.before,e.after));
+    label.append(input,text);
+    input.onchange=count;
     list.append(label);
     return {input,e};
   });
-  const apply=make('button','Apply selected edits','primary block');
+  const apply=make('button','','primary block');
+  function count() {
+    const n=choices.filter(c=>c.input.checked).length;
+    all.checked=n===choices.length;
+    all.indeterminate=n>0 && n<choices.length;
+    apply.disabled=!n;
+    apply.textContent=n?'Apply '+n+(n===1?' edit':' edits'):'Choose edits to apply';
+  }
+  all.onchange=()=>{for(const c of choices)c.input.checked=all.checked;count();};
+  count();
   apply.onclick=()=>{
     const edits=choices.filter(c=>c.input.checked).map(c=>c.e);
     if(!edits.length)return statusText('Choose edits to apply.',true);
@@ -278,13 +382,14 @@ function reviewSource(m) {
 }
 function online(yes) {
   $('sourceEdits').hidden=true;
+  $('changesHead').hidden=false;
   knownFrames=[];
   stopWatch();
   $('start').hidden=true;
   $('pair').hidden=yes;
   $('linked').hidden=!yes;
   $('state').classList.toggle('online',yes);
-  $('state').textContent=yes?'Connected':'Offline';
+  $('state').textContent=yes?'Connected':'Not connected';
   autoPage=null;
   $('autoRow').hidden=true;
   $('auto').disabled=true;
@@ -292,7 +397,7 @@ function online(yes) {
   $('autoNote').hidden=true;
   $('connect').disabled=$('reconnect').disabled=false;
   view=null;queued=null;drawFamilies([]);
-  $('refresh').hidden=$('preview').hidden=$('build').hidden=$('version').hidden=true;
+  $('refresh').hidden=$('preview').hidden=$('build').hidden=$('version').hidden=$('done').hidden=true;
   $('empty').hidden=false;
   $('meta').textContent='';
   $('send').hidden=true;
@@ -308,23 +413,24 @@ function send(msg,confirmation) {
 }
 function connect(code,resume=false) {
   const match=/^fs-(44\d\d)-([a-f0-9]{48})$/.exec(code.trim());
-  if(!match)return statusText('Paste a code from a local project on ports 4400–4499.',true);
+  if(!match)return statusText('That isn’t a Flowstage code. Copy it from Figma in the top bar: it starts with fs-44.',true);
   clearTimeout(reconnectTimer);
   wire?.cancel();
   socket?.close();
   $('connect').disabled=$('reconnect').disabled=true;
   $('state').textContent='Connecting…';
   const ws=socket=new WebSocket('ws://localhost:'+match[1]+'/__fs/link/plugin/'+match[2]);
-  wire=transfer(ws,(verb,i,n)=>statusText(verb+' · '+i+'/'+n));
+  wire=transfer(ws,transferText);
   ws.onclose=()=>{
     if(ws!==socket)return;
     wire.cancel();
     wire=null;
     project=null;
+    document.body.classList.remove('working');
     online(false);
     const retry=(joining || saved?.code===code) && retries<7;
     waiting=null;
-    statusText(retry?'Waiting for the Flowstage window…':'Open the connection window in Flowstage and try again.');
+    statusText(retry?'Looking for your Flowstage project. Open it and choose Figma in the top bar.':'Not connected. In Flowstage, open Figma in the top bar and copy a new code.');
     if(retry)reconnectTimer=setTimeout(()=>connect(code,!joining),Math.min(12000,1500*2**retries++));
   };
   ws.onmessage=e=>{
@@ -368,12 +474,16 @@ function preview(data) {
   if(!automatic){tab('sync');statusText('Comparing screens…');}
   run('compare',{data});
 }
+function when(at) {
+  const date=new Date(at), time=date.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+  return date.toDateString()===new Date().toDateString()?'Today, '+time:date.toLocaleDateString([],{day:'numeric',month:'short'})+', '+time;
+}
 function historyList(entries) {
   $('activity').replaceChildren();
   if(!entries.length)$('activity').append(make('p','No updates on this page yet.'));
   for(const entry of entries){
     const row=make('div',entry.message);
-    row.append(make('small',new Date(entry.at).toLocaleString()));
+    row.append(make('small',when(entry.at)));
     $('activity').append(row);
   }
 }
@@ -392,7 +502,7 @@ function toggleRow(title,detail,checked,change,symbol,row) {
   control.onchange=()=>{change(control.checked);buttons();};
   const text=make('span',title,'grow ell');
   text.title=title+' · '+detail;
-  text.append(make('small',detail,structural(row?.prop)?'':'ell'));
+  text.append(row && !structural(row.prop)?values(...row.change):make('small',detail,row?'':'ell'));
   label.append(control,text,make('em',symbol));
   const line=make('div','','change');
   line.append(label);
@@ -402,7 +512,7 @@ function toggleRow(title,detail,checked,change,symbol,row) {
 function buttons(){
   const create=includeNew && view.added.length;
   $('build').hidden=!create && !selected.size && !view.matched;
-  $('build').textContent=create&&!view.linked?'Create screens':!create&&!selected.size?'Confirm matches':'Apply updates';
+  $('build').textContent=create&&!view.linked?'Create screens':!create&&!selected.size?'Confirm matches':'Apply '+(selected.size+(create?view.added.length:0))+(selected.size+(create?view.added.length:0)===1?' update':' updates');
   $('send').hidden=!returning.size;
   $('send').textContent='Send '+returning.size+' for review';
 }
@@ -414,7 +524,7 @@ function drawFamilies(groups) {
   list.dataset.state=prior;
   list.replaceChildren();
   $('familyTitle').textContent=groups.length?groups.length+' components':'Components';
-  $('familyHint').textContent=groups.length?'Select a component, instance, set or section with one set. Mappings apply to new screens and versions.':'Send a preview from Flowstage to see its components.';
+  $('familyHint').textContent=groups.length?'Have your own version? Select it in Figma, then choose Use selection. New screens will use it.':'They appear here after you choose Send to Figma in Flowstage.';
   for(const g of groups){
     const row=make('div','','family');
     const head=make('div','','row'), name=make('b',g.name,'ell grow');
@@ -446,7 +556,7 @@ function drawFamilies(groups) {
     list.append(row);
   }
 }
-function drawPlan(next) {
+function drawPlan(next,finished='') {
   drawFamilies(next.families || []);
   const keep=sameView(view,next);
   if(autoPage && (autoPage!==next.page || !next.linked)) {
@@ -457,17 +567,28 @@ function drawPlan(next) {
   $('auto').disabled=!next.linked;
   $('autoRow').hidden=!next.linked;
   view=next;
+  $('sourceEdits').hidden=true;
+  $('changesHead').hidden=false;
   if(!keep) {
     selected=new Set(next.rows.filter(r=>r.kind==='push' && !structural(r.prop)).map(r=>r.i));
     returning=new Set(next.rows.filter(r=>r.kind==='pull' && r.canPull).map(r=>r.i));
     includeNew=true;
   }
   const count=k=>view.rows.filter(r=>r.kind===k && (k!=='pull'||r.canPull)).length;
-  $('meta').textContent=screenCount(view.linked)+(view.rows.some(r=>structural(r.prop))?' · Select changes to apply':'');
+  $('meta').textContent=view.linked?screenCount(view.linked):'';
   $('refresh').hidden=$('preview').hidden=false;
   $('empty').hidden=true;
+  const settled=!view.rows.length && !view.added.length && !view.matched && !view.warnings.length;
+  $('done').hidden=!settled;
+  $('preview').hidden=settled;
+  if(settled) {
+    $('done').classList.toggle('fresh',!!finished);
+    $('done').querySelector('b').textContent='Everything matches';
+    $('done').querySelector('p').textContent=finished || screenCount(view.linked)+' in step with Flowstage.';
+  }
   $('version').hidden=!view.linked;
   $('totals').replaceChildren();
+  $('totals').hidden=!view.rows.length;
   for(const [label,n] of [['To Figma',count('push')+view.added.length],['To Flowstage',count('pull')],['Conflicts',count('conflict')]]) {
     const cell=make('span',label,label==='Conflicts' && n?'warn':'');
     cell.prepend(make('b',n));
@@ -479,18 +600,22 @@ function drawPlan(next) {
     const title=r.name+' · '+r.prop;
     const picked=r.kind==='push'?selected:returning;
     if(r.kind==='conflict') {
-      const row=make('div','','change');
+      const row=make('div','','change both');
       const label=make('span',title,'grow');
-      label.append(make('small','App '+r.source+' / Figma '+r.current,'warn'));
+      label.append(make('small','Both sides changed. Pick one, or leave it for later.','warn'));
       row.append(label);
-      for (const [text,set,other] of [['Use app',selected,returning],['Use Figma',returning,selected]]) {
+      for (const [text,set,other] of [['Flowstage',selected,returning],['Figma',returning,selected]]) {
         if(set===returning && !r.canPull)continue;
-        const b=make('button',text);
+        const value=String(set===selected?r.source:r.current), b=make('button',text+' · ');
+        if(COLOR.test(value)){const dot=make('i','','sw');dot.style.background=value;b.append(dot);}
+        b.append(make('span',value,'ell'));
+        b.title='Use '+text+' · '+value;
+        b.setAttribute('aria-pressed',set.has(r.i));
         b.classList.toggle('primary',set.has(r.i));
         b.onclick=()=>{
           other.delete(r.i);
           set.has(r.i)?set.delete(r.i):set.add(r.i);
-          for(const el of row.querySelectorAll('button'))el.classList.toggle('primary',el===b&&set.has(r.i));
+          for(const el of row.querySelectorAll('button[aria-pressed]')){const on=el===b&&set.has(r.i);el.classList.toggle('primary',on);el.setAttribute('aria-pressed',on);}
           buttons();
         };
         row.append(b);
@@ -503,9 +628,10 @@ function drawPlan(next) {
       if(r.nodeId)line.append(locateButton(r));
       $('changes').append(line);
     } else toggleRow(title,r.base+' → '+(r.kind==='push'?r.source:r.current),picked.has(r.i),
-      on=>on?picked.add(r.i):picked.delete(r.i),r.kind==='push'?'→':'←',r);
+      on=>on?picked.add(r.i):picked.delete(r.i),r.kind==='push'?'→':'←',Object.assign({change:[r.base,r.kind==='push'?r.source:r.current]},r));
   }
-  if(!view.rows.length && !view.added.length)$('changes').append(make('div','No pending property changes.','change'));
+  if(!view.rows.length && !view.added.length)$('changes').append(make('div',view.matched?'Both sides have the same new values.':'No changes to review.','change'));
+  if(view.rows.some(r=>r.kind==='push' && structural(r.prop)))$('changes').append(make('div','Moves, sizes and links start unchecked. Check the ones you want.','change note'));
   for(const warning of view.warnings)$('changes').append(make('div',warning,'change warn'));
   buttons();
 }
@@ -521,12 +647,14 @@ function editScope(){
   cancelHome();
   snapshot=null;
   $('options').hidden=$('source').hidden=false;
-  $('pageList').hidden=newScope!=='pages';
   $('confirm').hidden=true;
+  setScope(newScope);
   statusText();
 }
 $('existing').onclick=()=>{
   $('existingFields').hidden=!$('existingFields').hidden;
+  $('existing').setAttribute('aria-expanded',!$('existingFields').hidden);
+  $('pair').classList.toggle('connecting',!$('existingFields').hidden);
   if(!$('existingFields').hidden)$('code').focus();
 };
 $('newProject').onclick=()=>{
@@ -535,21 +663,18 @@ $('newProject').onclick=()=>{
   const ws=socket;socket=null;ws?.close();
   $('pair').hidden=true;
   $('start').hidden=false;
+  newScope=chosen.count?'selection':'pages'; // Frames already selected are most likely the ones wanted.
   editScope();
   run('pages');
 };
 $('back').onclick=()=>{editScope();online(false);};
 $('editScope').onclick=editScope;
-for(const group of ['source','modes'])for(const b of $(group).children)b.onclick=()=>{
-  for(const item of $(group).children)item.setAttribute('aria-pressed',b===item);
-  if(group==='source'){
-    newScope=b.dataset.kind;
-    $('pageList').hidden=newScope!=='pages';
-  } else {
-    agent=b===$('modes').lastElementChild;
-    editable=b===$('modes').children[1];
-    $('how').textContent=editable?'Edit text, layouts and supported vectors. Keep the original PNGs for comparison and complex artwork.':agent?'Queue a local build task for your agent. References are available immediately.':'Explore linked previews on Canvas with layer specs and local variables.';
-  }
+for(const b of $('source').children)b.onclick=()=>{setScope(b.dataset.kind);statusText();};
+for(const b of $('modes').children)b.onclick=()=>{
+  for(const item of $('modes').children)item.setAttribute('aria-pressed',b===item);
+  const mode=b.dataset.mode;
+  agent=mode==='agent';editable=mode==='editable';
+  $('how').textContent=HOW[mode];
 };
 $('prepare').onclick=()=>{
   const pageIds=[...$('pageList').querySelectorAll(':checked')].map(b=>b.value);
@@ -562,30 +687,43 @@ function showReview(msg){
   const ids=new Set(msg.frames.map(f=>f.id));
   const layers=msg.frames.flatMap(f=>f.layers);
   const count=msg.frames.reduce((n,f)=>n+f.links.filter(l=>ids.has(l.to)).length,0);
-  $('options').hidden=$('source').hidden=$('pageList').hidden=true;
+  $('options').hidden=$('source').hidden=$('pageList').hidden=$('picked').hidden=true;
   $('confirm').hidden=false;
+  $('thumbs').replaceChildren(...msg.frames.slice(0,3).map(f=>{
+    const img=make('img','');
+    img.alt='';img.src='data:image/png;base64,'+f.png;
+    return img;
+  }));
   $('reviewBox').replaceChildren(make('b',editable?'Editable project':agent?'Agent prototype':'Design reference'),
-    make('p',ids.size+' frames · '+new Set(msg.frames.map(f=>f.pageId)).size+' pages · '+count+' links'),
-    make('p',layers.filter(l=>l.type==='INSTANCE').length+' instances · '+msg.variables.length+' variables'),
-    ...(editable?[make('p',layers.length+' layers · '+layers.filter(l=>l.paths?.length || l.svgImage).length+' vector layers')]:[]),
+    make('p',[[ids.size,'frame'],[new Set(msg.frames.map(f=>f.pageId)).size,'page'],[count,'link'],
+      [layers.filter(l=>l.type==='INSTANCE').length,'instance'],[msg.variables.length,'variable']]
+      .filter(([n])=>n).map(([n,word])=>n+' '+word+(n===1?'':'s')).join(' · ')),
     make('p',msg.frames.slice(0,3).map(f=>f.name).join(' · ')+(ids.size>3?' …':''),'ell'));
   statusText();
+  $('continue').click(); // The browser asks for the name and folder: no second confirmation here.
 }
 $('continue').onclick=()=>{
   if(!snapshot || waiting)return;
   cancelHome();
   const key=Array.from(crypto.getRandomValues(new Uint8Array(24)),v=>v.toString(16).padStart(2,'0')).join('');
   run('openHome',{key});
+  $('handoff').textContent='Finish in the browser window that opened. Keep this panel open until your project appears.';
+  $('continue').textContent='Open Flowstage again';$('continue').classList.remove('primary');
   statusText('Connecting to Flowstage Home…');
   let tries=0;
   function join(){
     $('continue').disabled=true;
     const ws=homeSocket=new WebSocket('ws://localhost:4400/__fs/link/plugin/'+key);
-    const channel=transfer(ws,(verb,i,n)=>statusText(verb+' · '+i+'/'+n));
+    const channel=transfer(ws,transferText);
     ws.onclose=()=>{
       if(homeSocket!==ws)return;
       if(tries++<24)homeTimer=setTimeout(join,500);
-      else {cancelHome();statusText('Start or update Flowstage Home on port 4400, then try again.',true);}
+      else {
+        cancelHome();
+        $('handoff').textContent='Your frames are ready. Flowstage Home needs to be open on this computer (port 4400): open the Flowstage app or run flowstage home.';
+        $('continue').textContent='Try again';$('continue').classList.add('primary');
+        statusText('Can’t reach Flowstage Home.',true);
+      }
     };
     ws.onmessage=async e=>{
       if(homeSocket!==ws)return;
@@ -594,7 +732,7 @@ $('continue').onclick=()=>{
         if(m?.type==='link' && m.connected && m.project.id==='home'){
           tries=24;
           await channel.send(snapshot);
-          statusText('Finish creating your project in the browser.');
+          statusText('Sent. Choose a name in the browser.');
         } else if(m?.type==='created' && /^44\d\d$/.test(m.port) && /^[a-f0-9]{48}$/.test(m.key)){
           cancelHome();
           snapshot=null;
@@ -610,6 +748,11 @@ $('continue').onclick=()=>{
 };
 
 $('connect').onclick=()=>connect($('code').value.trim());
+// A pasted code is complete: connect without another click, whatever text was copied around it.
+$('code').oninput=()=>{
+  const code=/fs-44\d\d-[a-f0-9]{48}(?![a-f0-9])/.exec($('code').value);
+  if(code && !$('connect').disabled){$('code').value=code[0];connect(code[0]);}
+};
 $('code').onkeydown=e=>{if(e.key==='Enter') $('connect').click();};
 $('reconnect').onclick=()=>connect(saved.code,true);
 $('clear').onclick=()=>{clearTimeout(reconnectTimer);remembered(null);run('forget');};
@@ -643,6 +786,11 @@ async function alignSection(frame) {
 }
 window.onmessage=async e=>{
   const msg=e.data?.pluginMessage;
+  if(msg?.type==='selection'){chosen=msg;drawSelection();return;}
+  if(msg?.type==='progress') {
+    if(msg.request===waiting?.request)progressText('Reading '+msg.name+' · '+msg.done+' of '+msg.count,msg.done,msg.count);
+    return;
+  }
   if(!waiting || !msg || msg.request!==waiting.request)return;
   if(msg.type==='review') {
     try {
@@ -652,8 +800,10 @@ window.onmessage=async e=>{
   }
   const action=waiting.action;
   waiting=null;
+  document.body.classList.remove('working');
   $('prepare').disabled=$('continue').disabled=$('newProject').disabled=false;
   for(const id of ['refresh','build','send','export','copy','disconnect','connect','reconnect']) $(id).disabled=false;
+  drawSelection();
   if(action==='watch' || action==='poll') {
     if(msg.type==='error')stopWatch();
     else if(project && msg.project===project.id && $('watchFrames').checked) {
@@ -676,6 +826,7 @@ window.onmessage=async e=>{
       label.append(box,document.createTextNode(p.name));
       $('pageList').append(label);
     }
+    drawSelection();
   } else if(msg.type==='review' && !project && !$('start').hidden) {
     showReview(msg);
   } else if(msg.type==='error') {
@@ -685,6 +836,8 @@ window.onmessage=async e=>{
   else if(project && project.id===msg.project) {
     if(msg.type==='sourceSaved'){
       $('sourceEdits').hidden=true;
+      $('changesHead').hidden=false;
+      if(view)drawPlan(view);else $('empty').hidden=false;
       statusText(msg.message);
       send({type:'result',message:msg.message});
     }
@@ -692,13 +845,13 @@ window.onmessage=async e=>{
     if(msg.type==='status') {
       $('details').textContent=msg.file+' / '+msg.page;
       $('send').hidden=!msg.screens;
-      $('meta').textContent=screenCount(msg.screens);
+      $('meta').textContent=msg.screens?screenCount(msg.screens):'';
       send({type:'identity',sourceId:msg.sourceId,file:msg.file,page:msg.page,remember:saved?.project===project.id});
       historyList(msg.history);
     }
     if(msg.type==='plan' || msg.type==='applied') {
-      drawPlan(msg.view);historyList(msg.history);
-      statusText(msg.message || (view.matched?'Confirm matching values to use them as the next comparison point.':''));
+      drawPlan(msg.view,msg.type==='applied'?msg.message:'');historyList(msg.history);
+      statusText((msg.type!=='applied' || $('done').hidden) && msg.message || (view.matched?'Confirm matching values to use them as the next comparison point.':''));
       if(msg.type==='applied')send({type:'result',message:msg.message});
       else if(automatic && $('auto').checked && autoPage===view.page && !view.warnings.length && !view.rows.some(r=>r.kind==='conflict' || structural(r.prop)) && !msg.message) {
         const safe=view.rows.filter(r=>r.kind==='push' && r.prop!=='variant' && !structural(r.prop)).map(r=>r.i);

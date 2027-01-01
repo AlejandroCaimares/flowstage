@@ -1,28 +1,28 @@
 # Flowstage for Figma Desktop
 
-From a running local project, choose **Share → Connect to Figma → Install or update the plugin → Download Figma plugin**. Extract the ZIP into a permanent folder. For an update, replace the four files in the existing plugin folder, then close and relaunch the plugin. Restart older Flowstage servers after updating the workspace.
+From a running local project, choose **Figma** in the top bar, then **Install or update the plugin → Download Figma plugin**. Extract the ZIP into a permanent folder. For an update, replace the four files in the existing plugin folder, then close and relaunch the plugin. Restart older Flowstage servers after updating the workspace.
 
 Open a design file. Choose **Plugins → Development → Import plugin from manifest…** and select this folder’s `manifest.json`. Launch **Plugins → Development → Flowstage**. No build step is needed.
 
 ## Update original layers from a link import
 
-When you create a project in Home by pasting a link, keep it connected. In **Share → Connect to Figma**, expand **Push with the desktop plugin** and pair with the original file. Choose **Review source edits in Figma** to send supported edits from the generated screen trees and Design drafts. **Send as plugin screens** uses the separate export workflow.
+When you create a project in Home by pasting a link, keep it connected. In **Figma** in the top bar, expand **Push with the desktop plugin** and pair with the original file. Choose **Review source edits in Figma** to send supported edits from the generated screen trees and Design drafts. **Send as plugin screens** uses the separate export workflow.
 
-Check the file key shown in the plugin against the file URL. Select the original frames on the current page, check the edits to apply and choose **Apply selected edits**. Repeat for other pages. The plugin checks the original layer IDs, names and values. It supports plain text with one font, font size, opacity, uniform radius and simple opaque solid fills. Bound values and conflicting edits require separate review. Use Figma Undo to revert. Back in Flowstage, check for changes and apply the matching updates to refresh the comparison baseline.
+Check the file key shown in the plugin against the file URL. Select the original frames on the current page, check the edits to apply (or **All edits**) and choose **Apply**. Repeat for other pages. The plugin checks the original layer IDs, names and values. It supports plain text with one font, font size, opacity, uniform radius and simple opaque solid fills. Bound values and conflicting edits require separate review. Use Figma Undo to revert. Back in Flowstage, check for changes and apply the matching updates to refresh the comparison baseline.
 
 ## Start from a Figma file
 
 1. Run `flowstage home` on localhost port 4400. In a source checkout use `node bin/flowstage.mjs home`. Add a Projects location if this is your first launch.
 2. Open your design file and launch Flowstage. Choose **Create a Flowstage project**. If an existing project reconnects, choose **Disconnect** first.
-3. Choose the current selection, one or more pages, or the entire file. Page imports use visible top-level frames, sections, components, component sets and instances. Local variables from the whole file are included for all scopes.
-4. Choose **Reference** for image-backed screens, **Editable** to reconstruct supported layers in HTML and CSS, or **Agent build** to queue a local build task with the references. An agent must pick up the task to implement working screens.
-5. Choose **Review import** and check the counts before **Continue in Flowstage**. The plugin opens a local browser window. Keep it open, confirm the project name and a folder inside a Flowstage location, then choose **Create and open project**. Existing folders are protected.
+3. Choose the current selection, one or more pages, or the entire file. Frames you already selected are offered first. Page imports use visible top-level frames, sections, components, component sets and instances. Local variables from the whole file are included for all scopes.
+4. Keep **Editable** to reconstruct supported layers in HTML and CSS, or choose **Reference** for image-backed screens or **Agent build** to queue a local build task with the references. An agent must pick up the task to implement working screens.
+5. Choose **Continue**. The plugin reads the frames and opens a local browser window. Check the frames, the project name and the folder there, then choose **Create project**. Nothing is saved before that. A taken name gets a number, and existing folders are protected.
 
-Home registers and starts the project, opens Canvas and hands the connection to the new workspace on a supported port. With remembering enabled, the file's saved pairing switches to the new project. The import keeps original node IDs in the specs. Original Figma frames stay unchanged. They remain references until implemented and exported as linked frames. Project pairing alone does not make arbitrary Figma layers editable from Flowstage.
+Home registers and starts the project, opens Canvas with **Figma** connected in the top bar, and hands the connection to the new workspace on a supported port. With remembering enabled, the file's saved pairing switches to the new project. The import keeps original node IDs in the specs. Original Figma frames stay unchanged. They remain references until implemented and exported as linked frames. Project pairing alone does not make arbitrary Figma layers editable from Flowstage.
 
 ## Update an editable project from Figma
 
-1. Open the editable project and choose **Share → Connect to Figma**. Open the original file in the plugin.
+1. Open the editable project and choose **Figma** in the top bar. Open the original file in the plugin.
 2. Select the original frames. In **Import**, choose **Selection** and **Send to Flowstage**. You can also send a page or file.
 3. In Flowstage, review the layer changes and clear any screens you want to skip. Choose **Update selected screens**, then **Reload workspace**.
 
@@ -38,7 +38,7 @@ Editable import review stores a random identifier in Figma plugin data. The proj
 
 ### Watch original frames
 
-Select the imported frames on one page and turn on **Watch selected frames** in **Import**. The plugin sends an initial review, then checks their visible layer descriptions every eight seconds. Changing your selection does not change the watched frames. To watch different frames, turn watching off and back on. Changing pages, losing a watched frame or disconnecting stops the watch. Keep the plugin and the connection dialog open. Send manually for image-only changes, variable-only edits or artwork that has the same layer description.
+Select the imported frames on one page and turn on **Watch selected frames** in **Import**. The plugin sends an initial review, then checks their visible layer descriptions every eight seconds. Changing your selection does not change the watched frames. To watch different frames, turn watching off and back on. Changing pages, losing a watched frame or disconnecting stops the watch. Keep the plugin open, and the connection dialog open or hidden. Send manually for image-only changes, variable-only edits or artwork that has the same layer description.
 
 In Flowstage, opt into **Auto-save watched text and style changes** after the first matching review. The setting applies to that watch only. Only changes to existing text and supported style values qualify. New layers, layout edits, conflicts, image-only updates and larger projects stay in review. The two automatic transfer directions are mutually exclusive in the dialog. If another update arrives during review, choose **Review latest** to replace the pending comparison.
 
@@ -47,12 +47,12 @@ In Flowstage, opt into **Auto-save watched text and style changes** after the fi
 ## Connect a project
 
 1. Start the project with `flowstage dev` on a port between 4400 and 4499. Use the local workspace in a browser.
-2. Choose **Share → Connect to Figma**. Choose **Connect existing project** in the plugin and paste the pairing code. Check the project name and port.
-3. Keep the dialog and plugin open while you work. **Remember this file on this device** saves a pairing for the same browser, project folder, port and plugin on this device. Reopen the dialog and launch the plugin to reconnect. Use **Forget pairing** in Flowstage to rotate the code.
+2. Choose **Figma** in the top bar. Choose **Copy code**, then **Connect existing project** in the plugin, and paste. It connects as soon as the code is pasted. Check the project name and port.
+3. Keep the plugin and the Flowstage tab open while you work. The panel hangs under the **Figma** button and doesn’t block the workspace. Close it with × or Esc and Figma stays connected. A green dot on the button means connected; a blue one means Figma changes are waiting for review. Hover for the details. **Disconnect** ends the session. **Remember this file on this device** saves a pairing for the same browser, project folder, port and plugin on this device. Reopen the dialog and launch the plugin to reconnect. Use **Forget pairing** in Flowstage to rotate the code.
 
-Closing the dialog ends the live session. The pairing key stays in browser and plugin storage when remembered. The design contains a lookup ID. Moving the project or changing ports requires a new pairing.
+**Disconnect** or closing the tab ends the live session. Closing the panel doesn’t. The pairing key stays in browser and plugin storage when remembered. The design contains a lookup ID. Moving the project or changing ports requires a new pairing.
 
-The pairing code grants access to the transfer while the dialog stays open. Only paste it into the local Flowstage plugin. The browser and plugin exchange data through the project's loopback WebSocket. No Figma API token or MCP server is required. A file you edit in Figma follows its normal cloud sync and sharing settings.
+The pairing code grants access to the transfer while the dialog is open or hidden. Only paste it into the local Flowstage plugin. The browser and plugin exchange data through the project's loopback WebSocket. No Figma API token or MCP server is required. A file you edit in Figma follows its normal cloud sync and sharing settings.
 
 ## Send screens to Figma
 
@@ -98,12 +98,12 @@ Import retains accessible main component IDs, library keys, variant values and p
 2. Inspect the values in **Sync**. Use **Show in Figma** beside a layer change to select it and zoom in without changing the review. Simple text, solid colors, uniform radii, visible opacity, and local numeric and color variables can travel both ways. Layer size and position updates travel from Flowstage to Figma.
 
    Newly exported screens and versions also track font size, pixel line height and pixel letter spacing on editable text, plus unbound padding and nonnegative gaps on compatible Auto Layout frames. Padding excludes the inside border when it returns to CSS. Mixed fonts, percentage or automatic line heights and distributed gaps are skipped. Edit bound values through their variables. Mapped library components keep their internal styles.
-3. When both sides changed, pick **Use app** to include a change in **Apply updates**, or **Use Figma** to include it in the return review. Select **Send … for review**. In Flowstage, explicitly check any replacements and choose **Save selected drafts**. A changed source or pending token draft can block a replacement. Resolve that draft and send again. Review in Design and Tokens before applying to source through the normal agent workflow.
+3. When both sides changed, pick the **Flowstage** value to include a change in **Apply updates**, or the **Figma** value to include it in the return review. Select **Send … for review**. In Flowstage, explicitly check any replacements and choose **Save selected drafts**. A changed source or pending token draft can block a replacement. Resolve that draft and send again. Review in Design and Tokens before applying to source through the normal agent workflow.
 4. When the values agree, **Confirm matches** saves the shared value for future comparisons. **History** lists the last ten updates on this page. Use Figma’s Undo immediately after a batch to reverse it.
 
 ### Optional automatic updates
 
-Enable **Refresh the preview every 20 seconds** in the visible Flowstage dialog. After linking screens, enable **Auto-apply safe updates on this page** in the plugin. Only unambiguous Flowstage changes apply automatically. Warnings pause automatic updates. New screens, conflicts and edits returning to Flowstage stay in review. Closing either side stops the session.
+Enable **Refresh the preview every 20 seconds** in the Flowstage dialog, under **Options**. After linking screens, enable **Auto-apply safe updates on this page** in the plugin. Only unambiguous Flowstage changes apply automatically. Warnings pause automatic updates. New screens, conflicts and edits returning to Flowstage stay in review. Closing either side stops the session.
 
 ## Import a design
 

@@ -1012,8 +1012,8 @@ function designDialog(el,parent) {
     <div id="cloud-plugin" hidden>
       <b>Use the Flowstage plugin</b>
       <ol><li>Open the file in Figma Desktop and run Flowstage from Plugins.</li>
-      <li>Choose <b>Create a Flowstage project</b>, select the frames or file, then choose <b>Editable</b>.</li>
-      <li>Review the import and choose <b>Continue in Flowstage</b> to finish in a new tab.</li></ol>
+      <li>Select your frames, choose <b>Create a Flowstage project</b>, then <b>Continue</b>.</li>
+      <li>Name the project in the tab that opens.</li></ol>
       <details><summary>Install or update the plugin</summary>
         <p>Unzip the download. In Figma Desktop, go to Plugins → Development → Import plugin from manifest and select manifest.json.</p>
         <a href="/figma/plugin.zip" download>Download Flowstage plugin</a>

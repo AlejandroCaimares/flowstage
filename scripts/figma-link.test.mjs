@@ -196,3 +196,26 @@ test('plugin download contains only the matching manifest, runtime, UI and guide
   new vm.Script(entries[2].read().toString().split('<script>')[1].split('</script>')[0]);
   assert.deepEqual(manifest.networkAccess.allowedDomains,Array.from({length:100},(_,i)=>'ws://localhost:'+(4400+i)));
 });
+
+test('plugin offers the selected frames and reports each frame while it reads them', async () => {
+  const plugin = readFileSync(new URL('../figma-plugin/code.js',import.meta.url),'utf8');
+  const messages = [], events = {};
+  const bounds = {x:0,y:0,width:390,height:800};
+  const frame = (id,name,visible=true) => ({id,name,type:'FRAME',visible,...bounds,absoluteBoundingBox:bounds,children:[],
+    getPluginData:()=>'',exportAsync:async()=>Buffer.from('png')});
+  const page = {id:'p',name:'Page',selection:[frame('1:1','Home'),frame('1:2','Hidden',false),frame('1:3','Menu')]};
+  const figma = {currentPage:page,root:{name:'Brew',children:[page],getPluginData:()=>''},base64Encode:b=>b.toString('base64'),
+    variables:{getLocalVariablesAsync:async()=>[],getLocalVariableCollectionsAsync:async()=>[]},
+    on:(event,fn)=>{events[event]=fn;},showUI(){},ui:{postMessage:m=>messages.push(structuredClone(m))}};
+  vm.runInNewContext(plugin,{figma,__html__:''});
+  await figma.ui.onmessage({action:'init',request:'start'});
+  assert.deepEqual(messages.map(m=>m.type),['ready','selection']);
+  assert.deepEqual(messages[1].names,['Home','Menu']);
+  messages.length=0;
+  await figma.ui.onmessage({action:'review',scope:'selection',request:'read'});
+  assert.deepEqual(messages.map(m=>m.type),['progress','progress','review']);
+  assert.deepEqual(messages.slice(0,2).map(m=>[m.request,m.name,m.done,m.count]),[['read','Home',1,2],['read','Menu',2,2]]);
+  page.selection=[];
+  events.selectionchange();
+  assert.equal(messages.at(-1).count,0);
+});

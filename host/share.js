@@ -94,20 +94,21 @@ export function createShare(ctx) {
       h('span', null, label, note ? h('small', null, note) : null));
   }
 
+  const canFigma = () => !ctx.static && !ctx.guest && /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   const canHandoff = () => ctx.manifest.type !== 'design-system' && ctx.manifest.canvas?.render !== 'app';
   const icons = {
     publish: '<path d="M8 12l4-4m-2-2 1.5-1.5a3.5 3.5 0 0 1 5 5L14 12m-4 2-1.5 1.5a3.5 3.5 0 0 1-5-5L6 8"/>',
     export: '<path d="M10 2v10m-4-4 4 4 4-4M3 12v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/>',
     handoff: '<path d="m6 5-5 5 5 5m8-10 5 5-5 5M12 3 8 17"/>',
-    figma: '<path d="M10 2H7.3a2.67 2.67 0 1 0 0 5.33h5.4a2.67 2.67 0 1 0 0-5.33H10v13.33A2.67 2.67 0 1 1 7.33 12.67H10M7.33 7.33a2.67 2.67 0 1 0 0 5.34"/><circle cx="12.67" cy="10" r="2.67"/>',
+    device: '<rect x="5.5" y="2" width="9" height="16" rx="2.2"/><path d="M9 15h2"/>',
     arrow: '<path d="m8 5 5 5-5 5"/>',
     back: '<path d="m11 4-6 6 6 6m-6-6h12"/>',
   };
   const icon = name => '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[name] + '</svg>';
-  const titles = { publish: 'Publish a link', export: 'Export ZIP', handoff: 'Developer handoff', figma: 'Connect to Figma' };
+  const titles = { publish: 'Publish a link', export: 'Export ZIP', handoff: 'Developer handoff', device: 'Open on device' };
 
   function navigate(next) {
-    if (next === 'figma') { close(); openFigma(ctx); return; }
+    if (next === 'device') { close(); ctx.deviceSheet.toggle(document.querySelector('.sh-btn')); return; }
     const prev = panel;
     panel = next;
     confirmDown = askRepo = null;
@@ -128,10 +129,11 @@ export function createShare(ctx) {
   }
 
   function menu() {
-    const order = ctx.design.isDev() ? ['handoff','publish','export'] : ['publish','export','handoff'];
-    if (!ctx.static && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) order.push('figma');
+    const order = ctx.design.isDev() ? ['handoff','publish','device','export'] : ['publish','device','export','handoff'];
     for (const id of order) {
       if (id === 'handoff' && !canHandoff()) continue;
+      // A QR code for a phone on this Wi-Fi: this machine only, not a shared copy.
+      if (id === 'device' && !ctx.deviceSheet) continue;
       const live = id === 'publish' && state?.published?.length;
       el.append(h('button', { class: 'sh-choice', 'data-fs':id, onclick: () => navigate(id) },
         h('span', { html: icon(id) }), titles[id], h('span', { class:'grow' }),
@@ -381,5 +383,9 @@ export function createShare(ctx) {
   }, true);
   window.addEventListener('resize', place);
 
-  return { isOpen, close, toggle: (btn) => (el ? close() : open(btn)), onPublish: () => el && loadPub() };
+  const toggleFigma = () => {
+    const live = document.querySelector('.fs-figma.ff-live[open]');
+    if (live) live.toggle(); else openFigma(ctx);
+  };
+  return { isOpen, close, canFigma, toggleFigma, toggle: (btn) => (el ? close() : open(btn)), onPublish: () => el && loadPub() };
 }

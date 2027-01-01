@@ -16,6 +16,7 @@ import { createComments } from './comments.js';
 import { createSignoff } from './signoff.js';
 import { connectRoom } from './room.js';
 import { createShare, SHARE_ICON } from './share.js';
+import { menu } from './menu.js';
 import { createMultiplayer } from './multiplayer.js';
 import { createDesign } from './design.js';
 import { createWhereUsed } from './where-used.js';
@@ -26,7 +27,11 @@ import { backgroundControl } from './present-background.js';
 import { createDockLayers } from './dock-layers.js';
 import { refreshPageLayouts } from './page-layout.js';
 
-const DEVICE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="4.2" y="1.5" width="7.6" height="13" rx="1.8"/><path d="M7 12.4h2" stroke-linecap="round"/></svg>';
+const stroke = (paths) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+const MORE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.2" cy="8" r="1.35"/><circle cx="8" cy="8" r="1.35"/><circle cx="12.8" cy="8" r="1.35"/></svg>';
+const LINT_ICON = stroke('<path d="M2.5 4h6M2.5 8h4M2.5 12h4"/><path d="m9 10.8 1.9 1.9 3.3-4"/>');
+const RELOAD_ICON = stroke('<path d="M13.2 8a5.2 5.2 0 1 1-1.6-3.7L13.3 6"/><path d="M13.4 2.8V6h-3.2"/>');
+const FIGMA_ICON = stroke('<path d="M8 .8H5.6a2.4 2.4 0 0 0 0 4.8H8zM8 .8h2.4a2.4 2.4 0 0 1 0 4.8H8zM8 5.6H5.6a2.4 2.4 0 0 0 0 4.8H8zM8 10.4H5.6A2.4 2.4 0 1 0 8 12.8z"/><circle cx="10.4" cy="8" r="2.4"/>').replace('1.4', '1.2');
 
 // Prototype and Flow are where most visits start. Other routes load on first use.
 const views = { prototype: mountPrototype, flow: mountFlow };
@@ -455,30 +460,39 @@ function renderTopbar() {
   const name = current?.name;
   const tab = (id, label) => h('a', { class: 'tab' + (name === id ? ' on' : ''), href: '#/' + id + (ctx.design?.isDev() ? '?dev=1' : '') }, label);
   const themes = m.themes || [];
-  const themeSeg = themes.length > 1 ? h('div', { class: 'seg' }, ...themes.map((t) => h('button', { class: t === ctx.prefs.theme ? 'on' : '', onclick: () => ctx.setTheme(t) }, cap(t)))) : null;
-  const controls = [
-    ctx.lint && name !== 'capture' ? h('button', { class: 'btn ghost' + (ctx.lint.open() ? ' on' : ''),
-      'data-fs': 'lint', 'aria-pressed': String(ctx.lint.open()), title: 'Scan for design system issues',
-      onclick: () => {
-        if (!ctx.lint.open()) {
-          ctx.view?.closeProps?.();
-          ctx.comments.setOpen(false);
-          ctx.design.setOpen(false);
-          setTweaksOpen(false);
-        }
-        ctx.lint.toggle();
-      } }, 'Lint') : null,
-    !ctx.static && !ctx.guest && name!=='capture' && ctx.comments && canBuildFigma(ctx) ?
-      h('button',{class:'btn primary','data-fs':'build-figma-reference',onclick:()=>openReferenceBuild(ctx)},'Build with agent') : null,
-    // Share: export a copy for other people (only where there is a dev server to write it).
-    ctx.share && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost sh-btn' + (ctx.share.isOpen() ? ' on' : ''), title: 'Share', 'aria-expanded': String(ctx.share.isOpen()), onclick: (e) => { ctx.share.toggle(e.currentTarget); renderTopbar(); },
-      html: `${SHARE_ICON}<span>Share</span>` }) : null,
-    // Open on device: a QR code for a phone on this Wi-Fi (this machine only; not for guests or a shared copy).
-    ctx.deviceSheet && !ctx.guest && name !== 'capture' ? h('button', { class: 'btn ghost dv-btn' + (ctx.deviceSheet.isOpen() ? ' on' : ''), title: 'Open on a phone or tablet', onclick: (e) => ctx.deviceSheet.toggle(e.currentTarget),
-      html: `${DEVICE_ICON}<span>Device</span>` }) : null,
-    PRESENTABLE.includes(name) ? h('button', { class: 'btn ghost pr-btn', title: 'Present full screen (P)', onclick: () => setPresent(true), html: `${PRESENT_ICON}<span>Present</span>` }) : null,
-    h('button', { class: 'btn icon ghost', title: 'Reload frames (R)', onclick: () => ctx.view?.reload?.(), html: '&#8635;' }),
+  const real = !ctx.guest && name !== 'capture';
+  // Everyday actions stay in reach; the rest sits behind one button.
+  const more = [
+    ...(themes.length > 1 ? themes.map((t) => ({ value: 'theme:' + t, label: cap(t), group: 'Theme' })) : []),
+    ctx.lint && name !== 'capture' ? { value: 'lint', label: ctx.lint.open() ? 'Close lint' : 'Lint', action: true, icon: LINT_ICON, run: toggleLint } : null,
+    { value: 'reload', label: 'Reload frames', detail: 'R', action: true, icon: RELOAD_ICON, run: () => ctx.view?.reload?.() },
   ].filter(Boolean);
+  const moreBtn = menu({ items: more, value: 'theme:' + ctx.prefs.theme, class: 'btn icon ghost more-btn' + (ctx.lint?.open() ? ' on' : ''), align: 'right',
+    onPick: (value, item) => (item.run ? item.run() : ctx.setTheme(value.slice(6))) });
+  moreBtn.setAttribute('aria-label', 'More');
+  moreBtn.setAttribute('aria-haspopup', 'menu');
+  moreBtn.dataset.fs = 'more';
+  moreBtn.dataset.tb = 'More';
+  moreBtn.innerHTML = MORE_ICON;
+  // Icons only; each one is named by its tooltip (data-tb). One floating button per job; Share and Present sit together: both show the work to people.
+  const groups = [
+    [
+    !ctx.static && real && ctx.comments && canBuildFigma(ctx) ?
+      h('button',{class:'btn primary','data-fs':'build-figma-reference',onclick:()=>openReferenceBuild(ctx)},'Build with agent') : null,
+    ],
+    [
+    ctx.share?.canFigma() && name !== 'capture' ? h('button', { class: 'btn icon ghost fg-btn', 'data-fs': 'figma', onclick: () => ctx.share.toggleFigma(), html: FIGMA_ICON + '<i></i>' }) : null,
+    ],
+    [
+    hasTweaks() && name !== 'capture' && !ctx.design?.isDev() ? h('button', { class: 'btn icon ghost tw-btn' + (tweaksOpen ? ' on' : ''), 'data-fs': 'tool-tweaks', 'data-tb': 'Tweaks  T', 'aria-label': 'Tweaks', 'aria-pressed': String(tweaksOpen), onclick: () => toggleTool('tweaks'), html: TB_ICONS.tweaks }) : null,
+    ],
+    [
+    // Share: export a copy for other people (only where there is a dev server to write it).
+    ctx.share && real ? h('button', { class: 'btn icon ghost sh-btn' + (ctx.share.isOpen() ? ' on' : ''), 'data-tb': 'Share', 'aria-label': 'Share', 'aria-expanded': String(ctx.share.isOpen()), onclick: (e) => { ctx.share.toggle(e.currentTarget); renderTopbar(); }, html: SHARE_ICON }) : null,
+    PRESENTABLE.includes(name) ? h('button', { class: 'btn icon ghost pr-btn', 'data-tb': 'Present  P', 'aria-label': 'Present', onclick: () => setPresent(true), html: PRESENT_ICON }) : null,
+    ],
+    [moreBtn],
+  ].map((group) => group.filter(Boolean)).filter((group) => group.length);
   const people = ctx.mp && name !== 'capture' ? ctx.mp.pill() : null;
   bar.append(...[
     h('nav', { class: 'float tabs' }, tab('prototype', 'Prototype'), tab('canvas', 'Canvas'), tab('flow', 'Flow')),
@@ -488,15 +502,37 @@ function renderTopbar() {
       : h('div', { class: 'float brand' }, logoEl(m.logo), h('b', null, m.name || 'Flowstage')),
     h('div', { class: 'grow' }),
     people,
-    themeSeg ? h('div', { class: 'float theme-pill' }, themeSeg) : null,
-    h('div', { class: 'float controls' }, ...controls),
+    h('div', { class: 'control-groups' }, ...groups.map((group) => h('div', { class: 'float controls' }, ...group))),
   ].filter(Boolean));
   
+  paintFigma();
   renderToolbar();
   updateDock();
   fitBrand();
 }
-/** The floating tool bar at the bottom: Cursor, Design, Comments, Tweaks. One tool is active at a time; Cursor means none. */
+/** The design file's connection, always in view: not connected, linked, live, or with changes waiting. */
+let figmaState = null;
+ctx.setFigma = (next) => { figmaState = next; paintFigma(); fitBrand(); };
+function paintFigma() {
+  const b = $('#topbar .fg-btn');
+  if (!b) return;
+  const { linked, waiting, open, status } = figmaState || {}, file = !!ctx.manifest.figma?.file;
+  const label = waiting ? 'Figma: review changes' : linked ? 'Figma: connected' : open ? 'Figma: connecting' : file ? 'Figma: file linked' : 'Connect to Figma';
+  b.className = 'btn icon ghost fg-btn' + (waiting ? ' waiting' : linked ? ' live' : '') + (open ? ' on' : '');
+  b.dataset.tb = label;
+  b.setAttribute('aria-label', label + (open && !linked && status ? '. ' + status : ''));
+  b.setAttribute('aria-expanded', String(!!open));
+}
+function toggleLint() {
+  if (!ctx.lint.open()) {
+    ctx.view?.closeProps?.();
+    ctx.comments.setOpen(false);
+    ctx.design.setOpen(false);
+    setTweaksOpen(false);
+  }
+  ctx.lint.toggle();
+}
+/** The floating tool bar at the bottom: Cursor, Design, Comments. Tweaks is in the top bar. One tool is active at a time; Cursor means none. */
 const TB_ICONS = {
   cursor: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><path d="M3.5 2.5l9 4.2-3.9 1.4-1.4 3.9z"/></svg>',
   hand: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 8.2V3.6a1 1 0 0 1 2 0v3.2"/><path d="M7.2 6.6V2.7a1 1 0 0 1 2 0v4"/><path d="M9.2 6.7V3.6a1 1 0 0 1 2 0v5"/><path d="M11.2 6.8a1 1 0 0 1 2 0v3.1A4.1 4.1 0 0 1 9.1 14H8.4a3.6 3.6 0 0 1-2.9-1.5L3 9.3a1 1 0 0 1 1.6-1.2l.6.7"/></svg>',
@@ -603,7 +639,6 @@ function renderToolbar() {
       'aria-label': 'Dev Mode', onclick: () => { ctx.view?.setSectionTool?.(false); ctx.view?.setAnnotationTool?.(null); ctx.design.setDev(true); } }, '</>') : null,
     ctx.comments ? tool('comments', 'Comments', 'C', ctx.comments.icon, nComments, `${nComments} open ${nComments === 1 ? 'comment' : 'comments'}`) : null,
     ctx.comments && !ctx.static ? tool('agent', 'Ask agent', 'A', ctx.comments.agentIcon, nAgent, `${nAgent} open ${nAgent === 1 ? 'task' : 'tasks'} for the agent`) : null,
-    hasTweaks() ? tool('tweaks', 'Tweaks', 'T', TB_ICONS.tweaks) : null,
     ctx.comments ? h('button', { class: 'tb-btn tb-eye' + (ctx.comments.hidden() ? ' pins-off' : ''), 'aria-label': 'Pins (Shift+C)', 'data-tb': ctx.comments.hidden() ? 'Show pins' : 'Hide pins', 'data-tbk': '⇧C', 'aria-pressed': String(ctx.comments.hidden()),
       onclick: () => ctx.comments.toggleHidden(), html: ctx.comments.hidden() ? ctx.comments.eyeOff : ctx.comments.eye || ctx.comments.icon }) : null,
   ];

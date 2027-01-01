@@ -55,14 +55,14 @@ export function createDeviceSheet(ctx) {
   function close() { el?.remove(); el = null; ctx.renderTopbar(); }
   function toggle(btn) { if (el) close(); else open(btn); }
   function place(btn) {
-    const a = document.querySelector('.dv-btn') || btn;
+    const a = document.querySelector('.sh-btn') || btn;
     if (!el || !a) return;
     const r = a.getBoundingClientRect();
     el.style.top = r.bottom + 10 + 'px';
     el.style.right = Math.max(12, innerWidth - r.right) + 'px';
   }
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && el) close(); });
-  addEventListener('pointerdown', (e) => { if (el && !el.contains(e.target) && !e.target.closest?.('.dv-btn')) close(); }, true);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && el) { close(); document.querySelector('.sh-btn')?.focus(); } });
+  addEventListener('pointerdown', (e) => { if (el && !el.contains(e.target)) close(); }, true);
 
   async function switchOn() {
     busy = true; error = null; paint();

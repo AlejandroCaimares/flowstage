@@ -111,6 +111,6 @@
       "ws://localhost:4498",
       "ws://localhost:4499"
     ],
-    "reasoning": "Connect to a paired local Flowstage project."
+    "reasoning": "Flowstage runs on your own computer. The plugin talks only to that local app, on ports 4400 to 4499, after you start an import or paste a pairing code. No remote server is contacted."
   }
 }

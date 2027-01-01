@@ -16,21 +16,34 @@ p{color:var(--sub);margin:5px 0;overflow-wrap:anywhere}label{display:block;font-
 button,input{border:1px solid var(--line);border-radius:9px;font:inherit;padding:9px 12px;background:transparent;color:inherit;min-width:0}
 input{width:100%}button{cursor:pointer;font-weight:550}button:disabled{opacity:.55;cursor:default}
 button[type=submit]{width:100%;background:#2563eb;color:white;border:none;margin-top:22px;padding:11px}
-#status:not(:empty){margin-top:14px}a{color:inherit}
+#status:not(:empty){margin-top:14px}#status.error{color:light-dark(#b42318,#ff9b8f)}a{color:inherit}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #2563eb;outline-offset:2px}
+button[type=submit]:hover:enabled{background:#1d4ed8}
+.thumbs{justify-content:center;gap:0;height:190px;margin:18px 0 4px}
+.thumbs img{height:160px;max-width:170px;object-fit:cover;object-position:top;background:white;border:1px solid var(--line);border-radius:11px;box-shadow:0 8px 22px #15153924;margin:0 -13px;animation:deal .5s cubic-bezier(.2,.9,.3,1.2) backwards}
+.thumbs img:nth-child(1){rotate:-5deg}.thumbs img:nth-child(3){rotate:5deg}.thumbs img:only-child{rotate:none}
+.thumbs img:nth-child(2){z-index:1;animation-delay:.08s}.thumbs img:nth-child(3){animation-delay:.16s}
+@keyframes deal{from{opacity:0;translate:0 20px;scale:.92}}
+summary{cursor:pointer;color:var(--sub);margin-top:14px;overflow-wrap:anywhere}details div{margin-top:8px}
+progress{width:100%;height:5px;margin-top:14px;accent-color:#2563eb}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
 <main>
 <header><img src="flowstage.svg" width="28" alt="">Flowstage</header>
 <h1>New project from Figma</h1>
-<form hidden>
 <p id="summary"></p>
+<form hidden>
+<div class="thumbs" id="thumbs" aria-hidden="true"></div>
 <label for="name">Project name</label><input id="name" required maxlength="120">
-<label for="parent">Save inside</label>
-<div><input id="parent" list="locations" required placeholder="Flowstage projects folder"><button type="button" id="pick">Browse</button></div>
+<details id="where"><summary>Saved in <span id="place"></span></summary>
+<div><input aria-label="Folder"  id="parent" list="locations" required placeholder="Flowstage projects folder"><button type="button" id="pick">Browse</button></div></details>
 <datalist id="locations"></datalist>
 <p id="mode"></p>
-<button type="submit">Create and open project</button>
+<button type="submit">Create project</button>
 </form>
-<p role="status" id="status">Waiting for the Figma plugin…</p>
+<progress id="bar" max="1" hidden aria-label="Receiving frames"></progress>
+<p role="status" id="status">Bringing your frames over from Figma…</p>
 <a href="/" hidden>Open Projects</a>
 </main>
 <script type="module" src="figma-start.js"></script>

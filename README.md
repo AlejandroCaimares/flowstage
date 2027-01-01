@@ -163,7 +163,7 @@ A story with `parameters.design.url`, a `figma` field, `figma.components`, or a 
 
 ## Present
 
-In Prototype or Flow, press `P` or click **Present**. **Frame** and **No frame** control the device chrome. **Background** offers three solids, four gradients, a custom color, and **Brand** when your project supplies one. Flowstage remembers your choice in this browser. Owners can save the displayed background as the project default. A link with `?present=1&bg=light` or `?present=1&bg=ffde59` opens with that background.
+In Prototype or Flow, press `P` or click the Present button. **Frame** and **No frame** control the device chrome. **Background** offers three solids, four gradients, a custom color, and **Brand** when your project supplies one. Flowstage remembers your choice in this browser. Owners can save the displayed background as the project default. A link with `?present=1&bg=light` or `?present=1&bg=ffde59` opens with that background.
 
 Use `flowstage video order-latte examples/barista --background light` for a recording with a light stage and matching title card. The CLI uses the [project's Present default](docs/manifest.md#present) or Dark when the flag is omitted.
 
@@ -195,7 +195,7 @@ People stay connected only while your dev server runs. For a copy that works wit
 
 ### Open on a phone or tablet
 
-Press **Device** (top right) and scan the QR code with the phone's camera. The phone shows the app alone, full screen, at its real size (no Flowstage chrome, no drawn device frame), and keeps in step with you:
+Choose **Share → Open on device** (top right) and scan the QR code with the phone's camera. The phone shows the app alone, full screen, at its real size (no Flowstage chrome, no drawn device frame), and keeps in step with you:
 
 - **This screen drives** (default): the phone shows the screen you pick in Prototype, and the flow step you play in Flow (with the caption at the bottom; no finger).
 - **Phone drives**: your window follows the phone as it is tapped, its frame at the phone's size (the sheet lists it: "Sam's iPhone · 393×852").

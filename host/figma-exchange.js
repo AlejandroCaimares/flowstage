@@ -120,6 +120,14 @@ export async function collectProject(ctx, project, screens, report, includeGalle
   return data;
 }
 
+// The color itself beside its value: easier to judge than two codes.
+function swatch(value) {
+  if (typeof value !== 'string' || !parseColor(value)) return null;
+  const el = h('i', { class: 'ff-swatch' });
+  el.style.backgroundColor = value;
+  return el;
+}
+
 function findLayer(node, selector) {
   if (node.selector && node.selector === selector) return node;
   for (const child of node.children || []) {
@@ -214,7 +222,10 @@ async function addPage(ctx, frames, name) {
 }
 
 export async function openFigma(ctx,fromHome=false) {
-  const dialog = h('dialog', { class: 'fs-figma', onkeydown: e => e.stopPropagation() });
+  // One session per workspace: asking again shows the panel that is already there.
+  const live=document.querySelector('.fs-figma.ff-live[open]');
+  if(live && !fromHome)return void live.reveal();
+  const dialog = h('dialog', { class: 'fs-figma ff-live', 'aria-label':'Figma', onkeydown: e => { e.stopPropagation(); if(e.key==='Escape')hide(); } });
   const status = h('span', { class: 'ff-status' }, 'Connecting…');
   const info = h('div', { class: 'ff-info', role: 'status' });
   const inbox = h('div',{class:'ff-inbox'});
@@ -225,7 +236,7 @@ export async function openFigma(ctx,fromHome=false) {
     finally { btn.disabled = btn === send && !linked; }
   } }, title);
   let screens = ctx.manifest.screens || [];
-  let selected = '', socket, wire, project, timer, linked = false, sending = false;
+  let linkedFile = false, selected = '', socket, wire, project, timer, linked = false, sending = false;
   const keyName = 'flowstage:figma:' + location.port;
   const code = h('input', { readonly:true, 'aria-label':'Figma pairing code', onclick:e=>e.target.select() });
   const scopeSlot = h('div', {class:'ff-scope'});
@@ -235,12 +246,15 @@ export async function openFigma(ctx,fromHome=false) {
       items: [{value:'',label:'All screens · '+screens.length},...screens.map(s=>({value:s.id,label:s.title||s.id}))],
       value:id,title:'Screens to send',onPick:chooseScreen,
     }));
+    if(!linkedFile)send.textContent=id?'Send screen to Figma':'Send '+screens.length+(screens.length===1?' screen':' screens')+' to Figma';
   }
-  chooseScreen('');
   const responsive=h('input',{type:'checkbox',checked:true});
   const gallery = h('input', { type:'checkbox' });
   const auto = h('input', { type:'checkbox' });
+  const optionsLabel = h('summary',null,'Options');
   const send = button('Send to Figma', async () => preview(false), true);
+  send.setAttribute('autofocus','');
+  chooseScreen('');
   async function preview(automatic) {
     if (!linked || sending || !dialog.open) return;
     sending = send.disabled = true;
@@ -261,6 +275,7 @@ export async function openFigma(ctx,fromHome=false) {
     } finally { sending = false; send.disabled = !linked; }
   }
   const watch = () => {
+    optionsLabel.textContent='Options'+(auto.checked?' · Refreshing every 20 seconds':'');
     clearInterval(timer);
     if (auto.checked) timer = setInterval(async () => {
       if (inbox.childElementCount || document.hidden) return;
@@ -317,21 +332,32 @@ export async function openFigma(ctx,fromHome=false) {
     }
   }
   if(ctx.manifest.app?.serve==='app')editableRequest({history:true}).then(r=>displayHistory(r.history)).catch(()=>{});
-  const pairing = h('div', null, h('p', null, 'Open Flowstage in the destination Figma file. Paste this code or reconnect a remembered file.'),
-    h('div', {class:'ff-row'},code,button('Copy code',async()=>{
-      info.textContent = await copyText(code.value) ? 'Code copied' : 'Select and copy the code manually.';
-    })));
-  pairing.append(h('details',{class:'ff-other'},
+  const copyStep=h('li',null,h('b',null,'Copy the code'),h('div', {class:'ff-row'},code,button('Copy code',async btn=>{
+    if(!await copyText(code.value)){info.textContent='Select and copy the code manually.';return;}
+    info.textContent='';
+    copyStep.classList.add('ok');
+    btn.textContent='Copied';
+    btn.classList.remove('primary');
+  },true)));
+  const install=h('details',{class:'ff-other',open:true},
     h('summary',null,'Install or update the plugin'),
     h('p',null,'Unzip the download into a permanent folder. In Figma Desktop, choose Plugins → Development → Import plugin from manifest… and select manifest.json.'),
-    h('a',{class:'btn',href:'__fs/figma/plugin.zip',download:'Flowstage-Figma.zip'},'Download Figma plugin')));
+    h('a',{class:'btn',href:'__fs/figma/plugin.zip',download:'Flowstage-Figma.zip'},'Download Figma plugin'));
+  copyStep.querySelector('button').setAttribute('autofocus','');
+  const steps=h('ol',{class:'ff-steps'},copyStep,
+    h('li',null,h('b',null,'Run Flowstage in your Figma file'),h('span',null,'Plugins → Development → Flowstage'),install),
+    h('li',null,h('b',null,'Choose Connect existing project and paste'),h('span',null,'This window changes by itself once you’re connected.')));
+  const again=h('p',{hidden:true},'Run Flowstage in your Figma file. It reconnects by itself.');
+  const pairing = h('div', null, again, steps);
   const file = h('p', {class:'ff-file'});
   const controls = h('div',{hidden:true}, file,h('div',{class:'ff-row'},scopeSlot,send),
+    saveLabel,
+    h('p',null,'You review everything in Figma before it changes the file.'),
+    h('details',{class:'ff-other ff-options'},optionsLabel,
     h('label',null,responsive,'Use Auto Layout on new screens and versions'),
     ctx.manifest.components?.gallery && ctx.manifest.components?.sets ? h('label',null,gallery,'Include gallery states for new components') : null,
     h('label',null,auto,'Refresh the preview every 20 seconds'),
-    saveLabel,
-    h('p',null,'Review updates in Figma. Automatic updates require permission in the plugin too.'));
+    h('p',null,'To apply refreshed changes without review, turn that on in the plugin too.')));
   const reset = button('Forget pairing',async()=>{
     localStorage.removeItem(keyName);
     if (linked) await wire.send({type:'forgot',project:project.id});
@@ -339,9 +365,27 @@ export async function openFigma(ctx,fromHome=false) {
     await openFigma(ctx);
   });
   reset.hidden = true;
-  dialog.append(h('div', {class:'ff-row'},h('strong',null,'Figma'),status,
-    h('button',{class:'btn icon ghost','aria-label':'Close',onclick:()=>dialog.close()},'×')),
-    h('h2',null,ctx.manifest.name),pairing,controls,inbox,history,info,reset);
+  // The panel hangs under the Figma button. Hiding it keeps the session: only Disconnect ends one.
+  function hide() {
+    if(!linked)return dialog.close();
+    if(scopeSlot.querySelector('[aria-expanded=true]'))closeMenu();
+    dialog.classList.add('tucked');
+    drawState();
+    document.querySelector('[data-fs="figma"]')?.focus();
+  }
+  dialog.reveal=()=>{dialog.classList.remove('tucked');drawState();if(!send.disabled)send.focus();};
+  dialog.toggle=()=>dialog.classList.contains('tucked')?dialog.reveal():hide();
+  const disconnect=h('button',{class:'btn ghost',hidden:true,onclick:()=>dialog.close()},'Disconnect');
+  function drawState() {
+    disconnect.hidden=!linked;
+    ctx.setFigma?.({linked,waiting:linked && inbox.childElementCount>0,open:!dialog.classList.contains('tucked'),status:status.textContent});
+  }
+  const changes=new MutationObserver(drawState);
+  changes.observe(inbox,{childList:true});
+  changes.observe(status,{childList:true,characterData:true,subtree:true});
+  dialog.append(h('div', {class:'ff-row ff-head'},h('strong',null,'Figma'),status,
+    h('button',{class:'btn icon ghost','aria-label':'Close',title:'Hide this panel. Figma stays connected.',onclick:hide},'×')),
+    h('h2',null,ctx.manifest.name),pairing,controls,inbox,history,info,h('div',{class:'ff-row ff-end'},disconnect,reset));
   if(ctx.manifest.figma?.file && ctx.manifest.app?.serve==='app') {
     const cloud=h('section',{hidden:true});
     dialog.insertBefore(cloud,pairing);
@@ -356,6 +400,7 @@ export async function openFigma(ctx,fromHome=false) {
     cloudPanel(ctx,cloud,button,displayHistory,updateScope).then(connected=>{
       if(!connected)return;
       controls.prepend(push);
+      linkedFile=true;
       send.textContent='Send as plugin screens';
       status.textContent=linked?'Plugin connected':'File linked';
       const details=h('details',{class:'ff-other',open:linked},h('summary',null,'Push with the desktop plugin'));
@@ -364,8 +409,11 @@ export async function openFigma(ctx,fromHome=false) {
     }).catch(()=>{});
   }
   document.body.append(dialog);
-  dialog.onclose = () => { clearInterval(timer); if (scopeSlot.querySelector('[aria-expanded=true]')) closeMenu(); wire?.cancel(); socket?.close(); dialog.remove(); };
-  dialog.showModal();
+  dialog.onclose = () => { changes.disconnect(); ctx.setFigma?.(null); clearInterval(timer); if (scopeSlot.querySelector('[aria-expanded=true]')) closeMenu(); wire?.cancel(); socket?.close(); dialog.remove(); };
+  // Not modal: the screens stay in view and usable. Straight from an import they come first, with the panel tucked away.
+  if(fromHome)dialog.classList.add('tucked');
+  dialog.show();
+  drawState();
   try {
     const saved = localStorage.getItem(keyName);
     const res = await fetch('__fs/link',{method:'POST',body:fromHome ? JSON.stringify({fromHome}) : saved || '{}'});
@@ -374,6 +422,13 @@ export async function openFigma(ctx,fromHome=false) {
     if (!dialog.open) return;
     project = link.project;
     reset.hidden = !link.resumed;
+    if(link.resumed) {
+      again.hidden=false;
+      const other=h('details',{class:'ff-other'},h('summary',null,'Use another file or install the plugin'));
+      steps.before(other);
+      other.append(steps);
+      install.open=false;
+    }
     if (!/^44[0-9]{2}$/.test(location.port)) throw Error('Use a local port from 4400 through 4499 with the development plugin.');
     code.value = 'fs-' + location.port + '-' + link.key;
     socket = new WebSocket(new URL('__fs/link/host/'+link.key+'/bound',location.href).href.replace(/^http:/,'ws:'));
@@ -455,7 +510,7 @@ export async function openFigma(ctx,fromHome=false) {
           for (const row of rows) {
             row.pick = h('input', { type: 'checkbox', checked: !row.conflict && !row.resolved, disabled: row.conflict });
             inbox.append(h('label', null, row.pick, h('span', null, row.title, h('small', null,
-              (row.conflict ? 'Conflict · ' : row.resolved ? 'Replace current value · ' : '') + (row.from ?? 'Missing') + ' → ' + row.to))));
+              row.conflict ? 'Conflict · ' : row.resolved ? 'Replace current value · ' : '', swatch(row.from), row.from ?? 'Missing', ' → ', swatch(row.to), row.to))));
           }
           if (rows.some(r => !r.conflict)) inbox.append(button('Save selected drafts', async () => {
             const selected = rows.filter(r => r.pick.checked && !r.conflict);
@@ -706,14 +761,15 @@ export function watchCloud(ctx) {
           if(plan.rows.length) {
             await cloudRequest('apply',{selected:plan.rows.map(r=>r.id),revision:plan.revision,safeOnly:true});
             ctx.view?.reload?.();
-            ctx.toast('Updated from Figma. Undo in Share → Figma.','info',8000);
+            ctx.toast('Updated from Figma. Undo from Figma in the top bar.','info',8000);
           }
           localStorage.setItem(key+':version',plan.version);
           return;
         }
       }
       notified=version;
-      ctx.toast('Figma changed. Review updates in Share → Figma.','info',10000);
+      ctx.setFigma?.({waiting:true});
+      ctx.toast('Figma changed. Open Figma in the top bar to review.','info',10000);
     } catch(e) {ctx.toast(e.message,'error');}
     finally {busy=false;}
   }
