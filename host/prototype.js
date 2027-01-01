@@ -176,7 +176,7 @@ export function mountPrototype(root, ctx, route) {
       f.surfaceId = s.id;
       const box = scaled(f, 1, () => { ctx.comments.rescale(); ctx.design.rescale(); });
       // Comment pins on the screen: a listed screen's pins wherever it shows, else this app's own state.
-      f.screen.append(ctx.comments.layer({ w: d.w, h: d.h, device: d.id, key: 'app:' + s.id,
+      f.screen.append(ctx.comments.layer({ w: d.w, h: d.h, device: d.id, radius: f.screen.style.borderRadius, key: 'app:' + s.id,
         shows: () => screenOf(f)?.id, epoch: () => hrefOf(f) + (f.bridge ? '|b' : ''),
         resolve: (t) => (f.bridge ? f.rpc('rect', { target: t, timeout: 1500 }).then((r) => r && { x: r.x + r.w / 2, y: r.y + r.h / 2 }) : null),
         inspect: (x, y) => (f.bridge ? f.rpc('inspect', { x, y }, 1500) : null),

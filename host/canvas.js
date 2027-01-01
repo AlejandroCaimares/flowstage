@@ -217,7 +217,7 @@ export function mountCanvas(root, ctx, route) {
     const entry = { frame: f, screen: sc, pic, frameBox, override: responsiveKey(override) };
     // Pins stay above the picture and live frame and resolve against either source.
     const pins = h('div', { class: 'cv-pins', style: `left:${f.screenOffset.x}px;top:${f.screenOffset.y}px;width:${d.w}px;height:${d.h}px` },
-      ctx.comments.layer({ w: d.w, h: d.h, device: d.id, key: 'card:' + id, shows: () => id,
+      ctx.comments.layer({ w: d.w, h: d.h, device: d.id, radius, key: 'card:' + id, shows: () => id,
         resolve: (t) => f.bridge ? f.rpc('rect', { target: t, timeout: 1500 }).catch(() => null).then((r) => r ? { x: r.x + r.w / 2, y: r.y + r.h / 2 } : entry.rects?.[t]) : entry.rects?.[t],
         inspect: (x, y) => f.bridge ? f.rpc('inspect', { x, y }, 1500) : null,
         epoch: () => `${frames.epoch()}:${entry.geometry ?? 0}:${f.bridge}`,

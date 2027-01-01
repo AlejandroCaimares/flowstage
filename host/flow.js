@@ -101,7 +101,7 @@ export function mountFlow(root, ctx, route) {
       f.box = scaled(f, 1, () => { ctx.comments.rescale(); ctx.design.rescale(); });
       // Comment pins belong to this flow, after this many steps, on this device. Shown while the flow rests there.
       const still = () => !playing && busy < 0 && !busyUI;
-      f.screen.append(ctx.comments.layer({ w: d.w, h: d.h, device: d.id, key: 'flow:' + s.id,
+      f.screen.append(ctx.comments.layer({ w: d.w, h: d.h, device: d.id, radius: f.screen.style.borderRadius, key: 'flow:' + s.id,
         epoch: () => `${flow.id}:${done}:${f.bridge ? 1 : 0}`,
         resolve: (t) => (f.bridge ? f.rpc('rect', { target: t, timeout: 1500 }).then((r) => r && { x: r.x + r.w / 2, y: r.y + r.h / 2 }) : null),
         inspect: (x, y) => (f.bridge ? f.rpc('inspect', { x, y }, 1500) : null),

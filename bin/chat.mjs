@@ -1,15 +1,21 @@
 // The Agent chat: runs Claude Code or Codex in the project's folder for messages typed in the host.
-// One conversation per project, in .flowstage/chat.json. One turn at a time; later messages wait.
+// One conversation per project, in .flowstage/chat.json: one turn at a time, later messages wait.
+// Tasks run beside it, each with an agent of its own in its own copy of the project (workcopy.mjs). Two never
+// change the same screen at once: the later one waits.
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGENTS, CLAUDE_MODELS, codexDefaults, codexModels, pickOptions, buildPrompt, newTurn, readLine, signedIn, unseen } from '../host/chat-core.js';
+import { AGENTS, CLAUDE_MODELS, codexDefaults, codexModels, pickOptions, buildPrompt, clashPrompt, newTurn, readLine, signedIn, taskPrompt, taskReply, unseen } from '../host/chat-core.js';
+
+import { isSent, newId } from '../host/comments-core.js';
+import { copiesDir, copyDir, openCopy, removeCopy } from './workcopy.mjs';
 
 const BIN = path.dirname(fileURLToPath(import.meta.url));
 const KEEP = 200; // messages kept in the file
+const AT_ONCE = 3; // agents on tasks
 
 // Flowstage opened from the Dock has a short PATH: also look where the installers put these.
 const searchPath = () => [...new Set([...(process.env.PATH || '').split(path.delimiter), path.join(os.homedir(), '.local', 'bin'),
@@ -60,11 +66,11 @@ function defaultsOf(id, dir) {
 }
 
 /** The prompt goes in on stdin, so what people type is never part of a command line. */
-export function agentArgs(id, session, { model, effort } = {}) {
+export function agentArgs(id, session, { model, effort, task } = {}) {
   if (id === 'codex') return ['exec', '--json', '-s', 'workspace-write', '--skip-git-repo-check',
     ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort=${effort}`] : []), ...(session ? ['resume', session, '-'] : ['-'])];
   return ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', 'acceptEdits', '--permission-prompts', 'none',
-    '--allowedTools', ['check', 'shot', 'tasks', 'task', 'comments', 'targets'].map((cmd) => `Bash(flowstage ${cmd} *)`).join(','),
+    '--allowedTools', (task ? ['check', 'shot'] : ['check', 'shot', 'tasks', 'task', 'comments', 'targets']).map((cmd) => `Bash(flowstage ${cmd} *)`).join(','),
     ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(session ? ['--resume', session] : [])];
 }
 
@@ -76,13 +82,17 @@ function agentEnv() {
   return env;
 }
 
-export function createChat({ dir, pictures, trusted = async () => true, emit = () => {}, log = () => {} }) {
+export function createChat({ dir, pictures, tasks, trusted = async () => true, emit = () => {}, log = () => {} }) {
   const file = path.join(dir, '.flowstage', 'chat.json');
-  let data = { enabled: false, agent: null, options: {}, sessions: {}, messages: [] };
+  let data = { enabled: false, agent: null, options: {}, sessions: {}, messages: [], jobs: [] };
   try { data = { ...data, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
   // A turn that was running when Flowstage closed is over.
   for (const m of data.messages) if (m.status === 'running' || m.status === 'queued') m.status = 'stopped';
-  let running = null; // { child, reply, stopped }
+  const cut = data.jobs.filter((j) => j.status === 'running' || j.status === 'waiting');
+  for (const j of cut) j.status = 'stopped';
+  let running = null; // the chat's turn: { child, reply, stopped }
+  const runs = new Map(); // task id -> { job, child, stopped, copy }
+  const active = (j) => j.status === 'running' || j.status === 'waiting';
 
   function save() {
     data.messages = data.messages.slice(-KEEP);
@@ -107,29 +117,43 @@ export function createChat({ dir, pictures, trusted = async () => true, emit = (
   const state = () => {
     const agents = Object.entries(AGENTS).map(([id, name]) => ({ id, name, installed: !!findAgent(id), status: findAgent(id) ? status[id] || 'checking' : 'missing', models: modelsOf(id), defaults: defaultsOf(id, dir), options: pickOptions(modelsOf(id), data.options[id]) }));
     const pick = agents.find((a) => a.id === data.agent && a.installed) || agents.find((a) => a.installed);
-    return { enabled: data.enabled, agent: pick?.id || null, agents, running: !!running, since: data.since || data.messages[0]?.at || null, messages: data.messages };
+    return { enabled: data.enabled, agent: pick?.id || null, agents, running: !!running, jobs: data.jobs.map(shown), since: data.since || data.messages[0]?.at || null, messages: data.messages };
   };
   const changed = () => { save(); emit({ state: state() }); };
   const id = () => crypto.randomUUID();
 
-  function kill() {
-    const child = running?.child;
+  /** A job as the browser sees it: what it waits for, and its newest steps. */
+  const shown = (j) => ({ id: j.id, agent: j.agent, model: j.model, effort: j.effort, status: j.status, screen: j.screen, at: j.at, started: j.started, ended: j.ended, error: j.error,
+    parts: (j.parts || []).slice(-60), ...(j.status === 'waiting' ? { behind: blocker(j) } : {}) });
+  /** What keeps a job from starting: the task or chat on its screen, or 'busy' when enough agents are at work. */
+  function blocker(j) {
+    if (j.screen) {
+      const on = data.jobs.find((x) => x !== j && x.screen === j.screen && (x.status === 'running' || (x.status === 'waiting' && data.jobs.indexOf(x) < data.jobs.indexOf(j))));
+      if (on) return on.id;
+      if (running?.reply.screen === j.screen) return 'chat';
+    }
+    return runs.size >= AT_ONCE ? 'busy' : null;
+  }
+
+  function kill(run) {
+    const child = run?.child;
     if (!child?.pid) return;
     const signal = (s) => { try { if (process.platform === 'win32') child.kill(s); else process.kill(-child.pid, s); } catch {} };
     signal('SIGTERM');
     setTimeout(() => { if (child.exitCode === null && child.signalCode === null) signal('SIGKILL'); }, 3000).unref();
   }
 
-  function runOnce(agent, prompt, session, reply) {
+  /** One run of the agent. reply gets the parts as they come (show), run keeps the process so it can be stopped. */
+  function runOnce({ agent, prompt, session, reply, run, show: shownNow, cwd = dir, env = {} }) {
     return new Promise((resolve) => {
-      const turn = newTurn(dir);
+      const turn = newTurn(cwd);
       const executable = findAgent(agent);
       if (!executable) { turn.error = `${AGENTS[agent]} is not installed on this computer.`; return resolve(turn); }
-      const child = spawn(executable, agentArgs(agent, session, reply), { cwd: dir, env: agentEnv(), detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
-      running.child = child;
-      if (running.stopped) kill();
+      const child = spawn(executable, agentArgs(agent, session, { ...reply, task: !!env.FLOWSTAGE_TASK }), { cwd, env: { ...agentEnv(), ...env }, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
+      run.child = child;
+      if (run.stopped) kill(run);
       let rest = '', errors = '', timer = null;
-      const show = () => { timer = null; reply.parts = turn.parts; emit({ message: reply }); };
+      const show = () => { timer = null; reply.parts = turn.parts; shownNow(); };
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk) => {
         const lines = (rest + chunk).split('\n');
@@ -150,12 +174,98 @@ export function createChat({ dir, pictures, trusted = async () => true, emit = (
     });
   }
 
-  async function next() {
+  const forgotten = (turn) => !turn.parts.length && /no (conversation|rollout|thread|session)|(conversation|thread|session)[^.]{0,80}not found/i.test(turn.error || '');
+
+  /** Start everything that can start. */
+  function next() {
+    nextMessage();
+    for (const j of data.jobs) if (j.status === 'waiting' && !blocker(j)) runJob(j);
+  }
+
+  // ---------- tasks ----------
+  async function runJob(job) {
+    const run = { job, child: null, stopped: false, copy: null };
+    runs.set(job.id, run);
+    Object.assign(job, { status: 'running', started: new Date().toISOString(), ended: undefined, error: undefined, parts: [] });
+    changed();
+    const name = AGENTS[job.agent], find = async () => (await tasks.all()).find((c) => c.id === job.id && !c.resolved);
+    const say = (op) => tasks.apply(op).catch((error) => log(`Could not write in the task: ${error.message}`));
+    const moved = (status) => ({ op: 'task', id: job.id, status, by: name, at: new Date().toISOString() });
+    log(`${name} is working on a task`);
+    try {
+      const task = await find();
+      if (!task) run.stopped = true;
+      else {
+        await say([moved('working')]);
+        const copy = run.copy = await openCopy(await tasks.root(task), job.id);
+        const brief = await tasks.brief(task), env = { FLOWSTAGE_TASK: job.id, FLOWSTAGE_PROJECT: dir };
+        await copy.sync({ land: false });
+        const news = (task.replies || []).filter((r) => r.kind !== 'agent' && !(job.seen || []).includes(r.id));
+        const earlier = [];
+        // Steps of the runs before this one stay in view.
+        const go = async (prompt) => {
+          const part = { model: job.model, effort: job.effort };
+          const turn = await runOnce({ agent: job.agent, prompt, session: job.session, run, cwd: copy.dir, env, reply: part, show: () => { job.parts = [...earlier, ...part.parts]; emit({ job: shown(job) }); } });
+          if (turn.session) job.session = turn.session;
+          job.parts = [...earlier, ...turn.parts];
+          return turn;
+        };
+        const start = (first) => taskPrompt({ task, brief, first, news, dir: copy.dir });
+        let turn = run.stopped ? { parts: [] } : await go(start(!job.session));
+        if (job.session && !run.stopped && forgotten(turn)) { job.session = null; turn = await go(start(true)); }
+        job.seen = (task.replies || []).map((r) => r.id);
+        let r = await copy.sync();
+        for (let tries = 0; r.open.length && !turn.error && !run.stopped && tries < 2; tries++) {
+          log(`${name}’s change meets a newer one in ${r.open.map((x) => x.file).join(', ')}: it sorts that out`);
+          earlier.push(...turn.parts);
+          turn = await go(clashPrompt(r.open));
+          r = await copy.sync();
+        }
+        if (!run.stopped && !turn.error && r.open.length) turn.error = `Its change to ${r.open.map((x) => x.file).join(', ')} does not fit with a newer one. Your version was kept.`;
+        job.error = run.stopped ? undefined : turn.error || undefined;
+        if (!run.stopped && !turn.error && await find()) {
+          const { says, text } = taskReply(turn.parts), at = new Date().toISOString();
+          await say([{ op: 'reply', parent: job.id, reply: { id: newId('r'), text, author: name, kind: 'agent', says, created: at } }, moved(says)]);
+          status[job.agent] = 'ready';
+        }
+      }
+    } catch (error) { job.error = error.message; }
+    job.status = run.stopped ? 'stopped' : job.error ? 'error' : 'done';
+    job.ended = new Date().toISOString();
+    // Written in the thread while it worked: go on with that.
+    if (job.status === 'done' && (await find().catch(() => null))?.replies?.some((r) => r.kind !== 'agent' && !job.seen.includes(r.id))) job.status = 'waiting';
+    if (!['done', 'waiting'].includes(job.status)) { const c = await find().catch(() => null); if (c?.task?.status === 'working') await say([moved('open')]); }
+    if (job.status === 'error') await check(true); // signed out since?
+    runs.delete(job.id);
+    if (!data.jobs.includes(job)) await forget(job).catch(() => {}); // closed while it ran
+    try { changed(); } catch (error) { log(`Could not save the chat: ${error.message}`); }
+    next();
+  }
+  /** Its copy is no longer needed. */
+  async function forget(job) { await removeCopy(job.root || dir, job.id); }
+  function stopJob(job) {
+    const run = runs.get(job.id);
+    if (run) { run.stopped = true; kill(run); } else if (job.status === 'waiting') job.status = 'stopped';
+  }
+  /** Give each of these tasks (or every task sent and not started) an agent. */
+  async function startJobs(ids, now) {
+    const list = (await tasks.all()).filter((c) => c.task && !c.resolved && (ids ? ids.includes(c.id) : isSent(c) && !data.jobs.some((j) => j.id === c.id && ['stopped', 'error'].includes(j.status) && j.at >= c.task.sent)));
+    for (const c of list) {
+      const was = data.jobs.find((j) => j.id === c.id);
+      if (was && active(was)) continue;
+      const named = Object.keys(AGENTS).find((a) => a === String(c.task.to).toLowerCase()), agent = named && findAgent(named) ? named : was?.session ? was.agent : now.agent;
+      const job = { id: c.id, agent, ...now.agents.find((a) => a.id === agent).options, screen: c.anchor?.screen || null, root: await tasks.root(c).catch(() => dir), at: new Date().toISOString(), session: was?.agent === agent ? was.session : null, seen: was?.seen, status: 'waiting', parts: [] };
+      data.jobs = [...data.jobs.filter((j) => j.id !== c.id), job];
+    }
+  }
+
+  // ---------- the chat ----------
+  async function nextMessage() {
     if (running) return;
     const message = data.messages.find((m) => m.status === 'queued');
-    if (!message) return;
+    if (!message || (message.where?.id && [...runs.values()].some((r) => r.job.screen === message.where.id))) return;
     const agent = message.agent;
-    const reply = { id: id(), role: 'agent', agent, model: message.model, effort: message.effort, parts: [], status: 'running', at: new Date().toISOString(), ...(message.where?.id && !message.tasks ? { screen: message.where.id } : {}) };
+    const reply = { id: id(), role: 'agent', agent, model: message.model, effort: message.effort, parts: [], status: 'running', at: new Date().toISOString(), ...(message.where?.id ? { screen: message.where.id } : {}) };
     if (reply.screen) pictures?.before(reply.id, reply.screen, message.where.theme);
     running = { child: null, reply, stopped: false };
     message.status = 'done';
@@ -166,11 +276,12 @@ export function createChat({ dir, pictures, trusted = async () => true, emit = (
       changed();
       log(`${AGENTS[agent]} is working on a chat message`);
       const session = data.sessions[agent];
-      turn = await runOnce(agent, prompt(session), session, reply);
+      const ask = (s) => runOnce({ agent, prompt: prompt(s), session: s, reply, run: running, show: () => emit({ message: reply }) });
+      turn = await ask(session);
       // The agent forgot that session (cleaned up, or another account): start a new one with what was said.
-      if (session && !running.stopped && !turn.parts.length && /no (conversation|rollout|thread|session)|(conversation|thread|session)[^.]{0,80}not found/i.test(turn.error || '')) {
+      if (session && !running.stopped && forgotten(turn)) {
         delete data.sessions[agent];
-        turn = await runOnce(agent, prompt(null), null, reply);
+        turn = await ask(null);
       }
     } catch (error) { turn = { parts: reply.parts, error: error.message }; }
     const stopped = running.stopped;
@@ -190,7 +301,23 @@ export function createChat({ dir, pictures, trusted = async () => true, emit = (
   const short = (v, n = 300) => (typeof v === 'string' ? v.slice(0, n) : undefined);
   const fail = (status, error) => ({ status, body: { error } });
 
+  // Tasks that were being done when Flowstage closed go back on the list, and copies nobody needs are removed.
+  if (tasks) setTimeout(() => {
+    if (cut.length) tasks.apply(cut.map((j) => ({ op: 'task', id: j.id, status: 'open', by: AGENTS[j.agent], at: new Date().toISOString() }))).catch(() => {});
+    const keep = new Set(data.jobs.map((j) => path.basename(copyDir(j.root && fs.existsSync(j.root) ? j.root : dir, j.id))));
+    fs.promises.readdir(copiesDir(dir)).then((list) => Promise.all(list.filter((x) => !keep.has(x)).map((x) => fs.promises.rm(path.join(copiesDir(dir), x), { recursive: true, force: true })))).catch(() => {});
+  }, 0);
+
   return {
+    /** Comments changed: a task that was closed or deleted needs no agent. */
+    onOps(store, ops) {
+      const over = data.jobs.filter((j) => { const c = store.comments.find((x) => x.id === j.id); return !c || c.resolved; });
+      if (!over.length || !Array.isArray(ops)) return;
+      data.jobs = data.jobs.filter((j) => !over.includes(j));
+      for (const j of over) { if (runs.has(j.id)) stopJob(j); else forget(j).catch(() => {}); }
+      try { changed(); } catch (error) { log(`Could not save the chat: ${error.message}`); }
+      next();
+    },
     state() {
       const before = JSON.stringify(status);
       check().then(() => { if (JSON.stringify(status) !== before) emit({ state: state() }); });
@@ -223,13 +350,29 @@ export function createChat({ dir, pictures, trusted = async () => true, emit = (
         const text = typeof b.text === 'string' ? b.text.trim() : '';
         if (!text || text.length > 20000) return fail(400, 'Write a message of up to 20,000 characters.');
         const w = b.where || {};
-        // Tasks sent while one "go through the tasks" still waits are covered by it.
-        if (b.tasks && data.messages.some((m) => m.tasks && m.status === 'queued')) return { status: 200, body: state() };
-        data.messages.push({ id: id(), role: 'user', agent, ...now.agents.find((a) => a.id === agent).options, text, status: 'queued', at: new Date().toISOString(), ...(b.tasks ? { tasks: true } : {}),
+        data.messages.push({ id: id(), role: 'user', agent, ...now.agents.find((a) => a.id === agent).options, text, status: 'queued', at: new Date().toISOString(),
           where: { id: short(w.id, 200), screen: short(w.screen), view: short(w.view, 40), hash: short(w.hash), theme: short(w.theme, 20) } });
+      } else if (b.action === 'tasks') {
+        if (!data.enabled) return fail(403, 'Turn the chat on first.');
+        if (!(await trusted())) return fail(403, 'This project is not trusted.');
+        const now = state();
+        if (!now.agent) return fail(400, 'Install Claude Code or Codex first.');
+        if (b.ids !== undefined && (!Array.isArray(b.ids) || b.ids.length > 200 || b.ids.some((x) => typeof x !== 'string'))) return fail(400, 'Expected a list of tasks.');
+        await startJobs(b.ids, now);
+      } else if (b.action === 'land') {
+        // An agent wants to see its work so far (flowstage shot): bring it into the project.
+        const run = runs.get(b.task);
+        if (!run?.copy) return fail(404, 'That task is not being worked on.');
+        try {
+          const r = await run.copy.sync();
+          return r.open.length ? fail(409, clashPrompt(r.open)) : { status: 200, body: { landed: r.landed } };
+        } catch (error) { return fail(500, error.message); }
+      } else if (b.action === 'stop' && b.task) {
+        const job = data.jobs.find((j) => j.id === b.task);
+        if (job) stopJob(job);
       } else if (b.action === 'stop') {
         for (const m of data.messages) if (m.status === 'queued') m.status = 'stopped';
-        if (running) { running.stopped = true; kill(); }
+        if (running) { running.stopped = true; kill(running); }
       } else if (b.action === 'clear') {
         if (running) return fail(409, 'Stop the agent first.');
         data.messages = []; data.sessions = {}; data.since = new Date().toISOString();
@@ -238,6 +381,6 @@ export function createChat({ dir, pictures, trusted = async () => true, emit = (
       next();
       return { status: 200, body: state() };
     },
-    close() { if (running) { running.stopped = true; kill(); } },
+    close() { for (const r of [running, ...runs.values()]) if (r) { r.stopped = true; kill(r); } },
   };
 }

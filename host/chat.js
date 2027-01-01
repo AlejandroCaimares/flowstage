@@ -2,7 +2,8 @@
 import { copyText, h, md } from './util.js';
 import { AGENT_LOGOS } from './agent-logos.js';
 import { beforeAfter } from './before-after.js';
-import { EFFORTS, SIGN_IN, blocks, dictated, stepsLabel, taskSummary, textOf, timeline } from './chat-core.js';
+import { createTray } from './agent-tray.js';
+import { EFFORTS, SIGN_IN, activeTasks, blocks, dictated, stepsLabel, taskSummary, textOf, timeline } from './chat-core.js';
 import { whereNow } from './tweaks.js';
 
 const SEND = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M4 7.2L8 3.2l4 4"/></svg>';
@@ -15,7 +16,6 @@ const Speech = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognitio
 const DOWN = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5l4 4 4-4"/></svg>';
 const CHECK = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>';
 const STATUS = { ready: 'Connected', signin: 'Sign in needed', unknown: 'Installed', checking: 'Checking…', missing: 'Not installed' };
-const TASKS = 'Go through the open tasks I sent you and make the changes.';
 
 export function createChat(ctx, root) {
   let state = null;      // null = not available here (a guest, a published copy)
@@ -48,7 +48,7 @@ export function createChat(ctx, root) {
 
   async function send(text, extra = {}) {
     const w = where();
-    return post({ action: 'send', text, where: includeWhere || extra.tasks ? { view: w.view, id: w.id, screen: w.screen, hash: w.hash, theme: w.theme } : {}, ...extra });
+    return post({ action: 'send', text, where: includeWhere ? { view: w.view, id: w.id, screen: w.screen, hash: w.hash, theme: w.theme } : {}, ...extra });
   }
 
   // ---------- pieces that stay ----------
@@ -58,7 +58,13 @@ export function createChat(ctx, root) {
     stopVoice();
     const text = input.value.trim();
     if (!text) return;
-    const asked = ctx.comments.isAsking(), busy = state.running;
+    const asked = ctx.comments.isAsking(), busy = state.running, at = where();
+    // About a screen: a task of its own, with its own agent, so several can go on at once.
+    if (asked && includeWhere && at.id) {
+      input.value = ''; grow();
+      if (await ctx.comments.askScreen(text, at.id)) return;
+      input.value = text;
+    }
     input.value = ''; grow();
     if (!(await send(text))) { if (!input.value) { input.value = text; grow(); paintFoot(); } return; }
     if (!asked) return;
@@ -170,8 +176,9 @@ export function createChat(ctx, root) {
   foot.addEventListener('pointerenter', () => paintFoot()); // the Canvas selection may have changed
   input.addEventListener('focus', () => paintFoot());
   const head = h('header');
+  const team = h('div', { class: 'ch-team', role: 'group', 'aria-label': 'Agents on tasks', hidden: true });
   const bar = h('div', { class: 'ch-bar', hidden: true });
-  const panel = h('div', { class: 'cm-panel ch-panel' }, head, bar, list, foot);
+  const panel = h('div', { class: 'cm-panel ch-panel' }, head, bar, team, list, foot);
 
   // ---------- drawing ----------
   const logo = (id) => h('i', { class: 'ch-logo', html: AGENT_LOGOS[id] || '' });
@@ -282,7 +289,10 @@ export function createChat(ctx, root) {
   function paint() {
     if (!state) return;
     paintHead(); paintNotice(); paintFoot(); paintOptions(); paintBar();
-    const tasks = ctx.comments?.tasks() || [], all = timeline(state.messages, tasks, state.since, older);
+    const every = ctx.comments?.tasks() || [], now = new Set(activeTasks(every, state.jobs).map((x) => x.c));
+    team.hidden = !now.size;
+    team.replaceChildren(...[...now].map((c) => ctx.comments.taskCard(c)));
+    const tasks = every.filter((c) => !now.has(c)), all = timeline(state.messages, tasks, state.since, older);
     const cards = all.items.map((x) => (x.task ? ctx.comments.taskCard(x.task) : put(x.message)));
     const more = all.older && !older ? h('button', { class: 'ch-older', onclick: () => { older = true; paint(); list.scrollTop = 0; } }, `Show ${all.older} earlier task${all.older === 1 ? '' : 's'}`) : null;
     keepDown(() => {
@@ -294,15 +304,20 @@ export function createChat(ctx, root) {
 
   /** What the open tasks wait for, and a way to the first of them. */
   function paintBar() {
-    const tasks = ctx.comments?.tasks() || [], sum = taskSummary(tasks), on = ctx.mp?.listening?.() || [];
-    const todo = sum.find((x) => x.status === 'open')?.n;
+    const tasks = ctx.comments?.tasks() || [], busyNow = new Set(activeTasks(tasks, state.jobs).map((x) => x.c)), sum = taskSummary(tasks.filter((c) => !busyNow.has(c))), // those are listed below
+      on = ctx.mp?.listening?.() || [];
+    const todo = tasks.filter((c) => !c.resolved && c.task.status === 'open' && !jobOf(c.id));
     bar.hidden = !sum.length && !on.length;
     bar.replaceChildren(...[
       ...sum.map((x) => h('button', { type: 'button', class: 'ch-count st-' + x.status, title: 'Go to the first one', 'data-fs': 'chat-tasks-' + x.status, onclick: () => ctx.comments.goTo(x.first) }, x.label)),
       h('div', { class: 'grow' }),
       on.length ? h('span', { class: 'muted' }, `${on[0]} is listening`)
-        : todo && state.enabled && !state.running ? h('button', { type: 'button', class: 'btn small', 'data-fs': 'chat-run-tasks', onclick: () => send(TASKS, { tasks: true }) }, todo === 1 ? 'Start it' : `Start ${todo}`) : null].filter(Boolean));
+        : todo.length && state.enabled ? h('button', { type: 'button', class: 'btn small', 'data-fs': 'chat-run-tasks', onclick: () => startTasks(todo.map((c) => c.id)) }, todo.length === 1 ? 'Start it' : `Start ${todo.length}`) : null].filter(Boolean));
   }
+  const jobOf = (id) => state?.jobs?.find((j) => j.id === id) || null;
+  const startTasks = (ids) => post({ action: 'tasks', ...(ids ? { ids } : {}) });
+  const tray = createTray(ctx, { open: (c) => ctx.comments.goTo(c), all: () => ctx.comments.setOpen(true, 'agent', false) });
+  function paintTray() { tray.paint(state?.enabled ? activeTasks(ctx.comments?.tasks() || [], state.jobs) : [], state?.running ? state.messages.findLast((m) => m.status === 'running') : null); }
   let tasksKey = '';
   /** The tasks, who is listening, or the thread beside the chat changed. */
   function onTasks() {
@@ -310,7 +325,7 @@ export function createChat(ctx, root) {
     root.classList.toggle('chatting', visible());
     if (!state) return;
     const key = JSON.stringify([ctx.comments.tasks(), ctx.mp?.listening?.() || []]);
-    if (key !== tasksKey) { tasksKey = key; paint(); }
+    if (key !== tasksKey) { tasksKey = key; paint(); paintTray(); }
   }
 
   function setState(next) {
@@ -326,7 +341,10 @@ export function createChat(ctx, root) {
     }
     if (!before && ctx.comments.isOpen('agent')) ctx.comments.setOpen(true, 'agent', false); // it opened before the chat was here
     paint();
-    if (before?.running !== next.running || before?.enabled !== next.enabled || before?.agent !== next.agent) ctx.renderTopbar(); // the toolbar says who answers, and when it works
+    const at = (s) => JSON.stringify((s?.jobs || []).map((j) => [j.id, j.status, j.behind]));
+    if (at(before) !== at(next)) ctx.comments.onJobs();
+    if (at(before) !== at(next) || before?.running !== next.running || before?.enabled !== next.enabled) paintTray();
+    if (at(before) !== at(next) || before?.running !== next.running || before?.enabled !== next.enabled || before?.agent !== next.agent) ctx.renderTopbar(); // the toolbar says who answers, and when it works
     if (!before !== !next || before?.enabled !== next.enabled || before?.agent !== next.agent) ctx.comments.onPeople(); // the panels say who takes tasks
   }
 
@@ -346,11 +364,15 @@ export function createChat(ctx, root) {
     /** Turned on, with an agent to run: "Send to agent" can start it. */
     ready: () => !!state?.enabled && !!state.agent,
     agentName,
-    runTasks: () => send(TASKS, { tasks: true }),
+    /** An agent for every task that was sent, or for these. */
+    runTasks: startTasks,
+    job: jobOf,
+    stopTask: (id) => post({ action: 'stop', task: id }),
+    steps,
     ask(text) { ctx.comments.leaveThread(); input.value = text; grow(); paintFoot(); input.focus(); },
     draft: () => input.value.trim(),
     clearDraft() { stopVoice(); input.value = ''; grow(); },
-    running: () => !!state?.running,
+    running: () => !!state?.running || !!state?.jobs?.some((j) => j.status === 'running'),
     logo: () => AGENT_LOGOS[state?.agent] || null,
     /** The ask box opens or closes: the message box goes there and back, with what is typed in it. */
     onAsking(on) {
@@ -368,6 +390,13 @@ export function createChat(ctx, root) {
     onRoute() { if (shown() || (state && ctx.comments.isAsking())) paintFoot(); },
     onEvent(data) {
       if (data.state) return setState(data.state);
+      if (data.job) {
+        const i = state?.jobs?.findIndex((j) => j.id === data.job.id) ?? -1;
+        if (i < 0) return;
+        state.jobs[i] = data.job;
+        ctx.comments.onJob(data.job);
+        return;
+      }
       const at = state?.messages.findIndex((m) => m.id === data.message.id) ?? -1;
       if (at < 0) return;
       state.messages[at] = data.message;

@@ -3,6 +3,7 @@
 // comments it was exported with and keeps the viewer's own in the browser, to download and send back.
 import { ago, h } from './util.js';
 import { partName, applyOps, emptyStore, hashOf, isSent, lastActivity, mentionOf, newId, opsFile, placeOf, readStore, scopeKey } from './comments-core.js';
+import { activeTasks, lastStep, taskState } from './chat-core.js';
 import { isSignoff } from './signoff-core.js';
 import { AGENT_LOGOS } from './agent-logos.js';
 import { beforeAfter } from './before-after.js';
@@ -242,8 +243,20 @@ export function createComments(ctx) {
       || live.find((L) => L.opts.shows && L.opts.shows() === name) || null;
   }
 
+  /** A ring around a screen an agent is changing, or that waits for the person. */
+  function paintRing(L) {
+    const jobs = ctx.static ? null : ctx.chat?.job;
+    const top = pinsHidden || ctx.static ? null : activeTasks(store.comments.filter((c) => c.task && !c.resolved && !scopeKey(c.anchor) && L.opts.match(c)), jobs ? store.comments.map((c) => c.task && jobs(c.id)).filter(Boolean) : [])
+      .find((x) => ['question', 'stuck', 'done', 'working'].includes(x.state));
+    if ((L.ring?.dataset.state || '') === (top?.state || '')) return;
+    L.ring?.remove();
+    L.ring = top ? h('div', { class: 'cm-ring', 'data-state': top.state, style: `border-radius:${L.opts.radius || '0'}` }) : null;
+    if (L.ring) { L.el.style.setProperty('--pin-k', scaleOf(L)); L.el.prepend(L.ring); }
+  }
+
   function paintLayer(L) {
     const { el, opts } = L;
+    paintRing(L);
     el.classList.toggle('placing', placing());
     el.classList.toggle('placing-agent', placing() && forAgents());
     if (!placing()) L.unmark(); // its own cursor: a spark, not the comment bubble
@@ -257,7 +270,7 @@ export function createComments(ctx) {
       const pt = pointIn(L, c.anchor);
       if (!pt) continue;
       const k = scaleOf(L), flip = (pt.y < 30 * k ? ' below' : '') + (pt.x > opts.w - 30 * k ? ' left' : '');
-      const pin = h('button', { class: 'cm-pin' + flip + (pt.loose ? ' loose' : '') + (c.kind === 'agent' ? ' agent' : '') + (c.task ? ' task st-' + c.task.status : '') + (c.resolved ? ' resolved' : '') + (isShown(c.id) ? ' on' : ''), style: `left:${pt.x}px;top:${pt.y}px`, 'data-id': c.id, title: `${c.author || 'Someone'}: ${c.text.slice(0, 80)}${pt.loose ? ` (“${c.anchor.target}” is not on this screen now)` : ''}` },
+      const pin = h('button', { class: 'cm-pin' + flip + (pt.loose ? ' loose' : '') + (c.kind === 'agent' ? ' agent' : '') + (c.task ? ' task st-' + stateOf(c) : '') + (c.resolved ? ' resolved' : '') + (isShown(c.id) ? ' on' : ''), style: `left:${pt.x}px;top:${pt.y}px`, 'data-id': c.id, title: `${c.author || 'Someone'}: ${c.text.slice(0, 80)}${pt.loose ? ` (“${c.anchor.target}” is not on this screen now)` : ''}` },
         c.task && !c.resolved ? h('i', { html: SPARK }) : null, h('span', null, String(numberOf(c))));
       pin.addEventListener('click', (e) => { e.stopPropagation(); if (ctx.prefs.threadSide && dockable(c)) { dock(c); typeIn(side.el); } else showThread(c, pin); });
       pin.addEventListener('pointerdown', (e) => e.stopPropagation()); // not a canvas pan
@@ -371,13 +384,35 @@ export function createComments(ctx) {
   /** After sending: say whether an agent got it now, or how to get one listening. */
   // Who's listening is read before sending: a waiting agent stops listening the moment it gets the task.
   const listeners = () => (ctx.static ? [] : ctx.mp?.listening?.() || []);
-  function sentToast(n, label, on = listeners()) {
+  function sentToast(n, label, on = listeners(), asked = null) {
     const here = ctx.static ? [] : ctx.mp?.agents?.() || [];
     const what = label || (n === 1 ? 'Sent' : `${n} sent`);
     if (on.length) ctx.toast(`${what} to ${on[0]}. It's on its way.`);
-    else if (ctx.chat?.ready()) { ctx.toast(`${what}. ${ctx.chat.agentName()} is on it.`); ctx.chat.runTasks(); } // the Agent chat does them
+    else if (ctx.chat?.ready()) { // Flowstage runs an agent for each
+      ctx.chat.runTasks().then((ok) => {
+        if (!ok) return;
+        const behind = n === 1 && ctx.chat.job(asked || store.comments.filter(isSent).at(-1)?.id)?.behind;
+        if (asked && !behind) return; // it just appeared in the row of agents
+        ctx.toast(behind ? `${what}. It starts when ${blockerName(behind)} is done.` : `${what}. ${ctx.chat.agentName()} is on it.`);
+      });
+    }
     else if (here.length) ctx.toast(`${what}. ${here[0]} picks it up when it's free.`, 'info', 5000);
     else ctx.toast(`${what}. No agent is listening. Open Agent chat (A) to start one here.`, 'info', 7000);
+  }
+  /** What a waiting task waits for, in words. */
+  const blockerName = (id) => { const c = store.comments.find((x) => x.id === id); return c ? `“${c.text.length > 40 ? c.text.slice(0, 39) + '…' : c.text}”` : id === 'chat' ? 'the chat’s answer' : 'another agent'; };
+  /** The ask box, about a whole screen: a task with its pin in the screen's corner. false = that screen is not on stage. */
+  async function askScreen(text, screen) {
+    const L = findLayer(screen), a = L?.opts.anchor();
+    if (a?.screen !== screen) return false;
+    const men = mentionOf(text, [...agentNames(), 'Codex']), n = store.comments.filter((c) => c.anchor?.whole && !c.resolved && c.anchor.screen === screen).length;
+    const c = { id: newId('c'), anchor: { ...a, whole: true, x: Math.round(L.opts.w - 14), y: 84 + (n % 8) * 36 }, text: men?.text.trim() || text, author: author() || 'Someone', created: new Date().toISOString(), theme: ctx.prefs.theme, device: L.opts.device, task: { to: men?.to || 'agent', status: 'open' } };
+    if (ctx.prefs.tweaks && Object.keys(ctx.prefs.tweaks).length) c.tweaks = { ...ctx.prefs.tweaks };
+    const on = listeners();
+    if (!(await send([{ op: 'add', comment: c }, sendOp(c, c.task.to)]))) return false;
+    setAsking(false);
+    sentToast(1, null, on, c.id);
+    return true;
   }
   async function sendToAgent(list) {
     list = list.filter(sendable);
@@ -480,7 +515,8 @@ export function createComments(ctx) {
     return h('i', { class: 'cm-face' + (x.state ? ' st-' + x.state : ''), 'aria-hidden': 'true', html: mark ? AGENT_LOGOS[mark] || SPARK : null }, mark ? null : (x.author || 'S').trim().charAt(0).toUpperCase());
   }
   /** A task's mark: who has it, in a ring that says how it stands. */
-  const taskFace = (c) => faceOf({ kind: 'agent', author: c.task.by || (c.task.to !== 'agent' ? c.task.to : ctx.chat?.ready() ? ctx.chat.agentName() : ''), state: c.resolved ? 'accepted' : c.task.status });
+  const taskFace = (c) => faceOf({ kind: 'agent', author: ctx.chat?.job(c.id)?.agent || c.task.by || (c.task.to !== 'agent' ? c.task.to : ctx.chat?.ready() ? ctx.chat.agentName() : ''), state: stateOf(c) });
+  const stateOf = (c) => c.task && taskState(c, ctx.static ? null : ctx.chat?.job(c.id));
   /** What changed, in pictures: once the agent is done, for a task left on a screen. */
   const taskPictures = (c, onShow) => (!ctx.static && c.task?.status === 'done' && c.anchor.screen ? beforeAfter(c.id, c.task.at, { y: c.anchor.y, width: ctx.device(m().screens.find((s) => s.id === c.anchor.screen)?.device)?.w, onShow }) : null);
   /** A thread: floating beside its pin, or (docked) in the sidebar. The same conversation in both. */
@@ -498,7 +534,7 @@ export function createComments(ctx) {
       const ops = [{ op: 'reply', parent: c.id, reply: { id: newId('r'), text: t, author: author() || 'Someone', created: new Date().toISOString() } }];
       // Answering the agent's question, or saying "not quite": the task goes back on its list.
       if (c.task && c.resolved) ops.push({ op: 'resolve', id: c.id, resolved: false, by: author() || null, at: new Date().toISOString() });
-      const back = c.task && c.task.status !== 'open' && c.task.status !== 'working';
+      const back = c.task && c.task.status !== 'open' && c.task.status !== 'working', again = ['stuck', 'stopped'].includes(stateOf(c));
       if (back) ops.push(sendOp(c)); // an answer, or "not quite": straight back to the agent
       // Empty the box first: the thread is drawn again with the reply in it, keeping only what is still being typed.
       reply.value = ''; drafts.delete(c.id);
@@ -508,6 +544,7 @@ export function createComments(ctx) {
         const box = (pop?.id === c.id ? pop : side?.id === c.id ? side : null)?.el?.querySelector('textarea.cm-text');
         if (box && !box.value) { box.value = t; box.dispatchEvent(new Event('input')); box.focus(); }
       } else if (back) sentToast(1, 'Sent back', on);
+      else if (again) ctx.chat.runTasks([c.id]);
     };
     reply.value = drafts.get(c.id) || '';
     send1.disabled = !reply.value.trim();
@@ -544,10 +581,24 @@ export function createComments(ctx) {
           h('div', { class: 'row' }, h('button', { class: 'btn primary', 'data-fs': 'thread-good', onclick: () => send([{ op: 'resolve', id: c.id, resolved: true, by: author() || null, at: now() }]) }, 'Looks good'),
             h('button', { class: 'btn', 'data-fs': 'thread-not-quite', onclick: () => typeIn(el) }, 'Not quite')));
       }
+      const job = ctx.static ? null : ctx.chat?.job(c.id), st = stateOf(c);
+      const act = (label, fs, onclick) => h('button', { class: 'btn small', 'data-fs': fs, onclick }, label);
+      if (job && st === 'working') {
+        const steps = (job.parts || []).filter((p) => p.type === 'step').map((p) => p.label);
+        return h('div', { class: 'cm-job' }, steps.length ? ctx.chat.steps(steps, true) : h('p', { class: 'ch-working', role: 'status' }, h('span', null, 'Getting started…')), act('Stop', 'task-stop', () => ctx.chat.stopTask(c.id)));
+      }
+      if (st === 'waiting') {
+        const first = store.comments.find((x) => x.id === job.behind);
+        return h('div', { class: 'cm-hold' }, h('b', null, 'Waiting its turn'), h('span', null, job.behind === 'busy' ? 'Three agents are already at work. This starts when one of them is done.' : `${blockerName(job.behind)} is changing this screen. This starts on its own when that’s done.`),
+          h('div', { class: 'row' }, first ? act('See what it’s doing', 'task-blocker', () => goTo(first)) : null, act('Don’t start', 'task-stop', () => ctx.chat.stopTask(c.id))));
+      }
+      if (st === 'stuck' || st === 'stopped') return h('div', { class: 'cm-hold' + (st === 'stuck' ? ' warn' : '') }, h('b', null, st === 'stuck' ? `${ctx.chat.agentName(job.agent)} got stuck` : 'Stopped'),
+        h('span', null, st === 'stuck' ? job.error : 'What it had changed is kept.'), h('div', { class: 'row' }, act(st === 'stuck' ? 'Try again' : 'Go on', 'task-again', () => ctx.chat.runTasks([c.id]))));
       if (status === 'working') return h('p', { class: 'ch-working', role: 'status' }, h('span', null, `${c.task.by || 'Your agent'} is working on it…`));
       if (isSent(c)) return h('p', { class: 'cm-event' }, `Sent to your agent · ${ago(c.task.sent)}`);
       return null;
     };
+    let stand = where(accept);
     const el = h('div', { class: (docked ? 'cm-side' : 'cm-pop') + ' thread' + (c.resolved ? ' is-resolved' : '') + (c.task ? ' for-agent' : '') },
       h('div', { class: 'cm-pop-head' },
         docked ? h('button', { class: 'btn icon ghost', title: side.ch === 'people' ? 'All comments' : ctx.chat?.available() ? 'Back to the chat' : 'All tasks', 'aria-label': 'Back', 'data-fs': 'thread-back', html: BACK, onclick: () => { side = null; paintPanel(); paintAll(); } }) : null,
@@ -560,9 +611,20 @@ export function createComments(ctx) {
         docked ? null : h('button', { class: 'btn icon ghost', title: 'Close (Esc)', html: '&times;', onclick: closePop })),
       docked ? h('button', { class: 'cm-goto', title: 'Show this spot on the design', 'data-fs': 'thread-goto', onclick: () => goTo(c) }, whereLine(c), h('span', null, 'Show')) : c.task ? null : whereLine(c),
       ['design', 'edits'].includes(c.context?.kind) ? editsBlock(c.context.edits || []) : null,
-      h('div', { class: 'cm-msgs', role: 'log', 'aria-label': 'Conversation' }, ...all.map(msg), taskPictures(c, () => { const box = el.querySelector('.cm-msgs'); box.scrollTop = box.scrollHeight; if (!docked) placePop(); }), where(accept)),
+      h('div', { class: 'cm-msgs', role: 'log', 'aria-label': 'Conversation' }, ...all.map(msg), taskPictures(c, () => { const box = el.querySelector('.cm-msgs'); box.scrollTop = box.scrollHeight; if (!docked) placePop(); }), stand),
       name,
       h('div', { class: 'cm-compose' }, reply, send1));
+    /** New steps: only the end of the conversation is drawn again. */
+    el.onJob = () => {
+      if (!stand?.classList.contains('cm-job')) return;
+      const box = el.querySelector('.cm-msgs'), down = box.scrollHeight - box.scrollTop - box.clientHeight < 40, wasOpen = stand.querySelector('details')?.open;
+      const next = where(accept);
+      if (!next) return;
+      stand.replaceWith(next); stand = next;
+      if (wasOpen) next.querySelector('details').open = true;
+      if (down) box.scrollTop = box.scrollHeight;
+      if (!docked) placePop();
+    };
     return el;
   }
   /** A long thread opens at its newest reply. Drawn again while someone reads further up, it stays there. */
@@ -606,7 +668,7 @@ export function createComments(ctx) {
   }
   /** Draws the thread in its panel. Left alone when nothing in it changed, so typing is never interrupted. */
   function paintSide(panel, c, head) {
-    const key = JSON.stringify([c, numberOf(c), author()]);
+    const job = ctx.static ? null : ctx.chat?.job(c.id), key = JSON.stringify([c, numberOf(c), author(), job?.status, job?.behind, job?.error]);
     if (side.key === key && side.el?.parentElement === panel) { panel.firstElementChild.replaceWith(head); return; }
     const typing = side.el ? fieldsOf(side.el) : [], scroll = readingAt(side.el);
     side.key = key;
@@ -742,13 +804,13 @@ export function createComments(ctx) {
       h('div', { class: 'cm-item-foot' }, h('span', { class: 'chip', title: 'Click to go there' }, placeOf(c.anchor, m())), c.replies?.length ? h('span', { class: 'muted' }, `${c.replies.length} ${c.replies.length === 1 ? 'reply' : 'replies'}`) : null));
   /** A task in a list: one line for what was asked, one for where it stands. */
   function taskRow(c) {
-    const st = c.resolved ? 'accepted' : c.task.status, last = (c.replies || []).findLast((r) => r.kind === 'agent')?.text, place = placeOf(c.anchor, m());
-    const line = st === 'accepted' ? 'Approved' : st === 'working' ? 'Working…' : st === 'open' ? (isSent(c) ? 'Sent' : 'Not sent yet') : last || place;
+    const st = stateOf(c), job = ctx.static ? null : ctx.chat?.job(c.id), last = (c.replies || []).findLast((r) => r.kind === 'agent')?.text, place = placeOf(c.anchor, m());
+    const line = st === 'accepted' ? 'Approved' : st === 'working' ? lastStep(job) || 'Working…' : st === 'waiting' ? `Waits for ${job.behind === 'busy' ? 'a free agent' : blockerName(job.behind)}` : st === 'stuck' ? job.error : st === 'stopped' ? 'Stopped' : st === 'open' ? (isSent(c) ? 'Sent' : 'Not sent yet') : last || place;
     const can = !ctx.static && sendable(c) && st === 'open';
     return h('div', { class: 'cm-item task-row st-' + st + (isShown(c.id) ? ' on' : ''), 'data-id': c.id, role: 'button', tabindex: '0', title: `Task #${numberOf(c)} · ${place}`, onclick: () => goTo(c),
       onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); goTo(c); } } },
-      taskFace(c), h('div', { class: 'cm-who' }, h('b', null, c.text), h('small', null, line)),
-      can ? h('button', { class: 'btn ghost cm-send small', title: 'Send this task to your agent now', onclick: (e) => { e.stopPropagation(); sendToAgent([c]); } }, 'Send') : st === 'question' || st === 'done' ? h('span', { class: 'cm-call' }, st === 'question' ? 'Answer' : 'Review') : null);
+      taskFace(c), h('div', { class: 'cm-who' }, h('b', null, c.text), h('small', { class: 'cm-line-now' }, line)),
+      can ? h('button', { class: 'btn ghost cm-send small', title: 'Send this task to your agent now', onclick: (e) => { e.stopPropagation(); sendToAgent([c]); } }, 'Send') : { question: 'Answer', done: 'Review', stuck: 'Stuck' }[st] ? h('span', { class: 'cm-call' }, { question: 'Answer', done: 'Review', stuck: 'Stuck' }[st]) : null);
   }
   /** The newest reply, under a thread in the panel. */
   const lastReply = (r) => h('div', { class: 'cm-item-reply' }, h('div', null, h('b', null, r.author || 'Someone'), h('span', { class: 'muted' }, ` ${ago(r.created)}`)), h('p', null, r.text));
@@ -869,6 +931,15 @@ export function createComments(ctx) {
     tasks: () => store.comments.filter((c) => c.task),
     isPinning: (ch) => placing() && (!ch || (asking ? 'agent' : channel) === ch),
     isAsking: () => asking,
+    askScreen, taskFace,
+    /** What agents are doing changed: pins, rings, rows and open threads say so. */
+    onJobs() { if (loadedOnce) refresh(); },
+    /** One agent did another step. */
+    onJob(job) {
+      for (const el of [pop?.id === job.id ? pop.el : null, side?.id === job.id ? side.el : null]) el?.onJob?.();
+      const row = document.querySelector(`.ch-team .task-row[data-id="${CSS.escape(job.id)}"] .cm-line-now`);
+      if (row && job.status === 'running') row.textContent = lastStep(job) || 'Working…';
+    },
     setAsking,
     setPinning(v) { if (asking && !v) setAsking(false); else if (open) setOpen(true, channel, !!v); },
     hidden: () => pinsHidden,

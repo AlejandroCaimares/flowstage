@@ -266,6 +266,17 @@ test('Ask for a change: the box takes the toolbar’s place, and clicking a part
       if (fs('ask-part-input').value !== 'Make this green') return 'what was typed did not come along';
       fs('ask-part-send').click();
       await until('closed and empty', () => $('#askbox').hidden && !$('.cm-pop') && fs('chat-input').value === '');
+      // Its agent: in the row above the toolbar, with a ring around the screen, until the result is accepted.
+      const done = await until('the agent in the row, done', () => $('#agent-tray:not([hidden]) .tray-pill.st-done'));
+      await until('the ring', () => $('.cv-card[data-id="cart"] .cm-ring[data-state="done"]'));
+      done.click();
+      (await until('its thread', () => fs('thread-good'))).click();
+      await until('the row and the ring gone', () => $('#agent-tray').hidden && !$('.cm-ring'));
+      $('.cm-pop.thread [title="Close (Esc)"]').click();
+      // About the whole screen: also a task of its own.
+      document.activeElement.blur(); press('q'); type(fs('chat-input'), 'Calmer, please');
+      fs('chat-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await until('another agent', () => $('#askbox').hidden && $('#agent-tray .tray-pill.st-done .tray-text')?.textContent === 'Calmer, please');
       press('q'); type(fs('chat-input'), 'half typed');
       document.activeElement.blur(); // in the box, A is a letter
       press('a');
@@ -278,7 +289,8 @@ test('Ask for a change: the box takes the toolbar’s place, and clicking a part
       '--out', path.join(tmp, 'shot.png')], { encoding: 'utf8', timeout: 60000 });
     if (/No Chrome found/.test(r.stdout + r.stderr)) return t.skip('needs Chrome');
     assert.match(r.stdout + r.stderr, /eval: "ok"/, r.stdout + r.stderr);
-    const [c] = JSON.parse(fs.readFileSync(path.join(dir, 'comments.json'), 'utf8')).comments;
+    const [c, whole] = JSON.parse(fs.readFileSync(path.join(dir, 'comments.json'), 'utf8')).comments;
+    assert.deepEqual([whole.anchor.screen, whole.anchor.whole, whole.task.status], ['cart', true, 'done']);
     assert.equal(c.text, 'Make this green');
     assert.equal(c.anchor.target, 'place');
     assert.ok(c.task.sent);

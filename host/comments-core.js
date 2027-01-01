@@ -12,6 +12,7 @@
 //     screen?: id,            // a screen from the manifest (canvas, or a prototype showing that screen)
 //     surface?: id, path?,    // a prototype app showing a state that is not a listed screen
 //     flow?: id, step?: n,    // a flow, after n steps
+//     whole?: true,           // about the whole screen: x, y only say where its pin is shown
 //     scope?: 'step' | 'flow' } // no pin: a note on step n as a whole, or on the whole flow (no x, y or target)
 //
 // Every change is an op, so the same log can be applied locally, sent to the dev server,

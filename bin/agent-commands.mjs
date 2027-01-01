@@ -390,6 +390,16 @@ async function tasksCmd(args) {
   printTasks(store, list, m, branchOf);
 }
 
+const plain = (s) => s.replace(/\x1b\[\d+m/g, '');
+/** One task in plain text, for an agent that is given just this one (bin/chat.mjs). */
+export function taskBrief(x, m) {
+  const on = x.anchor?.target || (x.anchor?.x != null && !x.anchor.whole && !x.context ? `${x.anchor.x},${x.anchor.y}` : '');
+  return [`Where: ${placeOf(x.anchor, m)}${on ? ` (at ${on})` : ''}${x.anchor?.screen ? ` · screen id ${x.anchor.screen}` : ''}`,
+    ...(x.device ? [`Seen on: ${x.device}${x.theme ? `, ${x.theme} theme` : ''}`] : []),
+    ...(x.tweaks && Object.keys(x.tweaks).length ? [`Tweaks: ${JSON.stringify(x.tweaks)}`] : []),
+    ...describeContext(x).map(([k, v]) => plain(`${k.trim()}: ${v}`)), `To see it: flowstage shot '${hashOf(x.anchor)}' --out .flowstage/shot.png`].join('\n');
+}
+
 /** The tasks, one block each: where, who said what, what is under the pin, how to see it. */
 function printTasks(store, list, m, branchOf = new Map()) {
   for (const x of list) {
@@ -402,7 +412,7 @@ function printTasks(store, list, m, branchOf = new Map()) {
     const br = branchOf.get(x.anchor?.page);
     if (br) console.log(`   ${c.dim('edit in'.padEnd(8))} ${c.yellow(br.project)} ${c.dim(`(branch ${br.branch}: commit there; this page shows it)`)}`);
     for (const [k, v] of describeContext(x)) console.log(`   ${c.dim(k.padEnd(8))} ${v}`);
-    if (!x.context && !x.anchor.scope) console.log(`   ${c.dim('at'.padEnd(8))} ${x.anchor.target ? 'on ' + x.anchor.target : `${x.anchor.x},${x.anchor.y}`} ${c.dim('(no element info: the app had no bridge, or a picture)')}`);
+    if (!x.context && !x.anchor.scope && !x.anchor.whole) console.log(`   ${c.dim('at'.padEnd(8))} ${x.anchor.target ? 'on ' + x.anchor.target : `${x.anchor.x},${x.anchor.y}`} ${c.dim('(no element info: the app had no bridge, or a picture)')}`);
     if (x.tweaks && Object.keys(x.tweaks).length) console.log(`   ${c.dim('tweaks'.padEnd(8))} ${Object.entries(x.tweaks).map(([a, b]) => `${a}=${JSON.stringify(b)}`).join(' ')}`);
     console.log(`   ${c.dim('see'.padEnd(8))} flowstage shot '${hashOf(x.anchor)}' --out <scratch>/task-${n}.png`);
     console.log(c.dim(`   id ${x.id}`));

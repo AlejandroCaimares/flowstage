@@ -33,6 +33,7 @@ import { attachFigma, figmaFileKey } from '../host/figma-core.js';
 import { createFigma, figmaCmd } from './figma.mjs';
 import { createMcp } from './mcp.mjs';
 import { createChat } from './chat.mjs';
+import { taskBrief } from './agent-commands.mjs';
 import { createTaskPictures } from './task-pictures.mjs';
 import { homeDir, idFor } from './projects.mjs';
 import { generateElement } from './generate-element.mjs';
@@ -243,7 +244,30 @@ async function dev(args) {
     shoot: (...a) => (shooter ? shooter.get(...a) : Promise.reject(new Error('no browser'))),
     screenOf: async (id) => (await readManifest(dir)).screens?.find((s) => s.id === id),
     tweaks: async () => Object.fromEntries(((await readManifest(dir)).tweaks || []).filter((t) => t.key && t.default !== undefined).map((t) => [t.key, t.default])) });
-  const chat = createChat({ dir, pictures, log: (message) => console.log(c.dim('  ' + message)),
+  /** Change comments.json: one write at a time, each on the file as it is now (an agent may have edited it). */
+  function commentOps(ops) {
+    const run = commentsQueue.then(async () => {
+      const store = await readComments(dir);
+      if (applyOps(store, ops)) { commentsWrote = Date.now(); await writeComments(dir, store); pictures.onOps(store, ops); chat.onOps(store, ops); }
+      return store;
+    });
+    commentsQueue = run.catch(() => {});
+    return run.then((store) => { broadcast('comments'); return store; });
+  }
+  const tasks = {
+    all: async () => (await readComments(dir)).comments,
+    apply: commentOps,
+    brief: async (task) => taskBrief(task, await readManifest(dir)),
+    /** A task on a page that belongs to a branch is done in that branch's folder. */
+    root: async (task) => {
+      const slug = task.anchor?.page && readBoard(dir, screenIds(await readManifest(dir))).board?.pages?.find((x) => x.id === task.anchor.page)?.branch?.slug;
+      if (!slug) return dir;
+      const st = await branchesApi.status(slug);
+      if (!st || st.missing) throw new Error('This page’s branch folder is missing.');
+      return st.project;
+    },
+  };
+  const chat = createChat({ dir, pictures, tasks, log: (message) => console.log(c.dim('  ' + message)),
     trusted: async () => projectAt(await readList(), await fsp.realpath(dir))?.trusted !== false,
     emit: (data) => { for (const res of clients) if (res.ownComputer) res.write(`event: chat\ndata: ${JSON.stringify(data)}\n\n`); } });
   process.on('exit', chat.close);
@@ -673,16 +697,8 @@ async function dev(args) {
             res.writeHead(403, { 'Content-Type': MIME['.json'] });
             return res.end(JSON.stringify({ ok: false, error: 'Guests can add comments and replies.' }));
           }
-          // One write at a time, each on the file as it is now (an agent may have edited it).
-          const run = commentsQueue.then(async () => {
-            const store = await readComments(dir);
-            if (applyOps(store, ops)) { commentsWrote = Date.now(); await writeComments(dir, store); pictures.onOps(store, ops); }
-            return store;
-          });
-          commentsQueue = run.catch(() => {});
           try {
-            const store = await run;
-            broadcast('comments');
+            const store = await commentOps(ops);
             res.writeHead(200, { 'Content-Type': MIME['.json'] });
             return res.end(JSON.stringify({ ok: true, store }));
           } catch (e) {
@@ -1954,7 +1970,14 @@ async function shot(args) {
   const chrome = findChrome();
   if (!chrome) { console.error(`No ${BROWSER_NAMES} found; install one, set CHROME_PATH, or run flowstage setup-browser.`); process.exit(1); }
   let target = args._[1] || '#/canvas';
-  if (target.startsWith('#') || target.startsWith('/')) target = `http://localhost:${args.port || runningPort(process.cwd()) || 4400}/${target.replace(/^\//, '')}`;
+  // An agent working in its own copy (bin/workcopy.mjs): its changes go into the project first, so the picture has them.
+  const { FLOWSTAGE_TASK: task, FLOWSTAGE_PROJECT: home } = process.env;
+  if (task && home && /^[#/]/.test(target)) {
+    const r = await fetch(`http://localhost:${runningPort(home)}/__fs/chat`, { method: 'POST', body: JSON.stringify({ action: 'land', task }) }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+    if (r.error) { console.error(r.error); process.exit(1); }
+    await new Promise((done) => setTimeout(done, 400)); // the saved files reach the app
+  }
+  if (target.startsWith('#') || target.startsWith('/')) target = `http://localhost:${args.port || runningPort(home || process.cwd()) || 4400}/${target.replace(/^\//, '')}`;
   const out = path.resolve(args.out || 'flowstage-shot.png');
   const [w, h] = String(args.size || '1600x1000').split('x').map(Number);
   const wait = Number(args.wait || 5000);
