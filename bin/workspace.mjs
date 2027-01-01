@@ -33,6 +33,7 @@ import { attachFigma, figmaFileKey } from '../host/figma-core.js';
 import { createFigma, figmaCmd } from './figma.mjs';
 import { createMcp } from './mcp.mjs';
 import { createChat } from './chat.mjs';
+import { createTaskPictures } from './task-pictures.mjs';
 import { homeDir, idFor } from './projects.mjs';
 import { generateElement } from './generate-element.mjs';
 import { saveNewFiles } from './generated-files.mjs';
@@ -238,7 +239,11 @@ async function dev(args) {
     for (const res of clients) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
   // The Agent chat is between this computer and its agent: guests on the network never receive it.
-  const chat = createChat({ dir, log: (message) => console.log(c.dim('  ' + message)),
+  const pictures = createTaskPictures({ dir,
+    shoot: (...a) => (shooter ? shooter.get(...a) : Promise.reject(new Error('no browser'))),
+    screenOf: async (id) => (await readManifest(dir)).screens?.find((s) => s.id === id),
+    tweaks: async () => Object.fromEntries(((await readManifest(dir)).tweaks || []).filter((t) => t.key && t.default !== undefined).map((t) => [t.key, t.default])) });
+  const chat = createChat({ dir, pictures, log: (message) => console.log(c.dim('  ' + message)),
     trusted: async () => projectAt(await readList(), await fsp.realpath(dir))?.trusted !== false,
     emit: (data) => { for (const res of clients) if (res.ownComputer) res.write(`event: chat\ndata: ${JSON.stringify(data)}\n\n`); } });
   process.on('exit', chat.close);
@@ -671,7 +676,7 @@ async function dev(args) {
           // One write at a time, each on the file as it is now (an agent may have edited it).
           const run = commentsQueue.then(async () => {
             const store = await readComments(dir);
-            if (applyOps(store, ops)) { commentsWrote = Date.now(); await writeComments(dir, store); }
+            if (applyOps(store, ops)) { commentsWrote = Date.now(); await writeComments(dir, store); pictures.onOps(store, ops); }
             return store;
           });
           commentsQueue = run.catch(() => {});
@@ -1439,6 +1444,12 @@ async function dev(args) {
         }
         if (version && /^\d{13}$/.test(version)) return sendFile(res,path.join(folder,version+'.png'));
         return json(200,(await fsp.readdir(folder).catch(()=>[])).filter(f=>/^\d{13}\.png$/.test(f)).map(f=>f.slice(0,-4)).sort().reverse());
+      }
+      // A task's (or chat answer's) screen before and after: waits while the picture is taken.
+      if (p === '/__fs/task-picture.png') {
+        const file = await pictures.file(u.searchParams.get('id') || '', u.searchParams.get('side'));
+        if (!file) { res.writeHead(404); return res.end('no picture'); }
+        return sendFile(res, file);
       }
       // Canvas pictures: /__fs/shot.png|.json?screen=id&theme=light&tweaks={…} (waits while the picture is taken).
       if (p === '/__fs/shot.png' || p === '/__fs/shot.json') {

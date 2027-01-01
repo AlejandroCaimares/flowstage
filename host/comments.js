@@ -2,9 +2,10 @@
 // Storage: the dev server writes comments.json next to flowstage.json; a shared (exported) copy shows the
 // comments it was exported with and keeps the viewer's own in the browser, to download and send back.
 import { ago, h } from './util.js';
-import { applyOps, emptyStore, hashOf, isSent, lastActivity, mentionOf, newId, opsFile, placeOf, readStore, scopeKey, TASK_LABEL } from './comments-core.js';
+import { applyOps, emptyStore, hashOf, isSent, lastActivity, mentionOf, newId, opsFile, placeOf, readStore, scopeKey } from './comments-core.js';
 import { isSignoff } from './signoff-core.js';
 import { AGENT_LOGOS } from './agent-logos.js';
+import { beforeAfter } from './before-after.js';
 
 const SPARK = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l1.5 4.1 4.1 1.5-4.1 1.5L8 12.7 6.5 8.6 2.4 7.1l4.1-1.5zM12.8 10.6l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>';
 const EYE = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>';
@@ -433,8 +434,12 @@ export function createComments(ctx) {
   /** Who wrote it: the agent's mark, or a person's initial. */
   function faceOf(x) {
     const mark = x.kind === 'agent' && (/codex|gpt|openai/i.test(x.author) ? 'codex' : /claude/i.test(x.author) ? 'claude' : 'other');
-    return h('i', { class: 'cm-face', 'aria-hidden': 'true', html: mark ? AGENT_LOGOS[mark] || SPARK : null }, mark ? null : (x.author || 'S').trim().charAt(0).toUpperCase());
+    return h('i', { class: 'cm-face' + (x.state ? ' st-' + x.state : ''), 'aria-hidden': 'true', html: mark ? AGENT_LOGOS[mark] || SPARK : null }, mark ? null : (x.author || 'S').trim().charAt(0).toUpperCase());
   }
+  /** A task's mark: who has it, in a ring that says how it stands. */
+  const taskFace = (c) => faceOf({ kind: 'agent', author: c.task.by || (c.task.to !== 'agent' ? c.task.to : ctx.chat?.ready() ? ctx.chat.agentName() : ''), state: c.resolved ? 'accepted' : c.task.status });
+  /** What changed, in pictures: once the agent is done, for a task left on a screen. */
+  const taskPictures = (c, onShow) => (!ctx.static && c.task?.status === 'done' && c.anchor.screen ? beforeAfter(c.id, c.task.at, { y: c.anchor.y, width: ctx.device(m().screens.find((s) => s.id === c.anchor.screen)?.device)?.w, onShow }) : null);
   /** A thread: floating beside its pin, or (docked) in the sidebar. The same conversation in both. */
   function threadEl(c, docked) {
     const status = c.task && !c.resolved ? c.task.status : null, who = c.task?.by || 'the agent';
@@ -478,9 +483,9 @@ export function createComments(ctx) {
       const joined = before && mine(before) === me && before.author === x.author && Date.parse(x.created) - Date.parse(before.created) < 5 * 60000;
       const del = backend.mine(x.id, x.author) && (parent || !variation) ? h('button', { class: 'btn icon ghost cm-del', title: parent ? 'Delete reply' : 'Delete comment', 'aria-label': parent ? 'Delete reply' : 'Delete comment', html: '&#x2715;',
         onclick: () => { closePop(); send([parent ? { op: 'delete', id: x.id, parent: c.id, by: x.author } : { op: 'delete', id: c.id, by: x.author }]); } }) : null;
-      return h('div', { class: 'cm-msg' + (me ? ' mine' : '') + (joined ? ' joined' : '') + (said ? ' says-' + said : '') + (x === asking ? ' asking' : '') },
-        joined ? null : h('div', { class: 'cm-msg-head' }, me ? null : faceOf(x), me ? null : h('b', null, x.author || 'Someone'), h('span', { class: 'muted' }, ago(x.created))),
-        h('div', { class: 'cm-line' }, h('div', { class: 'cm-bubble' }, said ? h('b', { class: 'cm-says' }, said === 'done' ? '✓ Done' : x === asking ? '? Needs your answer' : '? Question') : null, h('p', null, x.text)), del));
+      return h('div', { class: 'cm-msg' + (me ? ' mine' : '') + (joined ? ' joined' : '') + (said ? ' says-' + said : '') + (x.kind === 'agent' ? ' from-agent' : '') + (x === asking ? ' asking' : '') },
+        joined || (c.task && (me || x.kind === 'agent')) ? null : h('div', { class: 'cm-msg-head' }, me ? null : faceOf(x), me ? null : h('b', null, x.author || 'Someone'), h('span', { class: 'muted' }, ago(x.created))),
+        h('div', { class: 'cm-line' }, h('div', { class: 'cm-bubble' }, said ? h('b', { class: 'cm-says' }, said === 'done' ? 'Done' : x === asking ? 'Needs your answer' : 'Asked') : null, h('p', null, x.text)), del));
     };
     const now = () => new Date().toISOString();
     const accept = c.task && c.task.status === 'done' && !c.resolved;
@@ -492,30 +497,27 @@ export function createComments(ctx) {
       }
       if (accept) {
         const coded = ['design', 'edits'].includes(c.context?.kind);
-        return h('div', { class: 'cm-review' }, h('b', null, 'Does this look right?'), h('span', null, coded ? 'It’s in your code now, and the preview is off.' : `${c.task.by || 'The agent'} says it’s done. Check it on the design.`),
-          h('div', { class: 'row' }, h('button', { class: 'btn primary', 'data-fs': 'thread-good', onclick: () => send([{ op: 'resolve', id: c.id, resolved: true, by: author() || null, at: now() }]) }, '✓ Looks good'),
+        return h('div', { class: 'cm-review' }, coded ? h('span', null, 'It’s in your code now, and the preview is off.') : null,
+          h('div', { class: 'row' }, h('button', { class: 'btn primary', 'data-fs': 'thread-good', onclick: () => send([{ op: 'resolve', id: c.id, resolved: true, by: author() || null, at: now() }]) }, 'Looks good'),
             h('button', { class: 'btn', 'data-fs': 'thread-not-quite', onclick: () => typeIn(el) }, 'Not quite')));
       }
-      if (status === 'working') return h('div', { class: 'cm-msg cm-typing', role: 'status' }, h('div', { class: 'cm-msg-head' }, faceOf({ author: c.task.by, kind: 'agent' }), h('b', null, c.task.by || 'Agent'), h('span', { class: 'muted' }, 'is working on it')),
-        h('div', { class: 'cm-bubble', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')));
+      if (status === 'working') return h('p', { class: 'ch-working', role: 'status' }, h('span', null, `${c.task.by || 'Your agent'} is working on it…`));
       if (isSent(c)) return h('p', { class: 'cm-event' }, `Sent to your agent · ${ago(c.task.sent)}`);
       return null;
     };
     const el = h('div', { class: (docked ? 'cm-side' : 'cm-pop') + ' thread' + (c.resolved ? ' is-resolved' : '') + (c.task ? ' for-agent' : '') },
       h('div', { class: 'cm-pop-head' },
         docked ? h('button', { class: 'btn icon ghost', title: side.ch === 'people' ? 'All comments' : ctx.chat?.available() ? 'Back to the chat' : 'All tasks', 'aria-label': 'Back', 'data-fs': 'thread-back', html: BACK, onclick: () => { side = null; paintPanel(); paintAll(); } }) : null,
-        h('span', { class: 'cm-num' }, String(numberOf(c))),
-        c.task ? taskChip(c) : null,
-        h('div', { class: 'grow' }),
+        ...(c.task ? [taskFace(c), h('div', { class: 'cm-who', title: `Task #${numberOf(c)}` }, h('b', null, c.text), docked ? null : whereLine(c))] : [h('span', { class: 'cm-num' }, String(numberOf(c))), h('div', { class: 'grow' })]),
         sendable(c) && !accept && !(c.task && c.task.status === 'question') ? h('button', { class: 'btn ghost cm-send', title: c.task ? 'Send this task to your agent now' : 'Make this a task and send it to your agent now', html: SPARK + '<span>Send to agent</span>', onclick: () => sendToAgent([c]) }) : null,
-        accept || (variation && !c.resolved) ? null : h('button', { class: 'btn ghost cm-resolve' + (c.resolved ? ' on' : ''), title: c.resolved ? 'Reopen' : c.task ? 'Close this task without the agent' : 'Resolve',
-          onclick: () => send([{ op: 'resolve', id: c.id, resolved: !c.resolved, by: author() || null, at: now() }, ...(c.task && c.resolved ? [{ op: 'task', id: c.id, status: 'open', by: author() || null, at: now() }] : [])]) }, c.resolved ? 'Reopen' : '✓ Resolve'),
+        accept || (variation && !c.resolved) ? null : h('button', { class: 'btn ghost cm-resolve' + (c.resolved ? ' on' : ''), title: c.resolved ? 'Reopen' : c.task ? 'Close this task without the agent' : 'Resolve', 'aria-label': c.resolved ? 'Reopen' : c.task ? 'Close this task' : 'Resolve',
+          onclick: () => send([{ op: 'resolve', id: c.id, resolved: !c.resolved, by: author() || null, at: now() }, ...(c.task && c.resolved ? [{ op: 'task', id: c.id, status: 'open', by: author() || null, at: now() }] : [])]) }, c.resolved ? 'Reopen' : c.task ? '✓' : '✓ Resolve'),
         docked ? h('button', { class: 'btn icon ghost', title: 'Float beside the design', 'aria-label': 'Float beside the design', 'data-fs': 'thread-float', html: TO_FLOAT, onclick: () => undock(c) })
           : dockable(c) ? h('button', { class: 'btn icon ghost', title: 'Keep in the sidebar', 'aria-label': 'Keep in the sidebar', 'data-fs': 'thread-dock', html: TO_SIDE, onclick: () => { setSide(true); dock(c); typeIn(side.el); } }) : null,
         docked ? null : h('button', { class: 'btn icon ghost', title: 'Close (Esc)', html: '&times;', onclick: closePop })),
-      docked ? h('button', { class: 'cm-goto', title: 'Show this spot on the design', 'data-fs': 'thread-goto', onclick: () => goTo(c) }, whereLine(c), h('span', null, 'Show')) : whereLine(c),
+      docked ? h('button', { class: 'cm-goto', title: 'Show this spot on the design', 'data-fs': 'thread-goto', onclick: () => goTo(c) }, whereLine(c), h('span', null, 'Show')) : c.task ? null : whereLine(c),
       ['design', 'edits'].includes(c.context?.kind) ? editsBlock(c.context.edits || []) : null,
-      h('div', { class: 'cm-msgs', role: 'log', 'aria-label': 'Conversation' }, ...all.map(msg), where(accept)),
+      h('div', { class: 'cm-msgs', role: 'log', 'aria-label': 'Conversation' }, ...all.map(msg), taskPictures(c, () => { const box = el.querySelector('.cm-msgs'); box.scrollTop = box.scrollHeight; if (!docked) placePop(); }), where(accept)),
       name,
       h('div', { class: 'cm-compose' }, reply, send1));
     return el;
@@ -577,11 +579,6 @@ export function createComments(ctx) {
     return h('div', { class: 'cm-edits' }, ...list.map((e) => h('div', null,
       h('b', null, e.layer && e.layer !== e.element ? `${e.layer} · ${e.element}` : e.element), e.source?.file ? h('span', { class: 'muted' }, ' · ' + e.source.file.split('/').slice(-2).join('/')) : null,
       h('ul', null, ...(e.changes || []).map((x) => h('li', null, h('span', { class: 'muted' }, x.prop + ' '), tok(x.from), ' → ', h('b', null, tok(x.to))))))));
-  }
-  function taskChip(c) {
-    const st = c.resolved ? 'accepted' : isSent(c) ? 'sent' : c.task.status;
-    const label = c.resolved ? 'Accepted' : st === 'sent' ? 'Sent' : TASK_LABEL[st] || st;
-    return h('span', { class: 'chip task-chip st-' + st, title: st === 'sent' ? `Sent ${ago(c.task.sent)}, waiting for the agent to pick it up` : null, html: SPARK + `<span>${label}</span>` });
   }
   /** Under a thread's header: where it was left, and on what ("Prototype · Your order · on “place”"). */
   function whereLine(c) {
@@ -665,7 +662,7 @@ export function createComments(ctx) {
     const on = ctx.mp?.listening?.() || [];
     const seg = h('div', { class: 'seg full' }, ...[['open', `Open ${nOpen}`], ['resolved', 'Resolved'], ['all', 'All']].map(([k, l]) =>
       h('button', { class: filter === k ? 'on' : '', onclick: () => { filter = k; paintPanel(); paintAll(); } }, l)));
-    const items = list.map((c) => itemEl(c, isAgent));
+    const items = list.map((c) => (isAgent ? taskRow(c) : itemEl(c)));
     let foot;
     if (backend.kind === 'live') {
       foot = h('footer', { class: 'cm-foot' }, h('p', { class: 'muted' }, 'Comments here are shared with everyone who has this link, and reach the owner on their own.'));
@@ -693,15 +690,23 @@ export function createComments(ctx) {
     panel.querySelector('.cm-list').scrollTop = scrolled;
   }
   /** A thread in a list: what was said, the newest reply, and where it is. */
-  const itemEl = (c, isAgent) => h('div', { class: 'cm-item' + (c.resolved ? ' resolved' : '') + (c.task ? ' st-' + (c.resolved ? 'accepted' : c.task.status) : '') + (isShown(c.id) ? ' on' : ''), 'data-id': c.id, role: 'button', tabindex: '0', onclick: () => goTo(c), onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); goTo(c); } } },
+  const itemEl = (c) => h('div', { class: 'cm-item' + (c.resolved ? ' resolved' : '') + (c.task ? ' st-' + (c.resolved ? 'accepted' : c.task.status) : '') + (isShown(c.id) ? ' on' : ''), 'data-id': c.id, role: 'button', tabindex: '0', onclick: () => goTo(c), onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); goTo(c); } } },
       h('div', { class: 'cm-item-head' }, h('span', { class: 'cm-num' }, String(numberOf(c))), h('b', null, c.author || 'Someone'), c.kind === 'agent' ? h('span', { class: 'chip info' }, 'agent') : null, h('span', { class: 'muted' }, ago(c.created)),
         h('div', { class: 'grow' }),
-        c.task ? taskChip(c) : c.resolved ? h('span', { class: 'chip ok' }, 'Resolved') : null),
+        c.resolved ? h('span', { class: 'chip ok' }, 'Resolved') : null),
       h('p', null, c.text),
       c.replies?.length ? lastReply(c.replies.at(-1)) : null,
-      h('div', { class: 'cm-item-foot' }, h('span', { class: 'chip', title: 'Click to go there' }, placeOf(c.anchor, m())), c.replies?.length ? h('span', { class: 'muted' }, `${c.replies.length} ${c.replies.length === 1 ? 'reply' : 'replies'}`) : null,
-        h('div', { class: 'grow' }),
-        !ctx.static && isAgent && sendable(c) && c.task?.status !== 'question' && !(c.task?.status === 'done') ? h('button', { class: 'btn ghost cm-send small', title: c.task ? 'Send this task to your agent now' : 'Make this a task and send it to your agent now', html: SPARK + '<span>Send</span>', onclick: (e) => { e.stopPropagation(); sendToAgent([c]); } }) : null));
+      h('div', { class: 'cm-item-foot' }, h('span', { class: 'chip', title: 'Click to go there' }, placeOf(c.anchor, m())), c.replies?.length ? h('span', { class: 'muted' }, `${c.replies.length} ${c.replies.length === 1 ? 'reply' : 'replies'}`) : null));
+  /** A task in a list: one line for what was asked, one for where it stands. */
+  function taskRow(c) {
+    const st = c.resolved ? 'accepted' : c.task.status, last = (c.replies || []).findLast((r) => r.kind === 'agent')?.text, place = placeOf(c.anchor, m());
+    const line = st === 'accepted' ? 'Approved' : st === 'working' ? 'Working…' : st === 'open' ? (isSent(c) ? 'Sent' : 'Not sent yet') : last || place;
+    const can = !ctx.static && sendable(c) && st === 'open';
+    return h('div', { class: 'cm-item task-row st-' + st + (isShown(c.id) ? ' on' : ''), 'data-id': c.id, role: 'button', tabindex: '0', title: `Task #${numberOf(c)} · ${place}`, onclick: () => goTo(c),
+      onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); goTo(c); } } },
+      taskFace(c), h('div', { class: 'cm-who' }, h('b', null, c.text), h('small', null, line)),
+      can ? h('button', { class: 'btn ghost cm-send small', title: 'Send this task to your agent now', onclick: (e) => { e.stopPropagation(); sendToAgent([c]); } }, 'Send') : st === 'question' || st === 'done' ? h('span', { class: 'cm-call' }, st === 'question' ? 'Answer' : 'Review') : null);
+  }
   /** The newest reply, under a thread in the panel. */
   const lastReply = (r) => h('div', { class: 'cm-item-reply' }, h('div', null, h('b', null, r.author || 'Someone'), h('span', { class: 'muted' }, ` ${ago(r.created)}`)), h('p', null, r.text));
 
@@ -800,7 +805,7 @@ export function createComments(ctx) {
     /** Out of the thread in the Agent panel, back to the chat. */
     leaveThread() { if (side?.ch === 'agent') { side = null; paintPanel(); paintAll(); } },
     /** A task as a card in the chat; clicking it goes to its spot and opens the thread. */
-    taskCard: (c) => itemEl(c, true),
+    taskCard: taskRow,
     tasks: () => store.comments.filter((c) => c.task),
     isPinning: (ch) => open && pinning && (!ch || channel === ch),
     setPinning(v) { if (open) setOpen(true, channel, !!v); },

@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
-import { blocks, buildPrompt, codexDefaults, codexModels, dictated, pickOptions, signedIn, CLAUDE_MODELS, newTurn, readLine, taskSummary, timeline, unseen } from '../host/chat-core.js';
+import { createTaskPictures } from '../bin/task-pictures.mjs';
+import { blocks, buildPrompt, codexDefaults, codexModels, dictated, pickOptions, signedIn, stepsLabel, CLAUDE_MODELS, newTurn, readLine, taskSummary, timeline, unseen } from '../host/chat-core.js';
 import { agentArgs } from '../bin/chat.mjs';
 import { runningPort } from '../bin/cli-common.mjs';
 import { startHost, tmpProject } from './smoke-helpers.mjs';
@@ -170,6 +172,31 @@ else { out({ type: 'assistant', message: { content: [{ type: 'text', text: 'ok' 
     for (const k of ['FLOWSTAGE_CLAUDE_BIN', 'FLOWSTAGE_CODEX_BIN', 'CLAUDECODE']) { if (keep[k] === undefined) delete process.env[k]; else process.env[k] = keep[k]; }
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('a run of steps reads as one line', () => {
+  assert.equal(stepsLabel(['Read a.js', 'Read a.js', 'Read b.css', 'Edited a.js', 'Ran npm test']), 'Read 2 files, changed 1 file, ran 1 command');
+  assert.equal(stepsLabel(['Searched x', 'Used y']), '2 steps');
+});
+
+test('before and after pictures: kept from the first hand-over, and only shown when something changed', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-pictures-'));
+  let look = 'one', taken = 0;
+  const shoot = async (screen, theme, tweaks) => { taken++; const f = path.join(tmp, 'shot.png'); fs.writeFileSync(f, [look, screen.id, theme, tweaks.brand].join()); return f; };
+  const p = createTaskPictures({ dir: tmp, shoot, settle: 0, screenOf: async (id) => (id === 'menu' ? { id } : null), tweaks: async () => ({ brand: 'red' }) });
+  const store = { comments: [{ id: 'c1', theme: 'dark', anchor: { screen: 'menu' }, task: {} }, { id: 'c2', anchor: { view: 'flow' }, task: {} }, { id: 'c3', anchor: { screen: 'gone' }, task: {} }] };
+  const op = (id, status) => p.onOps(store, [{ op: 'task', id, status }]);
+  try {
+    p.onOps(store, [{ op: 'send', id: 'c1' }, { op: 'send', id: 'c2' }, { op: 'send', id: 'c3' }]);
+    assert.equal(await p.file('c1', 'before'), null, 'nothing to compare yet');
+    op('c1', 'done');
+    assert.equal(await p.file('c1', 'after'), null, 'it looks the same');
+    look = 'two'; op('c1', 'working'); op('c1', 'done');
+    assert.equal(fs.readFileSync(await p.file('c1', 'before'), 'utf8'), 'one,menu,dark,red');
+    assert.equal(fs.readFileSync(await p.file('c1', 'after'), 'utf8'), 'two,menu,dark,red');
+    assert.equal(taken, 3, 'the first picture is not taken again');
+    assert.equal(await p.file('c3', 'after'), null);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 test('tasks sit in the chat by when they last changed, and finished ones from before it stay out', () => {

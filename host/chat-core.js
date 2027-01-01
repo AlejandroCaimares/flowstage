@@ -128,6 +128,16 @@ export function readLine(agent, turn, line) {
   return turn;
 }
 
+/** "Read 3 files, changed 1 file, ran 2 commands" for a run of steps. */
+export function stepsLabel(labels) {
+  const files = (re) => new Set(labels.filter((l) => re.test(l)).map((l) => l.replace(re, ''))).size;
+  const some = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  const read = files(/^Read /), changed = files(/^(Edited|Wrote|Deleted) /), ran = labels.filter((l) => l.startsWith('Ran ')).length, no = labels.filter((l) => l.startsWith('Not allowed')).length;
+  const parts = [read && `read ${some(read, 'file')}`, changed && `changed ${some(changed, 'file')}`, ran && `ran ${some(ran, 'command')}`, no && `${no} not allowed`].filter(Boolean);
+  const text = parts.join(', ') || some(labels.length, 'step');
+  return text[0].toUpperCase() + text.slice(1);
+}
+
 /** Everything said in a message, without the steps. */
 export const textOf = (m) => m.text ?? (m.parts || []).filter((p) => p.type === 'text').map((p) => p.text).join('\n\n');
 

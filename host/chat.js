@@ -1,7 +1,8 @@
 // The Agent panel: write to Claude or Codex here and it changes the project (bin/chat.mjs runs it on this computer).
 import { copyText, h, md } from './util.js';
 import { AGENT_LOGOS } from './agent-logos.js';
-import { EFFORTS, SIGN_IN, blocks, dictated, taskSummary, textOf, timeline } from './chat-core.js';
+import { beforeAfter } from './before-after.js';
+import { EFFORTS, SIGN_IN, blocks, dictated, stepsLabel, taskSummary, textOf, timeline } from './chat-core.js';
 import { whereNow } from './tweaks.js';
 
 const SEND = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M4 7.2L8 3.2l4 4"/></svg>';
@@ -9,8 +10,11 @@ const STOP = '<svg width="16" height="16" viewBox="0 0 16 16"><rect x="4" y="4" 
 const NEW = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8.5v3a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/><path d="M7 9l.5-2 5-5L14 3.5l-5 5z"/></svg>';
 const MIC = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"><rect x="6" y="1.8" width="4" height="7.4" rx="2"/><path d="M3.5 7.6a4.5 4.5 0 0 0 9 0M8 12.1v2.1"/></svg>';
 const PIN = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"><circle cx="8" cy="8" r="4.6"/><path d="M8 1.4v3.2M8 11.4v3.2M1.4 8h3.2M11.4 8h3.2" stroke-linecap="round"/></svg>';
+const SPOT = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5V3h2.5M10.500 3H13v2.500M13 10.500V13h-2.500M5.500 13H3v-2.500"/></svg>';
 const Speech = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
-const STATUS = { ready: 'Ready', signin: 'Sign in needed', unknown: 'Installed', checking: 'Checking…', missing: 'Not installed' };
+const DOWN = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5l4 4 4-4"/></svg>';
+const CHECK = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+const STATUS = { ready: 'Connected', signin: 'Sign in needed', unknown: 'Installed', checking: 'Checking…', missing: 'Not installed' };
 const TASKS = 'Go through the open tasks I sent you and make the changes.';
 
 export function createChat(ctx, root) {
@@ -38,13 +42,13 @@ export function createChat(ctx, root) {
     const r = ctx.route || {}, w = whereNow(ctx), list = ctx.manifest.screens || [];
     const screen = list.find((s) => s.id === w.screen);
     const flow = r.name === 'flow' ? (ctx.manifest.flows || []).find((f) => f.id === decodeURIComponent(r.arg || '')) : null;
-    return { view: r.name, screen: screen ? `${screen.title || screen.id} (${screen.id})` : undefined, hash: location.hash, theme: ctx.prefs.theme,
+    return { view: r.name, id: screen?.id, screen: screen ? `${screen.title || screen.id} (${screen.id})` : undefined, hash: location.hash, theme: ctx.prefs.theme,
       label: screen ? screen.title || screen.id : flow ? flow.title || flow.id : { canvas: 'Canvas', flow: 'Flow', prototype: 'Prototype' }[r.name] || 'this page' };
   }
 
   async function send(text, extra = {}) {
     const w = where();
-    return post({ action: 'send', text, where: includeWhere || extra.tasks ? { view: w.view, screen: w.screen, hash: w.hash, theme: w.theme } : {}, ...extra });
+    return post({ action: 'send', text, where: includeWhere || extra.tasks ? { view: w.view, id: w.id, screen: w.screen, hash: w.hash, theme: w.theme } : {}, ...extra });
   }
 
   // ---------- pieces that stay ----------
@@ -116,33 +120,54 @@ export function createChat(ctx, root) {
   const model = h('select', { 'aria-label': 'Model', title: 'Model', 'data-fs': 'chat-model' });
   const effort = h('select', { 'aria-label': 'Reasoning', title: 'Reasoning: more is slower and uses more of your plan', 'data-fs': 'chat-effort' });
   for (const el of [model, effort]) el.addEventListener('change', () => post({ action: 'options', agent: state.agent, model: model.value, effort: effort.value }));
-  const options = h('div', { class: 'ch-options' }, model, effort);
+  const who = h('div', { class: 'ch-who', role: 'group', 'aria-label': 'Which agent answers' });
+  const menu = h('div', { class: 'ch-menu', role: 'dialog', 'aria-label': 'Agent, model and reasoning', hidden: true }, who,
+    h('label', null, h('span', null, 'Model'), model), h('label', null, h('span', null, 'Reasoning'), effort));
+  const pick = h('button', { type: 'button', class: 'ch-pick', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'data-fs': 'chat-options', onclick: () => openMenu(menu.hidden) });
+  function openMenu(on) {
+    menu.hidden = !on;
+    pick.setAttribute('aria-expanded', String(on));
+    if (on) menu.querySelector('.on')?.focus({ preventScroll: true });
+  }
+  document.addEventListener('pointerdown', (e) => { if (!menu.hidden && !menu.contains(e.target) && !pick.contains(e.target)) openMenu(false); }, true);
+  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); openMenu(false); pick.focus(); } });
   let optionsKey = '';
+  /** The one button that says who answers, and how hard it thinks. */
+  function paintPick(a) {
+    const o = a.options, was = a.defaults || {}, id = o.model || was.model;
+    const name = a.models.find((m) => m.id === id)?.name || id || a.name, level = EFFORTS[o.effort || (!o.model && was.effort)];
+    pick.replaceChildren(...[logo(a.id), h('span', { class: 'ch-pick-name' }, name), level ? h('span', { class: 'muted' }, level) : null, a.status === 'signin' ? dot('signin') : null, h('i', { html: DOWN })].filter(Boolean));
+    pick.title = `${a.name}: ${STATUS[a.status].toLowerCase()}. Change the agent, model or reasoning`;
+    pick.setAttribute('aria-label', `${a.name}, ${name}${level ? `, ${level} reasoning` : ''}. Change`);
+    who.replaceChildren(...state.agents.map((x) => h('button', { type: 'button', class: x.id === a.id ? 'on' : '', disabled: !x.installed, 'aria-pressed': String(x.id === a.id), 'data-fs': 'chat-agent-' + x.id,
+      onclick: async () => { if (x.id !== state.agent) await post({ action: 'agent', agent: x.id }); who.querySelector('.on')?.focus(); } }, logo(x.id), h('span', null, h('b', null, x.name), h('small', { class: x.status }, STATUS[x.status])), x.id === a.id ? h('i', { html: CHECK }) : null)));
+  }
   /** Only drawn again when something changed: an open menu would close. */
   function paintOptions() {
-    options.hidden = !state.enabled;
+    if (!state.enabled) return openMenu(false);
     const a = state.agents.find((x) => x.id === state.agent);
-    const key = JSON.stringify([a?.id, a?.models, a?.options, a?.defaults]);
+    const key = JSON.stringify([a, state.agents.map((x) => [x.id, x.status])]);
     if (!a || key === optionsKey) return;
     optionsKey = key;
+    paintPick(a);
     const fill = (el, list, value) => { el.replaceChildren(...list.map(([id, name]) => h('option', { value: id }, name))); el.value = value || ''; };
     const levels = a.models.find((m) => m.id === a.options.model)?.efforts || Object.keys(EFFORTS);
     const was = a.defaults || {}, name = a.models.find((m) => m.id === was.model)?.name || was.model;
     fill(model, [['', name ? `Default (${name})` : 'Default model'], ...a.models.map((m) => [m.id, m.name])], a.options.model);
-    fill(effort, [['', EFFORTS[was.effort] && !a.options.model ? `Default (${EFFORTS[was.effort]})` : 'Default reasoning'], ...levels.map((id) => [id, `${EFFORTS[id]} reasoning`])], a.options.effort);
+    fill(effort, [['', EFFORTS[was.effort] && !a.options.model ? `Default (${EFFORTS[was.effort]})` : 'Default reasoning'], ...levels.map((id) => [id, EFFORTS[id]])], a.options.effort);
   }
-  /** "Opus · High" beside the agent's name, when they were chosen. */
+  /** "Opus · High", when they were chosen: in the title of an answer. */
   const ranWith = (m) => [m.model && (state.agents.find((a) => a.id === m.agent)?.models.find((x) => x.id === m.model)?.name || m.model), EFFORTS[m.effort]].filter(Boolean).join(' · ');
 
   const list = h('div', { class: 'ch-list', role: 'log', 'aria-label': 'Chat with the agent' });
   const chip = h('button', { type: 'button', class: 'ch-where', onclick: () => { includeWhere = !includeWhere; paintFoot(); } });
   const buttons = h('div', { class: 'ch-buttons' });
-  const foot = h('div', { class: 'ch-foot' }, input, h('div', { class: 'ch-row' }, chip, h('div', { class: 'grow' }), buttons));
+  const foot = h('div', { class: 'ch-foot' }, menu, chip, input, h('div', { class: 'ch-row' }, pick, h('div', { class: 'grow' }), buttons));
   foot.addEventListener('pointerenter', () => paintFoot()); // the Canvas selection may have changed
   input.addEventListener('focus', () => paintFoot());
   const head = h('header');
   const bar = h('div', { class: 'ch-bar', hidden: true });
-  const panel = h('div', { class: 'cm-panel ch-panel' }, head, bar, list, foot, options);
+  const panel = h('div', { class: 'cm-panel ch-panel' }, head, bar, list, foot);
 
   // ---------- drawing ----------
   const logo = (id) => h('i', { class: 'ch-logo', html: AGENT_LOGOS[id] || '' });
@@ -158,11 +183,9 @@ export function createChat(ctx, root) {
   const signIn = (a) => [h('span', null, `${a.name} is signed out. Run this in a terminal: `, h('code', null, SIGN_IN[a.id])),
     h('div', { class: 'ch-row' }, h('button', { class: 'btn', onclick: async () => { if (await copyText(SIGN_IN[a.id])) ctx.toast('Copied.'); } }, 'Copy'), h('button', { class: 'btn', 'data-fs': 'chat-check', onclick: () => post({ action: 'check' }) }, 'Check again'))];
   function paintHead() {
-    const ready = state.agents.filter((a) => a.installed);
-    const pick = state.enabled ? h('div', { class: 'ch-agents', role: 'group', 'aria-label': 'Which agent answers' }, ...ready.map((a) => h('button', {
-      type: 'button', class: a.id === state.agent ? 'on' : '', 'aria-pressed': String(a.id === state.agent), 'data-fs': 'chat-agent-' + a.id, title: `${a.name}: ${STATUS[a.status].toLowerCase()}`, 'aria-label': `${a.name}: ${STATUS[a.status].toLowerCase()}`,
-      onclick: () => { if (a.id !== state.agent) post({ action: 'agent', agent: a.id }); } }, logo(a.id), dot(a.status)))) : null;
-    head.replaceChildren(h('b', null, 'Agent'), h('div', { class: 'grow' }), ...[pick,
+    const a = state.agents.find((x) => x.id === state.agent);
+    const says = !state.enabled || !a ? null : state.running ? `${a.name} is working` : a.status === 'ready' ? `${a.name} is connected` : `${a.name}: ${STATUS[a.status].toLowerCase()}`;
+    head.replaceChildren(h('div', { class: 'ch-title' }, h('b', null, 'Agent'), says ? h('small', null, says) : null), h('div', { class: 'grow' }), ...[
       state.messages.length ? h('button', { class: 'btn icon ghost', html: NEW, title: 'New chat (clears this one; open tasks stay)', 'aria-label': 'New chat', disabled: state.running, onclick: () => post({ action: 'clear' }) }) : null,
       h('button', { class: 'btn icon ghost', html: '&times;', title: 'Close (A)', 'aria-label': 'Close', onclick: () => ctx.comments.setOpen(false) })].filter(Boolean));
   }
@@ -172,7 +195,7 @@ export function createChat(ctx, root) {
     paintPoint();
     input.placeholder = state.messages.length ? `Reply to ${agentName()}…` : `Describe what ${agentName()} should change…`;
     const label = where().label;
-    chip.textContent = includeWhere ? `About: ${label}` : 'No screen attached';
+    chip.replaceChildren(h('i', { html: SPOT }), includeWhere ? label : 'No screen attached');
     chip.title = includeWhere ? `${agentName()} is told you are looking at ${label}. Click to leave it out.` : 'Click to tell the agent which screen you are looking at.';
     chip.setAttribute('aria-pressed', String(includeWhere));
     const stop = h('button', { class: 'btn icon ch-stop', html: STOP, title: `Stop ${agentName()}`, 'aria-label': 'Stop', 'data-fs': 'chat-stop', onclick: () => post({ action: 'stop' }) });
@@ -182,8 +205,8 @@ export function createChat(ctx, root) {
 
   function steps(labels, live) {
     const last = labels.at(-1);
-    if (labels.length === 1) return h('p', { class: 'ch-step' }, last);
-    return h('details', { class: 'ch-steps' }, h('summary', null, live ? last : `${labels.length} steps`), ...labels.map((l) => h('p', { class: 'ch-step' }, l)));
+    if (labels.length === 1 && !live) return h('p', { class: 'ch-step' }, last);
+    return h('details', { class: 'ch-steps' + (live ? ' live' : '') }, h('summary', null, h('span', null, live ? last : stepsLabel(labels))), ...labels.map((l) => h('p', { class: 'ch-step' }, l)));
   }
   function answer(text) {
     return blocks(text).map((b) => (b.type === 'code' ? h('pre', null, b.text) : h('div', { class: 'ch-' + b.type, html: md(b.text) })));
@@ -194,7 +217,9 @@ export function createChat(ctx, root) {
         m.status === 'queued' ? h('span', { class: 'muted' }, 'Waiting its turn') : m.status === 'stopped' ? h('span', { class: 'muted' }, 'Not sent') : null);
     }
     if (forTasks) return tasksRow(m);
-    const el = h('div', { class: 'ch-msg ch-agent-msg' }, h('div', { class: 'ch-name' }, logo(m.agent), h('b', null, agentName(m.agent)), ranWith(m) ? h('span', { class: 'muted' }, ` ${ranWith(m)}`) : null));
+    const el = h('div', { class: 'ch-msg ch-agent-msg', title: ranWith(m) ? `${agentName(m.agent)} · ${ranWith(m)}` : null });
+    // Who it is, where that changes: one agent talking needs no name on every answer.
+    if (state.messages.slice(0, state.messages.indexOf(m)).findLast((x) => x.role === 'agent')?.agent !== m.agent) el.append(h('div', { class: 'ch-name' }, logo(m.agent), h('b', null, agentName(m.agent))));
     let run = [];
     const parts = m.parts || [];
     parts.forEach((p, i) => {
@@ -202,7 +227,8 @@ export function createChat(ctx, root) {
       if (run.length && (p.type !== 'step' || i === parts.length - 1)) { el.append(steps(run, m.status === 'running' && i === parts.length - 1)); run = []; }
       if (p.type === 'text') el.append(...answer(p.text));
     });
-    if (m.status === 'running') el.append(h('p', { class: 'ch-working' }, 'Working…'));
+    if (m.status === 'running' && parts.at(-1)?.type !== 'step') el.append(h('p', { class: 'ch-working' }, h('span', null, parts.length ? 'Working…' : 'Thinking…')));
+    if (m.status === 'done' && m.screen) el.append(beforeAfter(m.id, m.ended, { onShow: () => { if (m === state.messages.at(-1)) list.scrollTop = list.scrollHeight; } }));
     if (m.status === 'stopped') el.append(h('p', { class: 'muted' }, 'Stopped. Changes made before that are kept.'));
     if (m.status === 'error') el.append(h('p', { class: 'ch-error' }, m.error || 'Something went wrong.'));
     return el;

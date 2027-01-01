@@ -76,7 +76,7 @@ function agentEnv() {
   return env;
 }
 
-export function createChat({ dir, trusted = async () => true, emit = () => {}, log = () => {} }) {
+export function createChat({ dir, pictures, trusted = async () => true, emit = () => {}, log = () => {} }) {
   const file = path.join(dir, '.flowstage', 'chat.json');
   let data = { enabled: false, agent: null, options: {}, sessions: {}, messages: [] };
   try { data = { ...data, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch {}
@@ -155,7 +155,8 @@ export function createChat({ dir, trusted = async () => true, emit = () => {}, l
     const message = data.messages.find((m) => m.status === 'queued');
     if (!message) return;
     const agent = message.agent;
-    const reply = { id: id(), role: 'agent', agent, model: message.model, effort: message.effort, parts: [], status: 'running', at: new Date().toISOString() };
+    const reply = { id: id(), role: 'agent', agent, model: message.model, effort: message.effort, parts: [], status: 'running', at: new Date().toISOString(), ...(message.where?.id && !message.tasks ? { screen: message.where.id } : {}) };
+    if (reply.screen) pictures?.before(reply.id, reply.screen, message.where.theme);
     running = { child: null, reply, stopped: false };
     message.status = 'done';
     data.messages.splice(data.messages.indexOf(message) + 1, 0, reply);
@@ -180,6 +181,7 @@ export function createChat({ dir, trusted = async () => true, emit = () => {}, l
     if (reply.status === 'done') status[agent] = 'ready';
     else if (reply.status === 'error') await check(true); // signed out since?
     if (reply.status === 'error') reply.error = turn.error;
+    if (reply.screen && reply.status === 'done') pictures?.after(reply.id, reply.screen, message.where.theme);
     running = null;
     try { changed(); } catch (error) { log(`Could not save the chat: ${error.message}`); emit({ state: state() }); }
     next();
@@ -224,7 +226,7 @@ export function createChat({ dir, trusted = async () => true, emit = () => {}, l
         // Tasks sent while one "go through the tasks" still waits are covered by it.
         if (b.tasks && data.messages.some((m) => m.tasks && m.status === 'queued')) return { status: 200, body: state() };
         data.messages.push({ id: id(), role: 'user', agent, ...now.agents.find((a) => a.id === agent).options, text, status: 'queued', at: new Date().toISOString(), ...(b.tasks ? { tasks: true } : {}),
-          where: { screen: short(w.screen), view: short(w.view, 40), hash: short(w.hash), theme: short(w.theme, 20) } });
+          where: { id: short(w.id, 200), screen: short(w.screen), view: short(w.view, 40), hash: short(w.hash), theme: short(w.theme, 20) } });
       } else if (b.action === 'stop') {
         for (const m of data.messages) if (m.status === 'queued') m.status = 'stopped';
         if (running) { running.stopped = true; kill(); }
