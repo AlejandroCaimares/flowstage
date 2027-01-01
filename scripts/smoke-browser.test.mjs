@@ -361,3 +361,41 @@ test('Ask for a change: the box takes the toolbar’s place, and clicking a part
     assert.ok(c.task.sent);
   } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('a component shows whole: on its page, in the grid and on the board', async (t) => {
+  const { tmp, dir } = tmpProject(), file = path.join(dir, 'flowstage.json'), m = JSON.parse(fs.readFileSync(file, 'utf8'));
+  // Taller than any preview, and it shrinks (and scrolls) in a short window, as dialogs do.
+  fs.writeFileSync(path.join(dir, 'app', 'tall.html'), '<!doctype html><body style="margin:0;background:#eee"><div style="padding:24px;min-height:100vh;box-sizing:border-box"><div id="card" style="width:420px;max-height:calc(100vh - 48px);overflow:auto;background:#fff"><p style="height:600px;margin:0">Tall</p></div></div>');
+  // Four in a row that wrap when the window is trimmed to less than their wide margins.
+  fs.writeFileSync(path.join(dir, 'app', 'row.html'), '<!doctype html><body style="margin:0;background:#eee"><div style="padding:40px;display:flex;flex-wrap:wrap;gap:20px">' + '<i class="four" style="width:260px;height:500px;background:#fff"></i>'.repeat(4) + '</div>');
+  fs.writeFileSync(path.join(dir, 'app', 'one.html'), '<!doctype html><script>location.replace(new URLSearchParams(location.search).get("name").toLowerCase() + ".html")</script>');
+  m.components = { gallery: 'one.html?name={name}', names: ['Tall', 'Row'] };
+  fs.writeFileSync(file, JSON.stringify(m, null, 2));
+  const { srv, url } = await startHost(dir);
+  const exercise = async () => {
+    const until = async (what, fn) => { for (let i = 0; i < 100; i++) { const x = fn(); if (x) return x; await new Promise((r) => setTimeout(r, 100)); } throw new Error('never: ' + what); };
+    const inside = (stage) => {
+      const f = stage?.querySelector('iframe'), card = f?.contentDocument?.querySelector('#card');
+      if (!card || f.style.opacity === '0' || !f.style.transform) return null;
+      const s = stage.getBoundingClientRect(), b = f.getBoundingClientRect(), k = b.width / f.offsetWidth, r = card.getBoundingClientRect();
+      const top = b.top + r.top * k, left = b.left + r.left * k;
+      return r.height === 600 && top >= s.top && left >= s.left && top + r.height * k <= s.bottom && left + r.width * k <= s.right ? { k, h: s.height } : null;
+    };
+    try {
+      const page = await until('whole on its page', () => inside(document.querySelector('.lib-preview')));
+      if (page.h < 600) return 'its page did not grow: ' + page.h;
+      location.hash = '#/canvas?page=page-components&view=grid';
+      const tile = await until('whole in the grid', () => inside(document.querySelector('.lib-tile-stage')));
+      if (tile.k >= 1) return 'not scaled to fit';
+      location.hash = '#/canvas?page=page-components';
+      await until('whole on the board', () => { const f = document.querySelector('.cp-card .cv-frame'); return f && parseFloat(f.style.width) === 468 && parseFloat(f.style.height) >= 648; });
+      await until('a row stays a row on the board', () => { const f = document.querySelector('[data-story="gallery:Row"] .cv-frame'); return f && parseFloat(f.style.width) >= 1180 && parseFloat(f.style.height) >= 548 && parseFloat(f.style.height) < 1000; });
+      return 'ok';
+    } catch (e) { return e.message + ' ' + [...document.querySelectorAll('.cv-frame, .whole, .whole iframe')].map((x) => x.getAttribute('style')).join(' | '); }
+  };
+  try {
+    const r = spawnSync(process.execPath, [CLI, 'shot', url + '/#/canvas?page=page-components&component=gallery:Tall', '--wait', '1000', '--eval', '(' + exercise + ')()', '--out', path.join(tmp, 'shot.png')], { encoding: 'utf8', timeout: 60000 });
+    if (/No Chrome found/.test(r.stdout + r.stderr)) return t.skip('needs Chrome');
+    assert.match(r.stdout + r.stderr, /eval: "ok"/, r.stdout + r.stderr);
+  } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});

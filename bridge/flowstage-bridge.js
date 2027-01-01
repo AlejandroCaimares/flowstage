@@ -299,8 +299,33 @@
     return [Math.ceil(right + Math.max(0,left) - Math.min(0,left)), Math.ceil(bottom + Math.max(0,top) - Math.min(0,top))];
   }
 
+  /** What a component really draws, apart from the page around it: { x, y, w, h, bg }, or null while it draws nothing. */
+  function bounds() {
+    var box = { l: Infinity, t: Infinity, r: -Infinity, b: -Infinity };
+    (function walk(el, clip) {
+      if (SKIP_TAGS.test(el.tagName)) return;
+      var css = getComputedStyle(el), page = el === document.body;
+      if (css.display === 'none' || css.opacity === '0') return;
+      var q = el.getBoundingClientRect();
+      var r = { l: Math.max(q.left, clip.l), t: Math.max(q.top, clip.t), r: Math.min(q.right, clip.r), b: Math.min(q.bottom, clip.b) };
+      var seen = r.r > r.l && r.b > r.t && css.visibility !== 'hidden';
+      // Something as large as the window is its backdrop.
+      var backdrop = q.width >= innerWidth - 1 && q.height >= innerHeight - 1 && !MEDIA.test(el.tagName);
+      if (!page && seen && !backdrop && (MEDIA.test(el.tagName) || saysText(el) || looks(el))) {
+        box.l = Math.min(box.l, r.l); box.t = Math.min(box.t, r.t); box.r = Math.max(box.r, r.r); box.b = Math.max(box.b, r.b);
+      }
+      if (/^svg$/i.test(el.tagName)) return;
+      var inner = page || css.overflow === 'visible' ? clip : r;
+      for (var c = el.firstElementChild; c; c = c.nextElementSibling) walk(c, inner);
+    })(document.body, { l: -1e5, t: -1e5, r: 1e5, b: 1e5 });
+    if (box.r <= box.l || box.b <= box.t) return null;
+    var bg = [document.body, document.documentElement].map(function (el) { return getComputedStyle(el).backgroundColor; }).find(function (v) { return !/^(transparent|rgba\(.*, 0\))$/.test(v); });
+    return { x: Math.round(box.l + scrollX), y: Math.round(box.t + scrollY), w: Math.ceil(box.r - box.l), h: Math.ceil(box.b - box.t), bg: bg || null };
+  }
+
   var ops = {
     contentSize: contentSize,
+    bounds: bounds,
     hello: function () {
       return { version: VERSION, design: 3, commands: Object.keys(commands), targets: Object.keys(targets), reset: resetHandlers.length > 0, title: document.title };
     },

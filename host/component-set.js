@@ -1,3 +1,4 @@
+import { showWhole } from './component-size.js';
 import { h } from './util.js';
 import { livePreview } from './component-studio.js';
 
@@ -53,6 +54,7 @@ export function componentSet(ctx,card,{select,change,focus,get=()=>ctx.component
         frame.title=story.title+' · '+cell.value;
         frame.loading='eager';
         cell.slot.replaceChildren(frame);
+        showWhole(cell.slot,frame,{size:story.entry?.size});
         cell.key=key;
       }
       cell.pick.setAttribute('aria-pressed',String(cell.value===state));
@@ -65,7 +67,7 @@ export function componentSet(ctx,card,{select,change,focus,get=()=>ctx.component
     cells=open ? axis.options.map(value=>{
       const pick=h('button',{type:'button',class:'cs-pick','data-fs':'choose-'+value.toLowerCase().replaceAll(' ','-'),
         onclick:()=>{ select(); change(axis.key,value); }},value);
-      const slot=h('div');
+      const slot=h('div',{class:'cs-slot'});
       return {pick,slot,value,el:h('div',{class:'cs-cell'},pick,slot)};
     }) : [];
     grid.replaceChildren(...cells.map(c=>c.el));

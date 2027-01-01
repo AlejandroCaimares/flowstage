@@ -1,3 +1,4 @@
+import { showWhole } from './component-size.js';
 import { COMPONENT_MODES } from './page-layout.js';
 import { h } from './util.js';
 import { canvasPageHash } from './pages-core.js';
@@ -62,13 +63,8 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
         if (isIntersecting && !target.firstChild) {
           const frame=livePreview(ctx,story,catalog.values(story.id),undefined,{catalogPreview:true});
           frame.tabIndex=-1;
-          // A component of a known size shows whole, centered in its tile.
-          if (story.entry?.size) {
-            const [w,h]=story.entry.size, pad=12;
-            const k=Math.min(1,(target.clientWidth-2*pad)/w,(target.clientHeight-2*pad)/h);
-            Object.assign(frame.style,{position:'absolute',left:(target.clientWidth-w*k)/2+'px',top:(target.clientHeight-h*k)/2+'px',width:w+'px',height:h+'px',transform:'scale('+k+')',transformOrigin:'0 0'});
-          }
           target.append(frame);
+          showWhole(target,frame,{size:story.entry?.size});
         } else if (!isIntersecting) target.replaceChildren();
       }
     },{root:el,rootMargin:'250px'});
@@ -199,6 +195,7 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
       specs.replaceChildren(muted('Rendered styles require a readable preview element.'));
       frame.addEventListener('load',()=>requestAnimationFrame(()=>measure(frame)));
       preview.replaceChildren(frame);
+      showWhole(preview,frame,{size:story.entry?.size,grow:280});
       fields.replaceChildren(...propFields(controls,values(),set));
       if (!controls.length) fields.append(muted('No editable properties declared.'));
       api.replaceChildren(...controls.map(c=>box('prop',h('code',null,c.key),h('span',null,c.options?.join(' · ') || c.type),
@@ -212,7 +209,9 @@ export function createComponentBrowser(ctx,pageId,refreshProps) {
           choice.setAttribute('aria-pressed',String(option===selected));
           const variant=livePreview(ctx,story,{...values(),[axis.key]:option});
           variant.title=story.title+' · '+option;
-          return box('variant',choice,variant);
+          const stage=box('variant-stage',variant);
+          showWhole(stage,variant,{size:story.entry?.size,grow:138});
+          return box('variant',choice,stage);
         })));
       }
     }
