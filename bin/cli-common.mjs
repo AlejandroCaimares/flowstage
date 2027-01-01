@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { emptyStore, readStore } from '../host/comments-core.js';
@@ -36,4 +37,13 @@ export function tweakDefaults(m) {
   const first = (t) => { const o = t.options && t.options[0]; return o && typeof o === 'object' ? o.value : o; };
   return Object.fromEntries((m.tweaks || []).filter((t) => t.key && t.type !== 'button').map((t) => [t.key,
     t.default ?? (t.type === 'toggle' ? false : t.options && t.options.length ? first(t) : t.type === 'number' || t.type === 'range' ? t.min ?? 0 : '')]));
+}
+
+/** The port this project's dev server is on, if it is running (.flowstage/server.json, written by flowstage dev). */
+export function runningPort(dir) {
+  try {
+    const { port, pid } = JSON.parse(fs.readFileSync(path.join(dir, '.flowstage', 'server.json'), 'utf8'));
+    process.kill(pid, 0); // throws when that process is gone
+    return Number(port) || null;
+  } catch { return null; }
 }

@@ -1056,9 +1056,9 @@ export function createDesign(ctx) {
         off ? h('span', null, ` · ${off} not on a token`) : null),
       ta,
       h('div', { class: 'row' },
-        h('button', { class: 'btn primary grow ds-send', title: listening.length ? `${listening[0]} is listening and starts right away` : 'Makes a task for your agent (tell it “listen for my comments” or “go through my comments”)', html: I.send + '<span>Send to agent to code</span>', onclick: sendToAgent }),
+        h('button', { class: 'btn primary grow ds-send', title: listening.length ? `${listening[0]} is listening and starts right away` : ctx.chat?.ready() ? `${ctx.chat.agentName()} starts right away` : 'Makes a task for your agent (tell it “listen for my comments” or “go through my comments”)', html: I.send + '<span>Send to agent to code</span>', onclick: sendToAgent }),
         h('button', { class: 'btn ghost', title: 'Throw these changes away (⌘Z brings them back)', onclick: discardDrafts }, 'Discard')),
-      h('p', { class: 'ds-foot-hint' }, listening.length ? `${listening[0]} is listening.` : 'Your agent codes them in your stack. It picks them up when you say “go through my comments”, or right away if it’s listening.'),
+      h('p', { class: 'ds-foot-hint' }, listening.length ? `${listening[0]} is listening.` : ctx.chat?.ready() ? `${ctx.chat.agentName()} codes them in your stack.` : 'Your agent codes them in your stack. It picks them up when you say “go through my comments”, or right away if it’s listening.'),
     ] : [h('p', { class: 'ds-foot-hint' }, edits.length ? 'Nothing waiting to send. Sent changes show until the agent finishes.' : 'Design changes you make show here before you send them.')]));
   }
 

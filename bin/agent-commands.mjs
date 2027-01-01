@@ -469,7 +469,7 @@ async function taskCmd(args) {
   const c0 = await findComment(dir, ref);
   const at = new Date().toISOString(), by = agentName(args);
   const ops = [];
-  if (text) ops.push({ op: 'reply', parent: c0.id, reply: { id: newOpId('r'), text, author: by, kind: 'agent', created: at } });
+  if (text) ops.push({ op: 'reply', parent: c0.id, reply: { id: newOpId('r'), text, author: by, kind: 'agent', ...(c0.task && verb !== 'start' && verb !== 'reopen' && { says: verbs[verb] }), created: at } });
   if (c0.task) ops.push({ op: 'task', id: c0.id, status: verbs[verb], by, at });
   else if (verb === 'done') ops.push({ op: 'resolve', id: c0.id, resolved: true, by, at });
   if (verb === 'reopen' && c0.resolved) ops.push({ op: 'resolve', id: c0.id, resolved: false, by, at });

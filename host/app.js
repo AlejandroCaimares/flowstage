@@ -12,6 +12,7 @@ import { SECTION_ICON } from './section-ui.js';
 import { createBoardStore } from './board-store.js';
 import { mountFlow } from './flow.js';
 import { tweaksPanel, requestTweak } from './tweaks.js';
+import { createChat } from './chat.js';
 import { createComments } from './comments.js';
 import { createSignoff } from './signoff.js';
 import { connectRoom } from './room.js';
@@ -137,6 +138,7 @@ function loadPrefs() {
     tweaksOpen: saved.tweaksOpen ?? false,
     askAgent: saved.askAgent ?? false, // new comments start as tasks for the agent
     hideComments: saved.hideComments ?? false, // Shift+C: no comment pins on the screens
+    threadSide: ctx.prefs.threadSide ?? saved.threadSide ?? false, // comment threads open in the sidebar, not beside the pin
     presentBackground: ctx.prefs.presentBackground ?? saved.presentBackground,
     presentFrame: saved.presentFrame ?? true, // Present mode: the device body around the app, or the app alone
     paletteRecent: saved.paletteRecent,
@@ -445,6 +447,7 @@ async function mountView(r) {
   if (side && r.name !== 'canvas') ctx.dockLayers?.attach(side); else ctx.dockLayers?.detach();
   if (!ctx.present && r.params.get('dev') === '1' && canInspect(r.name)) ctx.design.setDev(true, r.params);
   renderTopbar();
+  ctx.chat?.onRoute();
 }
 
 // ---------- top bar ----------
@@ -562,7 +565,7 @@ function setTool(id) {
   else if (id === 'hand') { ctx.design?.setOpen(false); ctx.comments?.setPinning(false); setHand(true); }
   else if (id === 'design') { setHand(false); ctx.view?.closeProps?.(); ctx.design.setOpen(true); }
   else if (id === 'props') { setHand(false); ctx.design?.setOpen(false); setTweaksOpen(false); ctx.comments?.setOpen(false, 'people', false); ctx.view?.toggleProps?.(); }
-  else if (id === 'comments' || id === 'agent') { setHand(false); ctx.view?.closeProps?.(); ctx.design?.setOpen(false); setTweaksOpen(false); ctx.comments.setOpen(true, id === 'agent' ? 'agent' : 'people', true); }
+  else if (id === 'comments' || id === 'agent') { setHand(false); ctx.view?.closeProps?.(); ctx.design?.setOpen(false); setTweaksOpen(false); ctx.comments.setOpen(true, id === 'agent' ? 'agent' : 'people', !(id === 'agent' && ctx.chat?.available())); }
   else if (id === 'tweaks') { ctx.view?.closeProps?.(); ctx.design?.setOpen(false); setTweaksOpen(true); }
   if (id === 'section') ctx.view?.setSectionTool?.(true);
   if (['sticky', 'text', 'shape', 'connector'].includes(id)) ctx.view?.setAnnotationTool?.(id);
@@ -590,7 +593,7 @@ function toggleTool(id) {
   if (id === 'props') return setTool('props');
   if (id === 'comments' || id === 'agent') {
     ctx.design?.setOpen(false); setTweaksOpen(false);
-    ctx.comments.toggle(id === 'agent' ? 'agent' : 'people'); // normal cursor → comment cursor → closed
+    ctx.comments.toggle(id === 'agent' ? 'agent' : 'people', !(id === 'agent' && ctx.chat?.available())); // normal cursor → comment cursor → closed
     return renderToolbar();
   }
   if (toolsOn()[id]) { if (id === 'design') ctx.design.setOpen(false); else setTweaksOpen(false); renderToolbar(); }
@@ -815,6 +818,7 @@ async function boot() {
   tweaks.rebuild(); // now it can ask the agent
   $('#comments').append(ctx.comments.panel);
   $('#agent').append(ctx.comments.agentPanel);
+  let agentOpen = false;
   ctx.onCommentsOpen = (open) => {
     $('#comments').classList.toggle('open', ctx.comments.isOpen('people'));
     $('#agent').classList.toggle('open', ctx.comments.isOpen('agent'));
@@ -822,7 +826,13 @@ async function boot() {
     if (open && tweaksOpen) setTweaksOpen(false);
     if (open) ctx.design?.setOpen(false);
     renderTopbar();
+    const was = agentOpen;
+    agentOpen = ctx.comments.isOpen('agent');
+    if (agentOpen && !was) ctx.chat?.onOpen();
+    if (!agentOpen && was) ctx.chat?.onClose();
   };
+  // Write to Claude or Codex from the Agent panel (this computer only).
+  if (!ctx.static && route().name !== 'capture' && route().name !== 'device') ctx.chat = createChat(ctx, $('#agent'));
   // Review status per screen and flow, recorded as comments (signoff-core.js).
   ctx.signoff = createSignoff(ctx);
   ctx.comments.load();
@@ -977,6 +987,8 @@ function listen() {
   es.addEventListener('tokenedits', () => ctx.view?.onTokenEdits?.());
   es.addEventListener('shots', () => ctx.view?.onShots?.());
   es.addEventListener('comments', () => ctx.comments.reload());
+  es.addEventListener('chat', (e) => ctx.chat?.onEvent(JSON.parse(e.data)));
+  es.addEventListener('open', () => ctx.chat?.reload()); // what was said while the connection was down
   es.addEventListener('edits', (e) => { try { ctx.design?.onServer(JSON.parse(e.data)); } catch {} });
   es.addEventListener('publish', () => ctx.share?.onPublish?.());
   es.addEventListener('roster', (e) => { ctx.mp?.onRoster(JSON.parse(e.data)); onPresence(); });

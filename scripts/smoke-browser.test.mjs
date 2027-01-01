@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CLI, EXAMPLE, startHost, tmpProject } from './smoke-helpers.mjs';
+import { CLI, EXAMPLE, addOp, startHost, tmpProject } from './smoke-helpers.mjs';
 
 let server, base;
 before(async () => {
@@ -138,5 +138,98 @@ test('after an import the Canvas offers Find screens once', async (t) => {
     assert.match(first, /eval: "offered"/, first);
     assert.equal(fs.existsSync(marker), false);
     assert.match(visit(), /eval: "nothing"/);
+  } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('a comment thread moves between its pin and the sidebar with the reply being typed', async (t) => {
+  const { tmp, dir } = tmpProject();
+  fs.writeFileSync(path.join(dir, 'comments.json'), JSON.stringify({ comments: [addOp('c1').comment, addOp('c2').comment] }));
+  const { srv, url } = await startHost(dir);
+  const exercise = async () => {
+    localStorage.setItem('flowstage:author', 'Pat');
+    const until = async (what, fn) => {
+      for (let i = 0; i < 80; i++) { const x = fn(); if (x) return x; await new Promise((r) => setTimeout(r, 100)); }
+      throw new Error('never: ' + what);
+    };
+    const key = (k, shiftKey = false) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, shiftKey }));
+    const $ = (s) => document.querySelector(s);
+    const type = (el, text) => { el.value = text; el.dispatchEvent(new Event('input')); };
+    try {
+      key('c');
+      (await until('the list', () => [...document.querySelectorAll('#comments .cm-item')].find((x) => x.textContent.includes('hi c1')))).click();
+      type(await until('floating', () => $('.cm-pop.thread textarea')), 'half typed');
+      $('[data-fs="thread-dock"]').click();
+      const box = await until('in the sidebar', () => $('#comments.open .cm-side textarea'));
+      if ($('.cm-pop') || box.value !== 'half typed') return 'lost on the way to the sidebar';
+      box.blur();
+      key('C', true);
+      await until('only its pin while pins are hidden', () => [...document.querySelectorAll('.cm-pin')].map((p) => p.dataset.id).join() === 'c1');
+      key('C', true);
+      location.hash = '#/prototype?screen=menu';
+      await until('the other view', () => document.documentElement.dataset.view === 'prototype');
+      if (!box.isConnected || box.value !== 'half typed') return 'lost when the view changed';
+      $('[data-fs="thread-float"]').click(); // its pin is on the Canvas: back there, floating
+      const back = await until('floating again', () => $('.cm-pop.thread textarea'));
+      if (document.documentElement.dataset.view !== 'canvas' || back.value !== 'half typed' || $('.cm-side')) return 'lost on the way back';
+      back.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      await until('the reply', () => document.querySelectorAll('.cm-pop.thread .cm-msg').length === 2);
+      return $('.cm-pop.thread textarea').value === '' ? 'ok' : 'reply box not emptied';
+    } catch (e) { return e.message; }
+  };
+  try {
+    const r = spawnSync(process.execPath, [CLI, 'shot', url + '/#/canvas', '--wait', '1000', '--eval', '(' + exercise + ')()',
+      '--out', path.join(tmp, 'shot.png')], { encoding: 'utf8', timeout: 60000 });
+    if (/No Chrome found/.test(r.stdout + r.stderr)) return t.skip('needs Chrome');
+    assert.match(r.stdout + r.stderr, /eval: "ok"/, r.stdout + r.stderr);
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'comments.json'), 'utf8')).comments[0];
+    assert.deepEqual(saved.replies.map((x) => x.text), ['half typed']);
+  } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test('a task thread shows the question, the review and the acceptance; a comment sent to the agent moves to its panel', async (t) => {
+  const { tmp, dir } = tmpProject();
+  const task = { task: { to: 'agent', status: 'open' } };
+  fs.writeFileSync(path.join(dir, 'comments.json'), JSON.stringify({ comments: [addOp('c1', task).comment, addOp('c2').comment] }));
+  const { srv, url } = await startHost(dir);
+  const cli = (...a) => spawnSync(process.execPath, [CLI, 'task', ...a, '--dir', dir, '--as', 'Claude', '--port', new URL(url).port], { encoding: 'utf8' });
+  assert.equal(cli('ask', '#1', 'Which orange?').status, 0);
+  const exercise = async () => {
+    localStorage.setItem('flowstage:author', 'Pat');
+    const until = async (what, fn) => {
+      for (let i = 0; i < 80; i++) { const x = fn(); if (x) return x; await new Promise((r) => setTimeout(r, 100)); }
+      throw new Error('never: ' + what);
+    };
+    const $ = (s) => document.querySelector(s);
+    const ops = (list) => fetch('__fs/comments', { method: 'POST', body: JSON.stringify({ ops: list }) });
+    try {
+      (await until('the pin', () => $('.cm-pin[data-id="c1"]'))).click();
+      await until('the question', () => $('.cm-pop.thread .cm-msg.asking')?.textContent.includes('Which orange?'));
+      const box = $('.cm-pop.thread textarea');
+      box.value = 'The dark one'; box.dispatchEvent(new Event('input'));
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      await until('the question answered', () => !$('.cm-msg.asking') && $('.cm-msg.says-question') && $('.cm-event'));
+      const at = new Date().toISOString();
+      await ops([{ op: 'reply', parent: 'c1', reply: { id: 'd1', text: 'Dark orange now.', author: 'Claude', kind: 'agent', says: 'done', created: at } }, { op: 'task', id: 'c1', status: 'done', by: 'Claude', at }]);
+      (await until('the review', () => $('.cm-pop.thread [data-fs="thread-good"]'))).click();
+      await until('accepted, still open', () => $('.cm-pop.thread .cm-event.ok'));
+      await until('its pin stays while it is open', () => $('.cm-pin[data-id="c1"]'));
+      $('.cm-pop.thread [title="Close (Esc)"]').click();
+      await until('its pin gone once closed', () => !$('.cm-pin[data-id="c1"]'));
+      $('.cm-pin[data-id="c2"]').click();
+      (await until('the comment', () => $('.cm-pop [data-fs="thread-dock"]'))).click();
+      (await until('it in Comments', () => $('#comments.open .cm-side .cm-send'))).click();
+      await until('it in the Agent panel', () => $('#agent.open .cm-side') && !$('#comments.open'));
+      return 'ok';
+    } catch (e) { return e.message; }
+  };
+  try {
+    const r = spawnSync(process.execPath, [CLI, 'shot', url + '/#/canvas?focus=cart', '--wait', '1000', '--eval', '(' + exercise + ')()',
+      '--out', path.join(tmp, 'shot.png')], { encoding: 'utf8', timeout: 60000 });
+    if (/No Chrome found/.test(r.stdout + r.stderr)) return t.skip('needs Chrome');
+    assert.match(r.stdout + r.stderr, /eval: "ok"/, r.stdout + r.stderr);
+    const [c1, c2] = JSON.parse(fs.readFileSync(path.join(dir, 'comments.json'), 'utf8')).comments;
+    assert.deepEqual(c1.replies.map((x) => x.says || null), ['question', null, 'done']);
+    assert.equal(c1.resolved, true);
+    assert.equal(c2.task.status, 'open');
   } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });

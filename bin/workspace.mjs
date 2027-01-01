@@ -32,6 +32,7 @@ import { docsPayload, saveGuide } from './docs.mjs';
 import { attachFigma, figmaFileKey } from '../host/figma-core.js';
 import { createFigma, figmaCmd } from './figma.mjs';
 import { createMcp } from './mcp.mjs';
+import { createChat } from './chat.mjs';
 import { homeDir, idFor } from './projects.mjs';
 import { generateElement } from './generate-element.mjs';
 import { saveNewFiles } from './generated-files.mjs';
@@ -69,7 +70,7 @@ import { boardAssetFile, saveAsset, SVG_CSP } from './assets.mjs';
 import { checkPresent, parseBackground } from '../host/present-background-core.js';
 
 import { checkManifest } from './manifest.mjs';
-import { c, MANIFEST, COMMENTS, screenIds, readManifest, readComments, writeComments, tweakDefaults } from './cli-common.mjs';
+import { c, MANIFEST, COMMENTS, screenIds, readManifest, readComments, writeComments, tweakDefaults, runningPort } from './cli-common.mjs';
 import { sendOps } from './agent-commands.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -236,6 +237,11 @@ async function dev(args) {
   const broadcast = (event, data = {}) => {
     for (const res of clients) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
+  // The Agent chat is between this computer and its agent: guests on the network never receive it.
+  const chat = createChat({ dir, log: (message) => console.log(c.dim('  ' + message)),
+    trusted: async () => projectAt(await readList(), await fsp.realpath(dir))?.trusted !== false,
+    emit: (data) => { for (const res of clients) if (res.ownComputer) res.write(`event: chat\ndata: ${JSON.stringify(data)}\n\n`); } });
+  process.on('exit', chat.close);
 
   // Manifest edits reload the host; static app edits reload the frames.
   const watchError = (error) => console.log(c.yellow(`  File watcher stopped: ${error.code || error.message}`));
@@ -296,7 +302,7 @@ async function dev(args) {
   if (watchDir && !captureCache) {
     try {
       fs.watch(watchDir, { recursive: true }, (ev, name) => {
-        if (name && insideDir(path.resolve(watchDir, name), path.join(dir, BOARD_ASSETS))) return;
+        if (name && (insideDir(path.resolve(watchDir, name), path.join(dir, BOARD_ASSETS)) || insideDir(path.resolve(watchDir, name), path.join(dir, '.flowstage')))) return;
         if (name && path.dirname(path.resolve(watchDir, name)) === dir) {
           const leaf = path.basename(name);
           if (leaf === BOARD_FILE || (leaf.startsWith('.' + BOARD_FILE + '.') && leaf.endsWith('.tmp'))) return;
@@ -497,6 +503,15 @@ async function dev(args) {
       }
       if (p === '/__fs/session') {
         return json(200, { local, boardEditor, hosting, name: local ? (me ?? (me = gitName(dir) || '')) : null, dir: local ? dir : undefined });
+      }
+      if (p === '/__fs/chat') {
+        if (!isLocalWorkspaceRequest(req, local)) return json(403, { error: 'The agent chat works on this computer only.' });
+        if (req.method === 'GET') return json(200, chat.state());
+        if (req.method !== 'POST') return json(405, { error: 'Use GET or POST.' });
+        let body;
+        try { body = JSON.parse(await readBody(req, 128 * 1024)); } catch { return json(400, { error: 'That message could not be read.' }); }
+        const result = await chat.act(body && typeof body === 'object' ? body : {});
+        return json(result.status, result.body);
       }
       if (p === '/__fs/presence' && req.method === 'GET') {
         return json(200, [...peers.values()]);
@@ -1248,6 +1263,7 @@ async function dev(args) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
         res.write('retry: 1000\n\n');
         res.write(`event: roster\ndata: ${JSON.stringify([...peers.values()])}\n\n`);
+        res.ownComputer = isLocalWorkspaceRequest(req, local);
         clients.add(res);
         req.on('close', () => clients.delete(res));
         return;
@@ -1927,7 +1943,7 @@ async function shot(args) {
   const chrome = findChrome();
   if (!chrome) { console.error(`No ${BROWSER_NAMES} found; install one, set CHROME_PATH, or run flowstage setup-browser.`); process.exit(1); }
   let target = args._[1] || '#/canvas';
-  if (target.startsWith('#') || target.startsWith('/')) target = `http://localhost:${args.port || 4400}/${target.replace(/^\//, '')}`;
+  if (target.startsWith('#') || target.startsWith('/')) target = `http://localhost:${args.port || runningPort(process.cwd()) || 4400}/${target.replace(/^\//, '')}`;
   const out = path.resolve(args.out || 'flowstage-shot.png');
   const [w, h] = String(args.size || '1600x1000').split('x').map(Number);
   const wait = Number(args.wait || 5000);

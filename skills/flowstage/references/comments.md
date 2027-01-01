@@ -22,6 +22,7 @@ When the user says **"go through my comments"** (or anything like it: "make the 
 2. For each, in order: `flowstage task start #n` (people watching see your cursor on it), find the code from `source.file`, the `data-fs` name or the selector, make the change, then `flowstage shot '<hash from tasks>'` and look at it.
 3. `flowstage task done #n "what changed, in one sentence, and where"`. The person accepts it (**Looks good**) or replies to send it back. Never resolve a task yourself.
 4. "This" is the element in `context`; scope the change to it (a class or `data-fs` rule), not the whole design system, unless they say "all buttons". Theme colors go through the app's tokens where it has them.
+   The person reads `task ask` and `task done` as chat messages (a highlighted question; a "Does this look right?" card), so write them to the person, short and plain.
 5. Unclear or a big call (which orange? every button or this one?): `flowstage task ask #n "question"` and move to the next one; don't guess on design decisions.
 
 ## Design tasks (from Design mode)
@@ -48,6 +49,10 @@ Work it like any task (`task start` → code → `shot` → `task done`), and:
 ## Tweak requests
 
 **+ Add tweak**, **Suggest** (Tweaks panel) and **Make this a tweak** (Design mode) send tasks with `context.kind: "tweak"`. Work them like any task; the steps for adding, wiring and checking a tweak are in `authoring.md` (Tweak requests). A `suggest` task is answered with a list in `task done`, not with code.
+
+## Chat in the host
+
+People can also write to Claude Code or Codex in the host: **Ask agent** (`A`), where their tasks are cards in the same chat. Flowstage runs that agent itself, in the project's folder, and while Chat is on **Send to agent** starts it when nobody is listening. If you were started that way (your first message says so), new messages reach you on their own: don't run `flowstage wait`, `watch` or `dev`.
 
 ## Listening ("listen for my comments")
 

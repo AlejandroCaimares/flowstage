@@ -2,7 +2,7 @@
 //
 // A store is { comments: [Comment] }, saved as comments.json next to flowstage.json.
 // Comment = { id, anchor, text, author, created, theme, device, resolved, resolvedBy, resolvedAt, replies: [Reply] }
-// Reply   = { id, text, author, created }
+// Reply   = { id, text, author, created, kind?: 'agent', says?: 'question' | 'done' } (says: the agent asked, or finished, with it)
 // A comment for the agent (a task) also has:
 //   task    = { to: 'agent' | a name, status: 'open' | 'working' | 'question' | 'done', by?, at? }
 //   context = what was under the pin when it was left, from the app's bridge: { target, within, tag, selector, text,
@@ -39,6 +39,7 @@ export function applyOp(store, op) {
       const c = find(op.parent);
       const r = op.reply;
       if (!c || !r || !r.id || typeof r.text !== 'string') return false;
+      c.replies ||= []; // comments.json can be written by hand
       if (c.replies.some((x) => x.id === r.id)) return false;
       c.replies.push(r);
       return true;
@@ -112,6 +113,9 @@ export const TASK_STATUS = ['open', 'working', 'question', 'done'];
 export const TASK_LABEL = { open: 'To do', working: 'Working', question: 'Question', done: 'Done · review' };
 /** Sent to the agent and not picked up yet. */
 export const isSent = (c) => !!(c && c.task && !c.resolved && c.task.status === 'open' && c.task.sent);
+
+/** When a thread was last written in: its newest reply, or the comment itself. */
+export const lastActivity = (c) => [c.created, ...(c.replies || []).map((r) => r.created)].reduce((at, x) => Math.max(at, Date.parse(x) || 0), 0);
 
 /** "@claude make this orange" → { to: 'claude', text: 'make this orange' }; "@agent …" → to: 'agent'. Names: the agents to recognise. */
 export function mentionOf(text, names = []) {

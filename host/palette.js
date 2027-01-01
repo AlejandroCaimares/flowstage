@@ -187,6 +187,7 @@ export function createPalette(ctx, tools) {
       const item = {
         label: 'Ask the agent: ' + query, icon: ctx.comments.agentIcon, transient: true,
         run: () => {
+          if (ctx.chat?.available()) { tools.setTool('agent'); ctx.chat.ask(query); return; }
           const { anchor } = whereNow(ctx);
           tools.setTool('agent');
           ctx.comments.composeForAgent(query, anchor);
