@@ -3,7 +3,7 @@ import { h } from './util.js';
 import { AGENT_LOGOS } from './agent-logos.js';
 
 const ALL = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2.4"/><path d="M9.8 3v10"/></svg>';
-const CALL = { question: 'Answer', done: 'Review', stuck: 'Stuck', waiting: 'Waiting', stopped: 'Stopped' };
+const CALL = { choose: 'Pick one', question: 'Answer', done: 'Review', stuck: 'Stuck', waiting: 'Waiting', stopped: 'Stopped' };
 const SHOWN = 4;
 
 export function createTray(ctx, { open, all }) {

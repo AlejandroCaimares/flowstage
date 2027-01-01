@@ -41,9 +41,9 @@ async function commitId(cwd, ref) {
   catch { throw new Error(`Unknown git commit or ref "${ref}".`); }
 }
 
-function startServer(dir, cache, signal) {
+function startServer(dir, cache, signal, app) {
   const env = { ...process.env, FLOWSTAGE_NO_REGISTRY: '1', FLOWSTAGE_NO_WELCOME: '1', FLOWSTAGE_ISOLATED: '1', FLOWSTAGE_SHOT_CACHE: cache };
-  const child = spawn(process.execPath, [CLI, 'dev', dir, '--port', '0', '--no-app', '--no-cover', '--no-open'],
+  const child = spawn(process.execPath, [CLI, 'dev', dir, '--port', '0', ...(app ? [] : ['--no-app']), '--no-cover', '--no-open'],
     { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const exit = new Promise((resolve) => {
     child.once('error', resolve);
@@ -76,9 +76,10 @@ function startServer(dir, cache, signal) {
   return { ready, stop };
 }
 
-async function takePicture(dir, cache, screen, settings, signal) {
+/** One screen of the project in dir, from a server of its own. app: start the project's app too. */
+export async function takePicture(dir, cache, screen, settings, signal, { app = false } = {}) {
   signal.throwIfAborted();
-  const server = startServer(dir, cache, signal);
+  const server = startServer(dir, cache, signal, app);
   try {
     const base = await server.ready;
     const query = new URLSearchParams({ screen, device: settings.device, theme: settings.theme, tweaks: JSON.stringify(settings.tweaks) });

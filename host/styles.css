@@ -816,7 +816,7 @@ html.following::after { content: ""; position: fixed; inset: 0; border: 3px soli
 .cm-pin.task { background: #2563eb; width: auto; min-width: 28px; padding: 0 7px 0 6px; gap: 3px; }
 .cm-pin.task i { display: flex; }
 .cm-pin.task.st-working { animation: cm-working 1.4s ease-in-out infinite; }
-:is(.cm-pin.task.st-question, .cm-pin.task.st-stuck) { background: #d97706; }
+:is(.cm-pin.task.st-choose, .cm-pin.task.st-question, .cm-pin.task.st-stuck) { background: #d97706; }
 .cm-pin.task.st-done { background: #13835a; }
 .cm-pin.task.resolved { background: #8b8b96; }
 @keyframes cm-working { 50% { box-shadow: 0 0 0 6px rgba(37, 99, 235,.25), 0 2px 8px rgba(0,0,0,.28); } }
@@ -3170,7 +3170,7 @@ html[data-app-theme="dark"] { --ask: #f5b95c; --good: #5fd3a0; }
 :is(.task-row, .cm-pop-head) > .cm-face { position: relative; width: 28px; height: 28px; background: none; }
 :is(.task-row, .cm-pop-head) > .cm-face svg { width: 15px; height: 15px; }
 .cm-face[class*=" st-"]::before { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line2); }
-:is(.cm-face.st-question, .cm-face.st-stuck)::before { box-shadow: inset 0 0 0 2px var(--ask-ring); }
+:is(.cm-face.st-choose, .cm-face.st-question, .cm-face.st-stuck)::before { box-shadow: inset 0 0 0 2px var(--ask-ring); }
 .cm-face.st-done::before { box-shadow: inset 0 0 0 2px var(--good-ring); }
 .cm-face.st-working::before { box-shadow: none; background: conic-gradient(#0000 40%, var(--text)); -webkit-mask: radial-gradient(closest-side, #0000 calc(100% - 2px), #000 calc(100% - 1.5px)); mask: radial-gradient(closest-side, #0000 calc(100% - 2px), #000 calc(100% - 1.5px)); animation: ch-spin 1.3s linear infinite; }
 @keyframes ch-spin { to { transform: rotate(360deg); } }
@@ -3180,7 +3180,7 @@ html[data-app-theme="dark"] { --ask: #f5b95c; --good: #5fd3a0; }
 .task-row.on { background: var(--bg2); opacity: 1; }
 .cm-item:focus-visible { outline: 2px solid var(--accent); }
 .cm-call { flex: none; font-size: 12px; font-weight: 600; }
-:is(.st-question, .st-stuck) > .cm-call { color: var(--ask); }
+:is(.st-choose, .st-question, .st-stuck) > .cm-call { color: var(--ask); }
 .st-done > .cm-call { color: var(--good); }
 .ch-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 0 16px 8px; font-size: 12px; }
 .ch-bar[hidden] { display: none; }
@@ -3278,7 +3278,7 @@ html[data-app-theme="dark"] #agent-tray { background: none; }
 .tray-pill .cm-face svg { width: 14px; height: 14px; }
 .tray-text { max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
 .tray-pill b { font-size: 12px; font-weight: 600; color: var(--sub); }
-.tray-pill:is(.st-question, .st-stuck) b { color: var(--ask); }
+.tray-pill:is(.st-choose, .st-question, .st-stuck) b { color: var(--ask); }
 .tray-pill.st-done b { color: var(--good); }
 .tray-pill:is(.st-waiting, .st-stopped) .tray-text { color: var(--sub); }
 :is(.cm-face.st-waiting, .cm-face.st-stopped) svg { opacity: .5; }
@@ -3289,7 +3289,7 @@ html.has-tray:not(.asking, .present):not(:has(#agent.open)) .stage:not(.flow-sta
 html[data-view="canvas"] #agent-tray { left: 200px; right: max(200px, calc(var(--dock-w) + 12px)); }
 html.has-tray:not(.asking, .present):not(:has(#agent.open)) .flow-stage { --bar-y: 128px; }
 .cm-ring { position: absolute; inset: 0; z-index: 0; pointer-events: none; box-shadow: inset 0 0 0 calc(3px * var(--pin-k, 1)) var(--ring); }
-.cm-ring[data-state="question"], .cm-ring[data-state="stuck"] { --ring: #e0901f; }
+.cm-ring[data-state="choose"], .cm-ring[data-state="question"], .cm-ring[data-state="stuck"] { --ring: #e0901f; }
 .cm-ring[data-state="done"] { --ring: #1f9d6b; }
 @property --ring-at { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
 .cm-ring[data-state="working"] { box-shadow: none; padding: calc(3px * var(--pin-k, 1)); background: conic-gradient(from var(--ring-at), #2563eb26 0 45%, #2563eb 95%, #2563eb26); -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); animation: ring-turn 2.4s linear infinite; }
@@ -3305,3 +3305,27 @@ html.has-tray:not(.asking, .present):not(:has(#agent.open)) .flow-stage { --bar-
 @media (max-width: 1040px) { #agent-tray, html[data-view="canvas"] #agent-tray { bottom: 138px; left: calc(var(--dock-l) + 12px); right: calc(var(--dock-w) + 12px); }
   html.has-tray:not(.asking, .present):not(:has(#agent.open)) :is(.caption, #toasts) { bottom: 186px !important; } .tray-text { max-width: 110px; } }
 @media (prefers-reduced-motion: reduce) { .tray-pill.in, .cm-ring { animation: none !important; } }
+
+/* ---------- two versions of one change ---------- */
+.ch-logo:has(svg + svg), .cm-face.duo { display: inline-flex; align-items: center; justify-content: center; }
+:is(.ch-logo, .cm-face.duo) svg + svg { margin-left: -2px; }
+:is(.task-row, .cm-pop-head, .tray-pill) > .cm-face.duo svg { width: 10px; height: 10px; }
+.ch-who .ch-logo:has(svg + svg) svg { width: 12px; height: 12px; }
+.ch-who .ch-logo:has(svg + svg) { width: 18px; }
+.ch-menu label[hidden] { display: none; }
+.vs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; flex: none; }
+.vs-one { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.vs-look { display: block; padding: 0; border: 0; border-radius: 13px; overflow: hidden; background: var(--bg2); box-shadow: 0 0 0 1px var(--line2); cursor: zoom-in; }
+.vs-look:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vs-look img { display: block; width: 100%; max-height: 200px; object-fit: cover; object-position: 50% 0; }
+.vs-name { display: flex; align-items: center; gap: 6px; min-height: 28px; }
+.vs-name .btn { margin-left: auto; }
+.vs-one p { margin: 0; color: var(--sub); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.vs-now { display: grid; gap: 7px; }
+.vs-line { display: flex; align-items: center; gap: 8px; margin: 0; min-width: 0; color: var(--sub); font-size: 12px; }
+.vs-line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cm-hand { color: var(--sub); }
+.cm-review .row, .cm-hold .row { flex-wrap: wrap; }
+#toolbar svg[viewBox="0 0 24 24"]:is(:has(+ svg), svg + svg) { width: 12px; height: 12px; }
+.ch-menu:has(label[hidden]) .ch-who { border: 0; margin: 0; padding: 0; }
+.ba-big:has(figure:nth-child(3)) img { max-width: 29vw; }

@@ -3,10 +3,10 @@
 // comments it was exported with and keeps the viewer's own in the browser, to download and send back.
 import { ago, h } from './util.js';
 import { partName, applyOps, emptyStore, hashOf, isSent, lastActivity, mentionOf, newId, opsFile, placeOf, readStore, scopeKey } from './comments-core.js';
-import { activeTasks, lastStep, taskState } from './chat-core.js';
+import { BOTH, activeTasks, lastStep, taskState } from './chat-core.js';
 import { isSignoff } from './signoff-core.js';
 import { AGENT_LOGOS } from './agent-logos.js';
-import { beforeAfter } from './before-after.js';
+import { beforeAfter, versions } from './before-after.js';
 
 const SPARK = '<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5l1.5 4.1 4.1 1.5-4.1 1.5L8 12.7 6.5 8.6 2.4 7.1l4.1-1.5zM12.8 10.6l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>';
 const EYE = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>';
@@ -247,7 +247,7 @@ export function createComments(ctx) {
   function paintRing(L) {
     const jobs = ctx.static ? null : ctx.chat?.job;
     const top = pinsHidden || ctx.static ? null : activeTasks(store.comments.filter((c) => c.task && !c.resolved && !scopeKey(c.anchor) && L.opts.match(c)), jobs ? store.comments.map((c) => c.task && jobs(c.id)).filter(Boolean) : [])
-      .find((x) => ['question', 'stuck', 'done', 'working'].includes(x.state));
+      .find((x) => ['choose', 'question', 'stuck', 'done', 'working'].includes(x.state));
     if ((L.ring?.dataset.state || '') === (top?.state || '')) return;
     L.ring?.remove();
     L.ring = top ? h('div', { class: 'cm-ring', 'data-state': top.state, style: `border-radius:${L.opts.radius || '0'}` }) : null;
@@ -393,7 +393,7 @@ export function createComments(ctx) {
         if (!ok) return;
         const behind = n === 1 && ctx.chat.job(asked || store.comments.filter(isSent).at(-1)?.id)?.behind;
         if (asked && !behind) return; // it just appeared in the row of agents
-        ctx.toast(behind ? `${what}. It starts when ${blockerName(behind)} is done.` : `${what}. ${ctx.chat.agentName()} is on it.`);
+        ctx.toast(behind ? `${what}. It starts when ${blockerName(behind)} is done.` : ctx.chat.both() ? `${what}. ${ctx.chat.agentName()} each make a version.` : `${what}. ${ctx.chat.agentName()} is on it.`);
       });
     }
     else if (here.length) ctx.toast(`${what}. ${here[0]} picks it up when it's free.`, 'info', 5000);
@@ -511,8 +511,8 @@ export function createComments(ctx) {
 
   /** Who wrote it: the agent's mark, or a person's initial. */
   function faceOf(x) {
-    const mark = x.kind === 'agent' && (/codex|gpt|openai/i.test(x.author) ? 'codex' : /claude/i.test(x.author) ? 'claude' : 'other');
-    return h('i', { class: 'cm-face' + (x.state ? ' st-' + x.state : ''), 'aria-hidden': 'true', html: mark ? AGENT_LOGOS[mark] || SPARK : null }, mark ? null : (x.author || 'S').trim().charAt(0).toUpperCase());
+    const mark = x.kind === 'agent' && (x.author === 'both' || x.author === BOTH ? 'both' : /codex|gpt|openai/i.test(x.author) ? 'codex' : /claude/i.test(x.author) ? 'claude' : 'other');
+    return h('i', { class: 'cm-face' + (mark === 'both' ? ' duo' : '') + (x.state ? ' st-' + x.state : ''), 'aria-hidden': 'true', html: mark ? AGENT_LOGOS[mark] || SPARK : null }, mark ? null : (x.author || 'S').trim().charAt(0).toUpperCase());
   }
   /** A task's mark: who has it, in a ring that says how it stands. */
   const taskFace = (c) => faceOf({ kind: 'agent', author: ctx.chat?.job(c.id)?.agent || c.task.by || (c.task.to !== 'agent' ? c.task.to : ctx.chat?.ready() ? ctx.chat.agentName() : ''), state: stateOf(c) });
@@ -522,7 +522,7 @@ export function createComments(ctx) {
   /** A thread: floating beside its pin, or (docked) in the sidebar. The same conversation in both. */
   function threadEl(c, docked) {
     const status = c.task && !c.resolved ? c.task.status : null, who = c.task?.by || 'the agent';
-    const reply = h('textarea', { class: 'cm-text', rows: 1, 'aria-label': 'Reply', placeholder: status === 'question' ? `Answer ${who}…` : status === 'done' ? 'Not quite? Say what to change…' : 'Reply…' });
+    const reply = h('textarea', { class: 'cm-text', rows: 1, 'aria-label': 'Reply', placeholder: stateOf(c) === 'choose' ? 'Or say what both should change…' : status === 'question' ? `Answer ${who}…` : status === 'done' ? 'Not quite? Say what to change…' : 'Reply…' });
     const grow = () => { if (!reply.isConnected) return; reply.style.height = 'auto'; reply.style.height = Math.min(reply.scrollHeight, 140) + 'px'; if (!docked) placePop(); };
     const name = nameField();
     const send1 = h('button', { class: 'btn icon primary cm-reply', disabled: true, html: SEND, title: 'Reply (Enter)', 'aria-label': 'Reply' });
@@ -534,7 +534,8 @@ export function createComments(ctx) {
       const ops = [{ op: 'reply', parent: c.id, reply: { id: newId('r'), text: t, author: author() || 'Someone', created: new Date().toISOString() } }];
       // Answering the agent's question, or saying "not quite": the task goes back on its list.
       if (c.task && c.resolved) ops.push({ op: 'resolve', id: c.id, resolved: false, by: author() || null, at: new Date().toISOString() });
-      const back = c.task && c.task.status !== 'open' && c.task.status !== 'working', again = ['stuck', 'stopped'].includes(stateOf(c));
+      const back = c.task && c.task.status !== 'open' && c.task.status !== 'working', again = ['stuck', 'stopped'].includes(stateOf(c)), to = handTo;
+      handTo = null;
       if (back) ops.push(sendOp(c)); // an answer, or "not quite": straight back to the agent
       // Empty the box first: the thread is drawn again with the reply in it, keeping only what is still being typed.
       reply.value = ''; drafts.delete(c.id);
@@ -543,9 +544,13 @@ export function createComments(ctx) {
         drafts.set(c.id, t);
         const box = (pop?.id === c.id ? pop : side?.id === c.id ? side : null)?.el?.querySelector('textarea.cm-text');
         if (box && !box.value) { box.value = t; box.dispatchEvent(new Event('input')); box.focus(); }
-      } else if (back) sentToast(1, 'Sent back', on);
+      } else if (to) ctx.chat.handOver(c.id, to);
+      else if (back) sentToast(1, 'Sent back', on);
       else if (again) ctx.chat.runTasks([c.id]);
     };
+    let handTo = null;
+    /** The other agent takes the task, with what is typed in the box. */
+    const hand = (to) => { if (reply.value.trim()) { handTo = to; submit(); } else ctx.chat.handOver(c.id, to); };
     reply.value = drafts.get(c.id) || '';
     send1.disabled = !reply.value.trim();
     reply.addEventListener('input', () => { send1.disabled = !reply.value.trim(); if (reply.value) drafts.set(c.id, reply.value); else drafts.delete(c.id); grow(); });
@@ -557,7 +562,7 @@ export function createComments(ctx) {
     const all = [c, ...(c.replies || [])];
     const mine = (x) => x.kind !== 'agent' && (x.author || 'Someone') === (author() || 'Someone');
     const says = (x) => x.says || (x.kind === 'agent' && x !== c && ['question', 'done'].includes(c.task?.status) && x.created === c.task.at ? c.task.status : null);
-    const asking = status === 'question' ? all.findLast((x) => says(x) === 'question') || all.findLast((x) => x.kind === 'agent') : null;
+    const asking = status === 'question' ? all.findLast((x) => says(x) === 'question') || all.findLast((x) => x.kind === 'agent') : null, choosing = stateOf(c) === 'choose';
     const msg = (x, i) => {
       const parent = i ? c : null, me = mine(x), said = says(x), before = all[i - 1];
       const joined = before && mine(before) === me && before.author === x.author && Date.parse(x.created) - Date.parse(before.created) < 5 * 60000;
@@ -565,12 +570,16 @@ export function createComments(ctx) {
         onclick: () => { closePop(); send([parent ? { op: 'delete', id: x.id, parent: c.id, by: x.author } : { op: 'delete', id: c.id, by: x.author }]); } }) : null;
       return h('div', { class: 'cm-msg' + (me ? ' mine' : '') + (joined ? ' joined' : '') + (said ? ' says-' + said : '') + (x.kind === 'agent' ? ' from-agent' : '') + (x === asking ? ' asking' : '') },
         joined || (c.task && (me || x.kind === 'agent')) ? null : h('div', { class: 'cm-msg-head' }, me ? null : faceOf(x), me ? null : h('b', null, x.author || 'Someone'), h('span', { class: 'muted' }, ago(x.created))),
-        h('div', { class: 'cm-line' }, h('div', { class: 'cm-bubble' }, said ? h('b', { class: 'cm-says' }, said === 'done' ? 'Done' : x === asking ? 'Needs your answer' : 'Asked') : null, h('p', null, x.text)), del));
+        h('div', { class: 'cm-line' }, h('div', { class: 'cm-bubble' }, said ? h('b', { class: 'cm-says' }, said === 'done' ? 'Done' : x === asking ? choosing ? 'Pick one' : 'Needs your answer' : x.author === BOTH ? 'Two versions' : 'Asked') : null, h('p', null, x.text)), del));
     };
     const now = () => new Date().toISOString();
     const accept = c.task && c.task.status === 'done' && !c.resolved;
     /** The end of the conversation: where the task stands, and what you can do about it. */
     const where = (accept) => {
+      const job = ctx.static ? null : ctx.chat?.job(c.id);
+      const act = (label, fs, onclick) => h('button', { class: 'btn small', 'data-fs': fs, onclick }, label);
+      const other = job && ctx.chat.otherAgent(job.agent);
+      const handBtn = () => (other ? h('button', { class: 'btn small ghost cm-hand', 'data-fs': 'task-hand', title: `${ctx.chat.agentName(other)} goes on from here`, onclick: () => hand(other) }, `Hand over to ${ctx.chat.agentName(other)}`) : null);
       if (c.resolved) {
         const by = c.resolvedBy && c.resolvedBy === author() ? 'You' : c.resolvedBy || 'Someone';
         return h('p', { class: 'cm-event ok' }, `✓ ${by} ${c.task?.status === 'done' ? 'said it looks good' : 'resolved this'}${c.resolvedAt ? ' · ' + ago(c.resolvedAt) : ''}`);
@@ -579,10 +588,14 @@ export function createComments(ctx) {
         const coded = ['design', 'edits'].includes(c.context?.kind);
         return h('div', { class: 'cm-review' }, coded ? h('span', null, 'It’s in your code now, and the preview is off.') : null,
           h('div', { class: 'row' }, h('button', { class: 'btn primary', 'data-fs': 'thread-good', onclick: () => send([{ op: 'resolve', id: c.id, resolved: true, by: author() || null, at: now() }]) }, 'Looks good'),
-            h('button', { class: 'btn', 'data-fs': 'thread-not-quite', onclick: () => typeIn(el) }, 'Not quite')));
+            h('button', { class: 'btn', 'data-fs': 'thread-not-quite', onclick: () => typeIn(el) }, 'Not quite'), handBtn()));
       }
-      const job = ctx.static ? null : ctx.chat?.job(c.id), st = stateOf(c);
-      const act = (label, fs, onclick) => h('button', { class: 'btn small', 'data-fs': fs, onclick }, label);
+      const st = stateOf(c);
+      if (st === 'choose') return versions(c.id, job.versions, { pick: (agent) => ctx.chat.pick(c.id, agent), onShow: () => { if (!docked) placePop(); } });
+      if (job?.versions && st === 'working') {
+        return h('div', { class: 'cm-job' }, h('div', { class: 'vs-now' }, ...job.versions.map((v) => h('p', { class: 'vs-line' }, h('i', { class: 'ch-logo', html: AGENT_LOGOS[v.agent] }),
+          v.status === 'done' ? h('span', null, 'Ready') : v.status === 'error' ? h('span', null, 'Could not finish') : h('span', { class: 'vs-step' }, (v.parts || []).findLast((p) => p.type === 'step')?.label || 'Getting started…')))), act('Stop', 'task-stop', () => ctx.chat.stopTask(c.id)));
+      }
       if (job && st === 'working') {
         const steps = (job.parts || []).filter((p) => p.type === 'step').map((p) => p.label);
         return h('div', { class: 'cm-job' }, steps.length ? ctx.chat.steps(steps, true) : h('p', { class: 'ch-working', role: 'status' }, h('span', null, 'Getting started…')), act('Stop', 'task-stop', () => ctx.chat.stopTask(c.id)));
@@ -593,7 +606,7 @@ export function createComments(ctx) {
           h('div', { class: 'row' }, first ? act('See what it’s doing', 'task-blocker', () => goTo(first)) : null, act('Don’t start', 'task-stop', () => ctx.chat.stopTask(c.id))));
       }
       if (st === 'stuck' || st === 'stopped') return h('div', { class: 'cm-hold' + (st === 'stuck' ? ' warn' : '') }, h('b', null, st === 'stuck' ? `${ctx.chat.agentName(job.agent)} got stuck` : 'Stopped'),
-        h('span', null, st === 'stuck' ? job.error : 'What it had changed is kept.'), h('div', { class: 'row' }, act(st === 'stuck' ? 'Try again' : 'Go on', 'task-again', () => ctx.chat.runTasks([c.id]))));
+        h('span', null, st === 'stuck' ? job.error : job.versions ? 'Nothing in the project was changed.' : 'What it had changed is kept.'), h('div', { class: 'row' }, act(st === 'stuck' ? 'Try again' : 'Go on', 'task-again', () => ctx.chat.runTasks([c.id])), handBtn()));
       if (status === 'working') return h('p', { class: 'ch-working', role: 'status' }, h('span', null, `${c.task.by || 'Your agent'} is working on it…`));
       if (isSent(c)) return h('p', { class: 'cm-event' }, `Sent to your agent · ${ago(c.task.sent)}`);
       return null;
@@ -802,6 +815,7 @@ export function createComments(ctx) {
       h('p', null, c.text),
       c.replies?.length ? lastReply(c.replies.at(-1)) : null,
       h('div', { class: 'cm-item-foot' }, h('span', { class: 'chip', title: 'Click to go there' }, placeOf(c.anchor, m())), c.replies?.length ? h('span', { class: 'muted' }, `${c.replies.length} ${c.replies.length === 1 ? 'reply' : 'replies'}`) : null));
+  const CALLS = { choose: 'Pick one', question: 'Answer', done: 'Review', stuck: 'Stuck' };
   /** A task in a list: one line for what was asked, one for where it stands. */
   function taskRow(c) {
     const st = stateOf(c), job = ctx.static ? null : ctx.chat?.job(c.id), last = (c.replies || []).findLast((r) => r.kind === 'agent')?.text, place = placeOf(c.anchor, m());
@@ -810,7 +824,7 @@ export function createComments(ctx) {
     return h('div', { class: 'cm-item task-row st-' + st + (isShown(c.id) ? ' on' : ''), 'data-id': c.id, role: 'button', tabindex: '0', title: `Task #${numberOf(c)} · ${place}`, onclick: () => goTo(c),
       onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); goTo(c); } } },
       taskFace(c), h('div', { class: 'cm-who' }, h('b', null, c.text), h('small', { class: 'cm-line-now' }, line)),
-      can ? h('button', { class: 'btn ghost cm-send small', title: 'Send this task to your agent now', onclick: (e) => { e.stopPropagation(); sendToAgent([c]); } }, 'Send') : { question: 'Answer', done: 'Review', stuck: 'Stuck' }[st] ? h('span', { class: 'cm-call' }, { question: 'Answer', done: 'Review', stuck: 'Stuck' }[st]) : null);
+      can ? h('button', { class: 'btn ghost cm-send small', title: 'Send this task to your agent now', onclick: (e) => { e.stopPropagation(); sendToAgent([c]); } }, 'Send') : CALLS[st] ? h('span', { class: 'cm-call' }, CALLS[st]) : null);
   }
   /** The newest reply, under a thread in the panel. */
   const lastReply = (r) => h('div', { class: 'cm-item-reply' }, h('div', null, h('b', null, r.author || 'Someone'), h('span', { class: 'muted' }, ` ${ago(r.created)}`)), h('p', null, r.text));

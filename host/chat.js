@@ -3,7 +3,7 @@ import { copyText, h, md } from './util.js';
 import { AGENT_LOGOS } from './agent-logos.js';
 import { beforeAfter } from './before-after.js';
 import { createTray } from './agent-tray.js';
-import { EFFORTS, SIGN_IN, activeTasks, blocks, dictated, stepsLabel, taskSummary, textOf, timeline } from './chat-core.js';
+import { BOTH, EFFORTS, SIGN_IN, activeTasks, blocks, dictated, stepsLabel, taskSummary, textOf, timeline } from './chat-core.js';
 import { whereNow } from './tweaks.js';
 
 const SEND = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M4 7.2L8 3.2l4 4"/></svg>';
@@ -25,7 +25,9 @@ export function createChat(ctx, root) {
 
   const visible = () => !!state && !ctx.comments?.hasThread('agent'); // a task's thread can take its place
   const shown = () => visible() && root.classList.contains('open');
-  const agentName = (id = state?.agent) => state?.agents.find((a) => a.id === id)?.name || 'Agent';
+  const both = () => !!state?.both;
+  /** Who takes the next task; who answers in the chat is always one agent. */
+  const agentName = (id = both() ? 'both' : state?.agent) => id === 'both' ? BOTH : state?.agents.find((a) => a.id === id)?.name || 'Agent';
 
   async function post(body) {
     try {
@@ -64,6 +66,12 @@ export function createChat(ctx, root) {
       input.value = ''; grow();
       if (await ctx.comments.askScreen(text, at.id)) return;
       input.value = text;
+    }
+    // Two versions need a screen to compare: from the sidebar too, this becomes a task.
+    if (both()) {
+      if (includeWhere && at.id && await ctx.comments.askScreen(text, at.id)) { input.value = ''; grow(); paintFoot(); return; }
+      ctx.toast('With Both, go to the screen you mean first, then ask. Or pick one agent.', 'info', 6000);
+      return;
     }
     input.value = ''; grow();
     if (!(await send(text))) { if (!input.value) { input.value = text; grow(); paintFoot(); } return; }
@@ -144,19 +152,27 @@ export function createChat(ctx, root) {
   let optionsKey = '';
   /** The one button that says who answers, and how hard it thinks. */
   function paintPick(a) {
+    const row = (id, name, small, on, disabled) => h('button', { type: 'button', class: on ? 'on' : '', disabled, 'aria-pressed': String(on), 'data-fs': 'chat-agent-' + id,
+      onclick: async () => { if (!on) await post({ action: 'agent', agent: id }); who.querySelector('.on')?.focus(); } }, logo(id), h('span', null, h('b', null, name), small), on ? h('i', { html: CHECK }) : null);
+    who.replaceChildren(...state.agents.map((x) => row(x.id, x.name, h('small', { class: x.status }, STATUS[x.status]), !both() && x.id === a.id, !x.installed)),
+      row('both', 'Both', h('small', null, 'Each makes a version, you keep one'), both(), !state.agents.every((x) => x.installed)));
+    for (const el of [model, effort]) el.parentElement.hidden = both(); // each uses its own settings
+    if (both()) {
+      pick.replaceChildren(logo('both'), h('span', { class: 'ch-pick-name' }, 'Both'), h('i', { html: DOWN }));
+      pick.title = 'Claude and Codex each make a version, and you keep one. Change'; pick.setAttribute('aria-label', 'Both agents. Change');
+      return;
+    }
     const o = a.options, was = a.defaults || {}, id = o.model || was.model;
     const name = a.models.find((m) => m.id === id)?.name || id || a.name, level = EFFORTS[o.effort || (!o.model && was.effort)];
     pick.replaceChildren(...[logo(a.id), h('span', { class: 'ch-pick-name' }, name), level ? h('span', { class: 'muted' }, level) : null, a.status === 'signin' ? dot('signin') : null, h('i', { html: DOWN })].filter(Boolean));
     pick.title = `${a.name}: ${STATUS[a.status].toLowerCase()}. Change the agent, model or reasoning`;
     pick.setAttribute('aria-label', `${a.name}, ${name}${level ? `, ${level} reasoning` : ''}. Change`);
-    who.replaceChildren(...state.agents.map((x) => h('button', { type: 'button', class: x.id === a.id ? 'on' : '', disabled: !x.installed, 'aria-pressed': String(x.id === a.id), 'data-fs': 'chat-agent-' + x.id,
-      onclick: async () => { if (x.id !== state.agent) await post({ action: 'agent', agent: x.id }); who.querySelector('.on')?.focus(); } }, logo(x.id), h('span', null, h('b', null, x.name), h('small', { class: x.status }, STATUS[x.status])), x.id === a.id ? h('i', { html: CHECK }) : null)));
   }
   /** Only drawn again when something changed: an open menu would close. */
   function paintOptions() {
     if (!state.enabled) return openMenu(false);
     const a = state.agents.find((x) => x.id === state.agent);
-    const key = JSON.stringify([a, state.agents.map((x) => [x.id, x.status])]);
+    const key = JSON.stringify([a, both(), state.agents.map((x) => [x.id, x.status])]);
     if (!a || key === optionsKey) return;
     optionsKey = key;
     paintPick(a);
@@ -191,7 +207,7 @@ export function createChat(ctx, root) {
   document.body.append(askBox);
   const closeAsk = h('button', { type: 'button', class: 'btn icon ghost', html: '&times;', title: 'Close (Esc)', 'aria-label': 'Close', onclick: () => ctx.comments.setAsking(false) });
   function paintNotice() {
-    const a = state.agents.find((x) => x.id === state.agent);
+    const a = state.agents.find((x) => (both() ? x.status === 'signin' : x.id === state.agent));
     notice.hidden = !(state.enabled && a?.status === 'signin');
     if (!notice.hidden) notice.replaceChildren(...signIn(a));
   }
@@ -199,7 +215,7 @@ export function createChat(ctx, root) {
     h('div', { class: 'ch-row' }, h('button', { class: 'btn', onclick: async () => { if (await copyText(SIGN_IN[a.id])) ctx.toast('Copied.'); } }, 'Copy'), h('button', { class: 'btn', 'data-fs': 'chat-check', onclick: () => post({ action: 'check' }) }, 'Check again'))];
   function paintHead() {
     const a = state.agents.find((x) => x.id === state.agent);
-    const says = !state.enabled || !a ? null : state.running ? `${a.name} is working` : a.status === 'ready' ? `${a.name} is connected` : `${a.name}: ${STATUS[a.status].toLowerCase()}`;
+    const says = !state.enabled || !a ? null : state.running ? `${a.name} is working` : both() ? 'Each makes a version, you keep one' : a.status === 'ready' ? `${a.name} is connected` : `${a.name}: ${STATUS[a.status].toLowerCase()}`;
     head.replaceChildren(h('div', { class: 'ch-title' }, h('b', null, 'Agent'), says ? h('small', null, says) : null), h('div', { class: 'grow' }), ...[
       state.messages.length ? h('button', { class: 'btn icon ghost', html: NEW, title: 'New chat (clears this one; open tasks stay)', 'aria-label': 'New chat', disabled: state.running, onclick: () => post({ action: 'clear' }) }) : null,
       h('button', { class: 'btn icon ghost', html: '&times;', title: 'Close (A)', 'aria-label': 'Close', onclick: () => ctx.comments.setOpen(false) })].filter(Boolean));
@@ -209,12 +225,12 @@ export function createChat(ctx, root) {
     if (foot.hidden) return;
     paintPoint();
     const asking = ctx.comments.isAsking();
-    input.placeholder = asking ? 'What should change? Write it, or click the part you mean.' : state.messages.length ? `Reply to ${agentName()}…` : `Describe what ${agentName()} should change…`;
+    input.placeholder = asking ? 'What should change? Write it, or click the part you mean.' : both() ? 'What should change on this screen?' : state.messages.length ? `Reply to ${agentName()}…` : `Describe what ${agentName()} should change…`;
     const label = where().label;
     chip.replaceChildren(h('i', { html: SPOT }), includeWhere ? label : 'No screen attached');
-    chip.title = includeWhere ? `${agentName()} is told you are looking at ${label}. Click to leave it out.` : 'Click to tell the agent which screen you are looking at.';
+    chip.title = includeWhere ? `${both() ? 'They are' : agentName() + ' is'} told you are looking at ${label}. Click to leave it out.` : 'Click to tell the agent which screen you are looking at.';
     chip.setAttribute('aria-pressed', String(includeWhere));
-    const stop = h('button', { class: 'btn icon ch-stop', html: STOP, title: `Stop ${agentName()}`, 'aria-label': 'Stop', 'data-fs': 'chat-stop', onclick: () => post({ action: 'stop' }) });
+    const stop = h('button', { class: 'btn icon ch-stop', html: STOP, title: `Stop ${agentName(state.agent)}`, 'aria-label': 'Stop', 'data-fs': 'chat-stop', onclick: () => post({ action: 'stop' }) });
     const go = h('button', { class: 'btn icon primary ch-send', html: SEND, title: state.running ? 'Send next (Enter)' : 'Send (Enter)', 'aria-label': 'Send', 'data-fs': 'chat-send', disabled: !input.value.trim(), onclick: submit });
     buttons.replaceChildren(...[asking ? null : point, mic, state.running ? stop : null, go, asking ? closeAsk : null].filter(Boolean));
   }
@@ -297,7 +313,7 @@ export function createChat(ctx, root) {
     const more = all.older && !older ? h('button', { class: 'ch-older', onclick: () => { older = true; paint(); list.scrollTop = 0; } }, `Show ${all.older} earlier task${all.older === 1 ? '' : 's'}`) : null;
     keepDown(() => {
       if (!state.enabled) list.replaceChildren(...[intro(), more, ...cards].filter(Boolean));
-      else if (!cards.length) list.replaceChildren(h('p', { class: 'muted cm-empty' }, `${state.agents.find((a) => a.id === state.agent)?.status === 'ready' ? `${agentName()} is ready. ` : ''}Say what to change, in your own words. The app reloads as files are saved.`), ...(more ? [more] : []));
+      else if (!cards.length) list.replaceChildren(h('p', { class: 'muted cm-empty' }, `${state.agents.find((a) => a.id === state.agent)?.status === 'ready' ? `${agentName()} ${both() ? 'are' : 'is'} ready. ` : ''}Say what to change, in your own words. The app reloads as files are saved.`), ...(more ? [more] : []));
       else list.replaceChildren(...[more, ...cards].filter(Boolean));
     });
   }
@@ -344,8 +360,8 @@ export function createChat(ctx, root) {
     const at = (s) => JSON.stringify((s?.jobs || []).map((j) => [j.id, j.status, j.behind]));
     if (at(before) !== at(next)) ctx.comments.onJobs();
     if (at(before) !== at(next) || before?.running !== next.running || before?.enabled !== next.enabled) paintTray();
-    if (at(before) !== at(next) || before?.running !== next.running || before?.enabled !== next.enabled || before?.agent !== next.agent) ctx.renderTopbar(); // the toolbar says who answers, and when it works
-    if (!before !== !next || before?.enabled !== next.enabled || before?.agent !== next.agent) ctx.comments.onPeople(); // the panels say who takes tasks
+    if (at(before) !== at(next) || before?.running !== next.running || before?.enabled !== next.enabled || before?.agent !== next.agent || before?.both !== next.both) ctx.renderTopbar(); // the toolbar says who answers, and when it works
+    if (!before !== !next || before?.enabled !== next.enabled || before?.agent !== next.agent || before?.both !== next.both) ctx.comments.onPeople(); // the panels say who takes tasks
   }
 
   async function load() {
@@ -367,13 +383,18 @@ export function createChat(ctx, root) {
     /** An agent for every task that was sent, or for these. */
     runTasks: startTasks,
     job: jobOf,
+    both,
+    pick: (id, agent) => post({ action: 'pick', task: id, agent }),
+    handOver: (id, agent) => post({ action: 'hand', task: id, agent }),
+    /** The one a task can be handed to, when it is installed. */
+    otherAgent: (id) => state?.agents.find((a) => a.id !== id && a.installed && state.agents.some((x) => x.id === id))?.id || null,
     stopTask: (id) => post({ action: 'stop', task: id }),
     steps,
     ask(text) { ctx.comments.leaveThread(); input.value = text; grow(); paintFoot(); input.focus(); },
     draft: () => input.value.trim(),
     clearDraft() { stopVoice(); input.value = ''; grow(); },
     running: () => !!state?.running || !!state?.jobs?.some((j) => j.status === 'running'),
-    logo: () => AGENT_LOGOS[state?.agent] || null,
+    logo: () => AGENT_LOGOS[both() ? 'both' : state?.agent] || null,
     /** The ask box opens or closes: the message box goes there and back, with what is typed in it. */
     onAsking(on) {
       stopVoice(); openMenu(false);

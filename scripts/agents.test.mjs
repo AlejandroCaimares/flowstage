@@ -212,3 +212,77 @@ if (!hold) go(); else { const t = setInterval(() => { if (fs.existsSync(path.joi
     await until('a deleted task stops', async () => !(await job('s')));
   } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('host: two agents each make a version, one is kept, and a task can change hands', async () => {
+  const { tmp, dir } = tmpProject(), calls = path.join(tmp, 'calls'), css = path.join(dir, 'app', 'style.css'), before = fs.readFileSync(css, 'utf8');
+  const was = { FLOWSTAGE_CLAUDE_BIN: process.env.FLOWSTAGE_CLAUDE_BIN, FLOWSTAGE_CODEX_BIN: process.env.FLOWSTAGE_CODEX_BIN };
+  for (const agent of ['claude', 'codex']) {
+    const file = path.join(tmp, agent);
+    fs.writeFileSync(file, `#!${process.execPath}
+const fs = require('fs'), a = process.argv.slice(2), me = ${JSON.stringify(agent)};
+if (a[0] === 'auth' || a[0] === 'login') { console.log(me === 'claude' ? '{"loggedIn":true}' : 'Logged in'); process.exit(0); }
+if (a[0] === 'debug') { console.log('{"models":[]}'); process.exit(0); }
+const prompt = fs.readFileSync(0, 'utf8'), out = (o) => console.log(JSON.stringify(o));
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ me, cwd: process.cwd(), prompt, again: a.includes('--resume') || a.includes('resume') }) + '\\n');
+if (/broken/.test(prompt) && me === 'claude') { console.error('Usage limit reached'); process.exit(1); }
+fs.appendFileSync('app/style.css', '/* by ' + me + ' */\\n');
+if (me === 'claude') { out({ type: 'system', session_id: 'sc' }); out({ type: 'assistant', message: { content: [{ type: 'text', text: 'Claude did it.' }] } }); out({ type: 'result', is_error: false }); }
+else { out({ type: 'thread.started', thread_id: 'sx' }); out({ type: 'item.completed', item: { type: 'agent_message', text: 'Codex did it.' } }); out({ type: 'turn.completed' }); }
+`, { mode: 0o755 });
+    process.env[`FLOWSTAGE_${agent.toUpperCase()}_BIN`] = file;
+  }
+  let host;
+  try { host = await startHost(dir); } finally { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  const { srv, url } = host;
+  const chat = async () => (await fetch(url + '/__fs/chat')).json();
+  const act = async (b) => (await fetch(url + '/__fs/chat', { method: 'POST', body: JSON.stringify(b) })).json();
+  const ops = (list) => fetch(url + '/__fs/comments', { method: 'POST', body: JSON.stringify({ ops: list }) });
+  const comment = (id) => JSON.parse(fs.readFileSync(path.join(dir, 'comments.json'), 'utf8')).comments.find((c) => c.id === id);
+  const job = async (id) => (await chat()).jobs.find((j) => j.id === id);
+  const until = async (what, fn) => { for (let i = 0; i < 1000; i++) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 40)); } throw new Error('never: ' + what + ' ' + JSON.stringify((await chat()).jobs)); };
+  const seen = () => fs.readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l)), copies = () => fs.readdirSync(copiesDir(dir)).length;
+  const at = new Date().toISOString(), add = (id, screen, text) => [addOp(id, { text, anchor: { view: 'canvas', screen, x: 1, y: 2 }, task: { to: 'agent', status: 'open' } }), { op: 'send', id, at }];
+  try {
+    await act({ action: 'enable', agent: 'claude' });
+    assert.equal((await act({ action: 'agent', agent: 'both' })).both, true);
+    await ops(add('a', 'cart', 'Warmer')); await act({ action: 'tasks' });
+    const j = await until('both versions', async () => { const x = await job('a'); return x.status === 'choose' && x; });
+    assert.deepEqual(j.versions.map((v) => [v.agent, v.status, v.text]), [['claude', 'done', 'Claude did it.'], ['codex', 'done', 'Codex did it.']]);
+    assert.equal(fs.readFileSync(css, 'utf8'), before, 'the project waits for the choice');
+    assert.equal(comment('a').task.status, 'question');
+    assert.equal(copies(), 2);
+    assert.notEqual(seen()[0].cwd, seen()[1].cwd);
+    assert.match(seen()[0].prompt, /keeps one/);
+
+    await act({ action: 'pick', task: 'a', agent: 'codex' });
+    await until('the picked one in the project', async () => (await job('a')).status === 'done');
+    assert.equal(fs.readFileSync(css, 'utf8'), before + '/* by codex */\n');
+    assert.deepEqual([comment('a').task.status, comment('a').task.by, comment('a').replies.at(-1).text], ['done', 'Codex', 'Codex did it.']);
+    assert.equal(copies(), 1);
+    assert.equal(seen().length, 2, 'picking runs no agent');
+    assert.match((await act({ action: 'pick', task: 'a', agent: 'claude' })).error, /not there/);
+
+    // "Not quite": the one that was kept goes on. Then the other takes over, and keeps the task.
+    const again = (text) => ops([{ op: 'reply', parent: 'a', reply: { id: 'r' + text, text, author: 'Ana', created: new Date().toISOString() } }, { op: 'send', id: 'a', at: new Date().toISOString() }]);
+    await again('More'); await act({ action: 'tasks' });
+    await until('the third run', async () => (await job('a')).status === 'done' && seen().length === 3);
+    assert.deepEqual([seen()[2].me, seen()[2].again], ['codex', true]);
+    await act({ action: 'hand', task: 'a', agent: 'claude' });
+    await until('the other agent', async () => (await job('a')).status === 'done' && seen().length === 4);
+    assert.deepEqual([seen()[3].me, seen()[3].again, seen()[3].cwd], ['claude', false, seen()[2].cwd]);
+    assert.match(seen()[3].prompt, /Codex worked on this before you[^]*Ana: More/);
+    await again('And more'); await act({ action: 'tasks' });
+    await until('it keeps the task', async () => (await job('a')).status === 'done' && seen().length === 5);
+    assert.equal(seen()[4].me, 'claude');
+    await ops([{ op: 'resolve', id: 'a', resolved: true, at }]);
+    await until('no copies left', () => copies() === 0);
+
+    // One of the two fails: the other can still be kept.
+    await ops(add('b', 'menu', 'broken')); await act({ action: 'tasks' });
+    const b = await until('one version', async () => { const x = await job('b'); return x.status === 'choose' && x; });
+    assert.deepEqual(b.versions.map((v) => v.status), ['error', 'done']);
+    assert.match((await act({ action: 'pick', task: 'b', agent: 'claude' })).error, /not there/);
+    await ops([{ op: 'delete', id: 'b' }]);
+    await until('its copies removed', () => copies() === 0);
+  } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});

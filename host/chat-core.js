@@ -4,6 +4,8 @@
 import { lastActivity } from './comments-core.js';
 
 export const AGENTS = { claude: 'Claude', codex: 'Codex' };
+/** Two agents on one task, each making its own version. */
+export const BOTH = 'Claude and Codex';
 
 /** Reasoning levels, as people read them. The CLIs take the keys. */
 export const EFFORTS = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
@@ -173,7 +175,11 @@ export function buildPrompt({ message, first, earlier = [], dir, cli = 'flowstag
 }
 
 /** For an agent on one task, in its own copy of the project. news: what people wrote in the thread since it last answered. */
-export function taskPrompt({ task, brief, first, news = [], dir, cli = 'flowstage' }) {
+export function taskPrompt({ task, brief, first, news = [], dir, agent, version, before, cli = 'flowstage' }) {
+  // Codex runs commands without a network, so it cannot reach Flowstage for a picture. A version is not in the project yet.
+  const look = version ? `Another agent is making its own version of this task; the person compares the two and keeps one. Flowstage takes the pictures: do not run "${cli} shot". If something is unclear, choose what you think is best and say so.`
+    : agent === 'codex' ? `You cannot take a screenshot here: do not run "${cli} shot". Flowstage shows the person the screen before and after.`
+      : `To look at the result: ${cli} shot '<hash>' --out .flowstage/shot.png. It brings your changes into the project first, so run it when they are in a working state.`;
   const said = (list) => list.map((r) => `${r.author || 'Someone'}: ${r.text}`).join('\n');
   if (!first) return `${news.length ? `They answered in the thread:\n${said(news)}\n\n` : ''}Go on with the task. Newer changes to the project are already in your files, so read a file again before you edit it.`;
   return [`You are doing one task for someone who is designing this app in Flowstage, a live preview of the project. They left it on a screen and read your answer there, not in a terminal. Other agents may be doing other tasks at the same time.
@@ -181,10 +187,12 @@ export function taskPrompt({ task, brief, first, news = [], dir, cli = 'flowstag
 - Your folder, ${dir}, is your own copy of the project. Flowstage brings your changes into the real one when you finish. Work only in this folder. It has no git history: do not commit, push, publish or install packages.
 - The screens and flows are in flowstage.json; the app's code is what flowstage.json "app" points at.
 - Make the change in the code with your file editing tool (shell commands that change files may be refused). Do only this task, with small edits: other agents' work has to fit beside yours.
-- To look at the result: ${cli} shot '<hash>' --out .flowstage/shot.png. It brings your changes into the project first, so run it when they are in a working state. "${cli} check ." validates flowstage.json; run it if you changed that file. Run ${cli} commands one at a time.
+- ${look}
+- "${cli} check ." validates flowstage.json; run it if you changed that file. Run ${cli} commands one at a time.
 - Flowstage is running and handles the task's status and replies. Do not start or stop it, or run "${cli} task", "wait" or "dev".
 - Nobody can approve a permission prompt. If something is refused, say what you need.
-- Finish with one or two short sentences on what changed, in plain words: that is your reply. If you cannot go on without an answer, change nothing more and make the last line "QUESTION: " and your question.`,
+- Finish with one or two short sentences on what the person will see changed, in plain words: that is your reply. Leave out file names, screenshots and how you worked. If you cannot go on without an answer, change nothing more and make the last line "QUESTION: " and your question.`,
+  before ? `${before.name} worked on this before you${before.error ? ` and stopped with: ${before.error}` : ''}. What it changed is already in your files: read them first, then take the task over and finish it your way. If a file has lines starting with <<<<<<< or >>>>>>>, two changes met there: keep what both wanted and remove those lines.` : '',
   `The task, from ${task.author || 'someone'}:\n${task.text}`, brief, (task.replies || []).length ? `In the thread so far:\n${said(task.replies)}` : ''].filter(Boolean).join('\n\n');
 }
 /** Its change and a newer one meet in the same place. */
@@ -224,11 +232,12 @@ export function blocks(src) {
 /** How a task stands, with what its agent is doing (job, from bin/chat.mjs). */
 export function taskState(c, job) {
   if (c.resolved) return 'accepted';
+  if (job?.status === 'choose' && c.task.status === 'question') return 'choose';
   const now = job && { waiting: 'waiting', running: 'working', error: 'stuck', stopped: 'stopped' }[job.status];
   // Sent back or done by another agent since: the older job says nothing any more.
   return now && (job.status === 'waiting' || job.status === 'running' || c.task.status === 'open') ? now : c.task.status;
 }
-const RANK = ['question', 'stuck', 'done', 'working', 'waiting', 'stopped'];
+const RANK = ['choose', 'question', 'stuck', 'done', 'working', 'waiting', 'stopped'];
 /** Tasks an agent has now, or that wait for the person, most pressing first: [{ c, job, state }]. */
 export function activeTasks(tasks, jobs = []) {
   const byId = new Map(jobs.map((j) => [j.id, j]));
@@ -236,7 +245,7 @@ export function activeTasks(tasks, jobs = []) {
     .sort((a, b) => RANK.indexOf(a.state) - RANK.indexOf(b.state));
 }
 /** The newest step of a job, in a few words. */
-export const lastStep = (job) => (job?.parts || []).findLast((p) => p.type === 'step')?.label || '';
+export const lastStep = (job) => job?.versions ? 'Each is making a version' : (job?.parts || []).findLast((p) => p.type === 'step')?.label || '';
 
 /** When something last happened to a task. */
 export const taskAt = (c) => Math.max(lastActivity(c), ...[c.task?.at, c.task?.sent, c.resolvedAt].map((x) => Date.parse(x) || 0));
