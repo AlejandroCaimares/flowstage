@@ -599,6 +599,19 @@ function toggleTool(id) {
   if (toolsOn()[id]) { if (id === 'design') ctx.design.setOpen(false); else setTweaksOpen(false); renderToolbar(); }
   else setTool(id);
 }
+/** Ask for a change: the message box takes the toolbar's place, or (sidebar open) gets the caret there. */
+function askForChange() {
+  if (!ctx.chat?.available()) return;
+  if (!ctx.chat.ready()) return setTool('agent'); // choose an agent first
+  if (ctx.comments.isAsking()) return ctx.comments.setAsking(false);
+  setHand(false);
+  ctx.view?.setSectionTool?.(false);
+  ctx.view?.setAnnotationTool?.(null);
+  ctx.design?.setOpen(false);
+  if (ctx.comments.isOpen('agent')) ctx.chat.point();
+  else ctx.comments.setAsking(true);
+  renderToolbar();
+}
 function renderToolbar() {
   const bar = $('#toolbar');
   if (!bar) return;
@@ -615,7 +628,7 @@ function renderToolbar() {
   const nAgent = ctx.comments ? ctx.comments.count('agent') : 0;
   const nDesign = ctx.design ? ctx.design.count() : 0;
   // Views contribute actions between navigation and the shared review tools.
-  const tool = (id, label, key, icon, count, countTitle) => h('button', { class: 'tb-btn' + (id === 'cursor' ? ' tb-cursor' : '') + (on[id] ? ' on' : ''), 'aria-pressed': String(!!on[id]), 'aria-label': key ? `${label} (${key})` : label, 'data-tb': label, 'data-tbk': key, 'data-fs': ['sticky', 'text', 'shape', 'connector'].includes(id) ? 'board-' + id : 'tool-' + id, onclick: () => (id === 'cursor' ? setTool('cursor') : toggleTool(id)),
+  const tool = (id, label, key, icon, count, countTitle) => h('button', { class: 'tb-btn' + (id === 'cursor' ? ' tb-cursor' : id === 'agent' && ctx.chat?.ready() ? ' tb-logo' : '') + (on[id] ? ' on' : ''), 'aria-pressed': String(!!on[id]), 'aria-label': key ? `${label} (${key})` : label, 'data-tb': label, 'data-tbk': key, 'data-fs': ['sticky', 'text', 'shape', 'connector'].includes(id) ? 'board-' + id : 'tool-' + id, onclick: () => (id === 'cursor' ? setTool('cursor') : toggleTool(id)),
     html: `${icon}${count ? `<span class="tb-count" title="${countTitle}">${count > 99 ? '99+' : count}</span>` : ''}` });
   const editableBoard = ctx.view?.sectionTool?.();
   const navigation = [
@@ -641,11 +654,15 @@ function renderToolbar() {
     canInspect(name) ? h('button', { class: 'tb-btn dev-entry', 'data-fs': 'dev-mode', 'data-tb': 'Dev Mode',
       'aria-label': 'Dev Mode', onclick: () => { ctx.view?.setSectionTool?.(false); ctx.view?.setAnnotationTool?.(null); ctx.design.setDev(true); } }, '</>') : null,
     ctx.comments ? tool('comments', 'Comments', 'C', ctx.comments.icon, nComments, `${nComments} open ${nComments === 1 ? 'comment' : 'comments'}`) : null,
-    ctx.comments && !ctx.static ? tool('agent', 'Ask agent', 'A', ctx.comments.agentIcon, nAgent, `${nAgent} open ${nAgent === 1 ? 'task' : 'tasks'} for the agent`) : null,
+    ctx.comments && !ctx.static ? tool('agent', 'Agent chat', 'A', (ctx.chat?.ready() && ctx.chat.logo()) || ctx.comments.agentIcon, nAgent, `${nAgent} open ${nAgent === 1 ? 'task' : 'tasks'} for the agent`) : null,
     ctx.comments ? h('button', { class: 'tb-btn tb-eye' + (ctx.comments.hidden() ? ' pins-off' : ''), 'aria-label': 'Pins (Shift+C)', 'data-tb': ctx.comments.hidden() ? 'Show pins' : 'Hide pins', 'data-tbk': '⇧C', 'aria-pressed': String(ctx.comments.hidden()),
       onclick: () => ctx.comments.toggleHidden(), html: ctx.comments.hidden() ? ctx.comments.eyeOff : ctx.comments.eye || ctx.comments.icon }) : null,
   ];
-  for (const group of [navigation, actions, review]) {
+  const ask = [
+    ctx.chat?.available() ? h('button', { class: 'tb-ask' + (ctx.chat.running() ? ' busy' : ''), 'data-fs': 'ask-open', 'data-tb': ctx.chat.running() ? `${ctx.chat.agentName()} is working. Ask for something else` : 'Ask for a change', 'data-tbk': 'Q', 'aria-label': 'Ask for a change (Q)', onclick: askForChange },
+      h('i', { html: ctx.comments.agentIcon }), h('span', null, 'Ask for a change')) : null,
+  ];
+  for (const group of [navigation, actions, review, ask]) {
     const buttons = group.filter(Boolean);
     if (!buttons.length) continue;
     if (bar.childElementCount) bar.append(h('span', { class: 'tb-sep' }));
@@ -818,6 +835,11 @@ async function boot() {
   tweaks.rebuild(); // now it can ask the agent
   $('#comments').append(ctx.comments.panel);
   $('#agent').append(ctx.comments.agentPanel);
+  ctx.onAsking = (on) => {
+    document.documentElement.classList.toggle('asking', on);
+    ctx.chat?.onAsking(on);
+    renderToolbar();
+  };
   let agentOpen = false;
   ctx.onCommentsOpen = (open) => {
     $('#comments').classList.toggle('open', ctx.comments.isOpen('people'));
@@ -941,7 +963,8 @@ async function boot() {
     else if (e.key === 'h' || e.key === 'H') toggleTool('hand');
     else if (e.key.toLowerCase() === 'l' && !e.shiftKey && !e.altKey && !e.repeat && !panelBtn.hidden && !ctx.design.isOpen()) ctx.view.toggleSidebar();
     else if (e.key === 't' || e.key === 'T') toggleTool('tweaks');
-    else if ((e.key === 'a' || e.key === 'A') && ctx.comments && !ctx.static) toggleTool('agent');
+    else if ((e.key === 'a' || e.key === 'A') && ctx.comments && !ctx.static) { e.preventDefault(); toggleTool('agent'); } // not typed into the message box it opens
+    else if ((e.key === 'q' || e.key === 'Q') && ctx.chat?.available() && route().name !== 'capture') { e.preventDefault(); askForChange(); }
     else if ((e.key === 'c' || e.key === 'C') && e.shiftKey) ctx.comments.toggleHidden();
     else if (e.key === 'c' || e.key === 'C') toggleTool('comments');
     else if ((e.key === 'd' || e.key === 'D') && ctx.design?.enabled() && route().name !== 'capture') toggleTool('design');

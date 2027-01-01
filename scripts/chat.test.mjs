@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createTaskPictures } from '../bin/task-pictures.mjs';
 import { blocks, buildPrompt, codexDefaults, codexModels, dictated, pickOptions, signedIn, stepsLabel, CLAUDE_MODELS, newTurn, readLine, taskSummary, timeline, unseen } from '../host/chat-core.js';
+import { partName } from '../host/comments-core.js';
 import { agentArgs } from '../bin/chat.mjs';
 import { runningPort } from '../bin/cli-common.mjs';
 import { startHost, tmpProject } from './smoke-helpers.mjs';
@@ -177,6 +178,14 @@ else { out({ type: 'assistant', message: { content: [{ type: 'text', text: 'ok' 
 test('a run of steps reads as one line', () => {
   assert.equal(stepsLabel(['Read a.js', 'Read a.js', 'Read b.css', 'Edited a.js', 'Ran npm test']), 'Read 2 files, changed 1 file, ran 1 command');
   assert.equal(stepsLabel(['Searched x', 'Used y']), '2 steps');
+});
+
+test('a part is named the way a person would', () => {
+  assert.equal(partName({ tag: 'button', text: 'Place order', target: 'place' }), '“Place order” button');
+  assert.equal(partName({ tag: 'div', text: 'Flat white Ristretto, velvet milk', target: 'drink-flatwhite' }), 'drink flatwhite');
+  assert.equal(partName({ tag: 'div', source: { components: ['Card'] } }), 'Card');
+  assert.equal(partName({ tag: 'svg' }), 'icon');
+  assert.equal(partName(null), '');
 });
 
 test('before and after pictures: kept from the first hand-over, and only shown when something changed', async () => {

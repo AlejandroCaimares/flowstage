@@ -58,12 +58,16 @@ export function createChat(ctx, root) {
     stopVoice();
     const text = input.value.trim();
     if (!text) return;
+    const asked = ctx.comments.isAsking(), busy = state.running;
     input.value = ''; grow();
-    if (!(await send(text)) && !input.value) { input.value = text; grow(); }
+    if (!(await send(text))) { if (!input.value) { input.value = text; grow(); paintFoot(); } return; }
+    if (!asked) return;
+    ctx.comments.setAsking(false);
+    ctx.toast(busy ? `${agentName()} does this next. Press A to follow along.` : `${agentName()} is on it. Press A to follow along.`);
   }
   input.addEventListener('input', () => { stopVoice(); grow(); paintFoot(); });
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.stopPropagation(); if (voice) stopVoice(); else input.blur(); return; }
+    if (e.key === 'Escape') { e.stopPropagation(); if (voice) stopVoice(); else if (ctx.comments.isAsking()) ctx.comments.setAsking(false); else input.blur(); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); submit(); }
   });
   // ---------- voice: the browser writes what you say into the box; you send it ----------
@@ -175,6 +179,10 @@ export function createChat(ctx, root) {
   /** Installed but signed out: what to run, above the message box. */
   const notice = h('div', { class: 'ch-notice', hidden: true });
   foot.before(notice);
+  /** The same message box, in place of the toolbar: ask without opening the sidebar. */
+  const askBox = h('div', { id: 'askbox', role: 'dialog', 'aria-label': 'Ask for a change', hidden: true });
+  document.body.append(askBox);
+  const closeAsk = h('button', { type: 'button', class: 'btn icon ghost', html: '&times;', title: 'Close (Esc)', 'aria-label': 'Close', onclick: () => ctx.comments.setAsking(false) });
   function paintNotice() {
     const a = state.agents.find((x) => x.id === state.agent);
     notice.hidden = !(state.enabled && a?.status === 'signin');
@@ -193,14 +201,15 @@ export function createChat(ctx, root) {
     foot.hidden = !state.enabled;
     if (foot.hidden) return;
     paintPoint();
-    input.placeholder = state.messages.length ? `Reply to ${agentName()}…` : `Describe what ${agentName()} should change…`;
+    const asking = ctx.comments.isAsking();
+    input.placeholder = asking ? 'What should change? Write it, or click the part you mean.' : state.messages.length ? `Reply to ${agentName()}…` : `Describe what ${agentName()} should change…`;
     const label = where().label;
     chip.replaceChildren(h('i', { html: SPOT }), includeWhere ? label : 'No screen attached');
     chip.title = includeWhere ? `${agentName()} is told you are looking at ${label}. Click to leave it out.` : 'Click to tell the agent which screen you are looking at.';
     chip.setAttribute('aria-pressed', String(includeWhere));
     const stop = h('button', { class: 'btn icon ch-stop', html: STOP, title: `Stop ${agentName()}`, 'aria-label': 'Stop', 'data-fs': 'chat-stop', onclick: () => post({ action: 'stop' }) });
     const go = h('button', { class: 'btn icon primary ch-send', html: SEND, title: state.running ? 'Send next (Enter)' : 'Send (Enter)', 'aria-label': 'Send', 'data-fs': 'chat-send', disabled: !input.value.trim(), onclick: submit });
-    buttons.replaceChildren(...[point, mic, state.running ? stop : null, go].filter(Boolean));
+    buttons.replaceChildren(...[asking ? null : point, mic, state.running ? stop : null, go, asking ? closeAsk : null].filter(Boolean));
   }
 
   function steps(labels, live) {
@@ -312,11 +321,12 @@ export function createChat(ctx, root) {
       const was = before.messages.findLast((m) => m.status === 'running'), now = was && next.messages.find((m) => m.id === was.id);
       if (now && now.status !== 'running') {
         const said = now.status === 'error' ? now.error : textOf(now).split('\n').filter(Boolean).at(-1) || 'Done.';
-        ctx.toast(`${agentName(now.agent)}: ${said.slice(0, 180)}`, now.status === 'error' ? 'error' : 'info', 7000);
+        ctx.toast(`${agentName(now.agent)}: ${said.replace(/\*\*|`/g, '').slice(0, 180)}`, now.status === 'error' ? 'error' : 'info', 7000);
       }
     }
     if (!before && ctx.comments.isOpen('agent')) ctx.comments.setOpen(true, 'agent', false); // it opened before the chat was here
     paint();
+    if (before?.running !== next.running || before?.enabled !== next.enabled || before?.agent !== next.agent) ctx.renderTopbar(); // the toolbar says who answers, and when it works
     if (!before !== !next || before?.enabled !== next.enabled || before?.agent !== next.agent) ctx.comments.onPeople(); // the panels say who takes tasks
   }
 
@@ -338,10 +348,24 @@ export function createChat(ctx, root) {
     agentName,
     runTasks: () => send(TASKS, { tasks: true }),
     ask(text) { ctx.comments.leaveThread(); input.value = text; grow(); paintFoot(); input.focus(); },
+    draft: () => input.value.trim(),
+    clearDraft() { stopVoice(); input.value = ''; grow(); },
+    running: () => !!state?.running,
+    logo: () => AGENT_LOGOS[state?.agent] || null,
+    /** The ask box opens or closes: the message box goes there and back, with what is typed in it. */
+    onAsking(on) {
+      stopVoice(); openMenu(false);
+      askBox.hidden = !on;
+      (on ? askBox : panel).append(notice, foot);
+      paintFoot(); grow();
+      if (on) input.focus({ preventScroll: true });
+    },
+    /** With the sidebar open, its message box is the one to use. */
+    point() { ctx.comments.leaveThread(); ctx.comments.setPinning(true); input.focus({ preventScroll: true }); },
     onClose: stopVoice,
     onOpen() { if (!shown()) return; paint(); list.scrollTop = list.scrollHeight; if (state.enabled) input.focus({ preventScroll: true }); },
     onPinning() { if (state) paintPoint(); },
-    onRoute() { if (shown()) paintFoot(); },
+    onRoute() { if (shown() || (state && ctx.comments.isAsking())) paintFoot(); },
     onEvent(data) {
       if (data.state) return setState(data.state);
       const at = state?.messages.findIndex((m) => m.id === data.message.id) ?? -1;

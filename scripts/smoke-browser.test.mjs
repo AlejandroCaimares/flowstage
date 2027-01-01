@@ -233,3 +233,54 @@ test('a task thread shows the question, the review and the acceptance; a comment
     assert.equal(c2.task.status, 'open');
   } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('Ask for a change: the box takes the toolbar’s place, and clicking a part asks about it with what was typed', async (t) => {
+  const { tmp, dir } = tmpProject();
+  const fake = path.join(tmp, 'claude'), was = process.env.FLOWSTAGE_CLAUDE_BIN;
+  fs.writeFileSync(fake, `#!${process.execPath}\nif (process.argv[2] === 'auth') console.log('{"loggedIn":true}');\nelse { console.log('{"type":"system","session_id":"s"}'); console.log('{"type":"result","is_error":false}'); }\n`, { mode: 0o755 });
+  process.env.FLOWSTAGE_CLAUDE_BIN = fake;
+  let host;
+  try { host = await startHost(dir); } finally { if (was === undefined) delete process.env.FLOWSTAGE_CLAUDE_BIN; else process.env.FLOWSTAGE_CLAUDE_BIN = was; }
+  const { srv, url } = host;
+  const exercise = async () => {
+    localStorage.setItem('flowstage:author', 'Pat');
+    const until = async (what, fn) => {
+      for (let i = 0; i < 80; i++) { const x = await fn(); if (x) return x; await new Promise((r) => setTimeout(r, 100)); }
+      throw new Error('never: ' + what);
+    };
+    const $ = (s) => document.querySelector(s), fs = (n) => $(`[data-fs="${n}"]`);
+    const press = (key) => window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    const type = (el, v) => { el.value = v; el.dispatchEvent(new Event('input')); };
+    try {
+      await fetch('__fs/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'enable', agent: 'claude' }) });
+      await until('the logo in the toolbar', () => $('#toolbar .tb-logo'));
+      press('q');
+      if (!$('#askbox [data-fs="chat-input"]') || $('#askbox').hidden || document.activeElement !== fs('chat-input')) return 'the ask box did not open';
+      type(fs('chat-input'), 'Make this green');
+      const layer = $('.cv-card[data-id="cart"] .cm-layer.placing-agent'), b = layer.getBoundingClientRect();
+      const at = { clientX: b.left + b.width / 2, clientY: b.top + b.height * 0.9, bubbles: true };
+      await until('the part outlined', () => { layer.dispatchEvent(new PointerEvent('pointermove', at)); return $('.cm-mark.hover'); });
+      layer.dispatchEvent(new MouseEvent('click', { ...at, cancelable: true }));
+      await until('the part named', () => $('.ask-part .cm-what')?.textContent.includes('“Place order” button'));
+      if ($('.cm-mark.hover')) return 'two outlines';
+      if (fs('ask-part-input').value !== 'Make this green') return 'what was typed did not come along';
+      fs('ask-part-send').click();
+      await until('closed and empty', () => $('#askbox').hidden && !$('.cm-pop') && fs('chat-input').value === '');
+      press('q'); type(fs('chat-input'), 'half typed');
+      document.activeElement.blur(); // in the box, A is a letter
+      press('a');
+      if (!$('#agent.open .ch-panel [data-fs="chat-input"]') || fs('chat-input').value !== 'half typed' || !$('#askbox').hidden) return 'the sidebar did not take the message box';
+      return 'ok';
+    } catch (e) { return e.message; }
+  };
+  try {
+    const r = spawnSync(process.execPath, [CLI, 'shot', url + '/#/canvas?focus=cart', '--wait', '1000', '--eval', '(' + exercise + ')()',
+      '--out', path.join(tmp, 'shot.png')], { encoding: 'utf8', timeout: 60000 });
+    if (/No Chrome found/.test(r.stdout + r.stderr)) return t.skip('needs Chrome');
+    assert.match(r.stdout + r.stderr, /eval: "ok"/, r.stdout + r.stderr);
+    const [c] = JSON.parse(fs.readFileSync(path.join(dir, 'comments.json'), 'utf8')).comments;
+    assert.equal(c.text, 'Make this green');
+    assert.equal(c.anchor.target, 'place');
+    assert.ok(c.task.sent);
+  } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});

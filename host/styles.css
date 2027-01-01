@@ -316,7 +316,7 @@ html[data-app-theme="dark"] .cv-notes b { color: #fff; }
 .cv-nav { left: var(--gap); }
 .cv-view { right: 200px; }
 .view-grid .cv-nav { padding: 0 12px; }
-.view-canvas .cv-nav { max-width: calc(50% - 425px); }
+.view-canvas .cv-nav { max-width: calc(50% - 480px); }
 .view-canvas .cv-view { max-width: calc(50% - 564px); }
 .cv-view .so-tools { min-width: 0; overflow-x: auto; scrollbar-width: none; }
 @media (max-width: 1580px) {
@@ -666,7 +666,7 @@ html[data-app-theme="dark"] .cm-pin.draft { background: #fff; color: #17171c; bo
 @keyframes cm-pulse { 0% { box-shadow: 0 0 0 0 rgba(37, 99, 235,.6), 0 2px 8px rgba(0,0,0,.28); } 100% { box-shadow: 0 0 0 18px rgba(37, 99, 235,0), 0 2px 8px rgba(0,0,0,.28); } }
 /* the floating composer / thread */
 .cm-pop { position: fixed; z-index: 30; width: 300px; max-height: calc(100vh - 80px); display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; background: var(--bg); color: var(--text); border-radius: 12px; box-shadow: 0 0 0 1px rgba(0,0,0,.08), 0 18px 48px -12px rgba(0,0,0,.35); }
-html[data-app-theme="dark"] .cm-pop, html[data-app-theme="dark"] #comments, html[data-app-theme="dark"] #agent { --bg: #26262c; --bg2: #323239; --line: #3a3a42; --line2: #4a4a54; --text: #f0f0f4; --sub: #a0a0ac; --accent-bg: #1c3766; background: var(--bg); color: var(--text); }
+html[data-app-theme="dark"] .cm-pop, html[data-app-theme="dark"] #comments, html[data-app-theme="dark"] #agent, html[data-app-theme="dark"] #askbox { --bg: #26262c; --bg2: #323239; --line: #3a3a42; --line2: #4a4a54; --text: #f0f0f4; --sub: #a0a0ac; --accent-bg: #1c3766; background: var(--bg); color: var(--text); }
 .cm-pop-head { display: flex; align-items: center; gap: 8px; min-height: 28px; }
 .cm-pop-head .muted { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cm-pop-foot { display: flex; align-items: center; gap: 6px; }
@@ -3106,8 +3106,8 @@ html[data-app-theme="dark"] { --ask: #f5b95c; --good: #5fd3a0; }
 #agent, .cm-pop.thread, .cm-pop.for-agent { border-radius: 20px; }
 .cm-pop.thread { width: 340px; padding: 12px; }
 .cm-pop.for-agent.thread { width: 372px; }
-:is(.cm-pop, .cm-panel) .btn.primary { background: var(--text); border-color: var(--text); color: var(--bg); }
-:is(.cm-pop, .cm-panel) .btn.primary:hover:not(:disabled) { background: var(--text); opacity: .86; }
+:is(.cm-pop, .cm-panel, #askbox) .btn.primary { background: var(--text); border-color: var(--text); color: var(--bg); }
+:is(.cm-pop, .cm-panel, #askbox) .btn.primary:hover:not(:disabled) { background: var(--text); opacity: .86; }
 .cm-pop.for-agent .cm-text:focus { border-color: var(--sub); box-shadow: none; }
 .ch-panel header { padding: 12px 10px 8px 16px; }
 .ch-title { display: grid; line-height: 1.35; }
@@ -3228,3 +3228,39 @@ html[data-app-theme="dark"] { --ask: #f5b95c; --good: #5fd3a0; }
 :is(.cm-pop, .cm-side) .cm-compose .cm-text { flex: 1; min-width: 0; min-height: 30px; padding: 5px 4px; border: 0; box-shadow: none; resize: none; background: transparent; }
 .cm-reply { width: 30px; height: 30px; flex: none; }
 @media (prefers-reduced-motion: reduce) { .ch-working span, :is(.ch-steps, .ch-run).live > summary span, .cm-face::before, .ch-mic.live { animation: none !important; } }
+
+/* ---------- ask for a change: the message box in the toolbar's place, and beside a part ---------- */
+#toolbar .tb-ask { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 16px 0 13px; border: 0; border-radius: 11px; background: var(--bg2); color: var(--text); font: inherit; font-size: 13.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+#toolbar .tb-ask:hover { background: var(--line); }
+#toolbar .tb-ask:focus-visible { outline: 2px solid var(--accent); }
+#toolbar .tb-ask i { display: flex; }
+#toolbar .tb-ask svg { width: 19px; height: 19px; }
+.tb-ask.busy i { animation: ask-busy 1.5s ease-in-out infinite; }
+@keyframes ask-busy { 50% { opacity: .3; transform: scale(.82); } }
+#toolbar .tb-logo.on { background: var(--accent-bg); color: var(--text); }
+html.asking #toolbar { visibility: hidden; }
+html.asking #toasts { bottom: 168px; }
+#askbox { position: fixed; z-index: 7; left: 50%; bottom: var(--gap); width: min(620px, calc(100vw - 24px)); transform: translateX(-50%); border-radius: 22px; background: var(--bg); color: var(--text); box-shadow: 0 0 0 1px var(--line2), 0 24px 60px -18px rgba(0,0,0,.45); font-size: 13.5px; animation: ask-in .24s cubic-bezier(.2,.8,.2,1); }
+#askbox[hidden], body.capture #askbox, html:is(.present, .device-mode) #askbox { display: none; }
+@keyframes ask-in { from { opacity: 0; transform: translate(-50%, 14px) scale(.97); } }
+body:has(.cm-pop.ask-part) #askbox { opacity: 0; pointer-events: none; } /* the box beside the part has the words now */
+#askbox .ch-foot { margin: 0; padding: 6px; border-color: transparent; }
+#askbox .ch-input { padding: 10px 12px 8px; font-size: 15px; }
+#askbox .ch-notice { margin: 10px 10px 0; }
+.cm-mark.hover { background: rgba(37, 99, 235, .05); }
+.cm-pop.ask-part { width: 330px; gap: 2px; padding: 8px; }
+.ask-part .cm-pop-head { gap: 6px; padding-left: 4px; }
+.ask-part .cm-what { display: block; flex: none; max-width: 62%; padding: 3px 9px; border-radius: 8px; background: var(--accent-bg); white-space: nowrap; text-overflow: ellipsis; }
+.ask-part .cm-what:empty { display: none; }
+.ask-part .cm-what b { color: var(--accent); font-weight: 500; }
+.ask-part .cm-what span { display: none; }
+.ask-part .cm-text { max-height: 180px; padding: 7px 6px; border: 0; outline: 0; box-shadow: none; resize: none; background: transparent; font-size: 14px; line-height: 1.45; }
+.ask-part .cm-text:focus { border: 0; box-shadow: none; }
+.ask-part .cm-taker { display: inline-flex; align-items: center; gap: 6px; padding-left: 5px; color: var(--sub); font-size: 12.5px; }
+.ask-part .cm-taker .cm-face { background: none; }
+.ask-part .cm-reply { width: 32px; height: 32px; border: 0; border-radius: 50%; }
+.ask-part .cm-reply:disabled { background: var(--bg2); color: var(--sub); opacity: 1; }
+@media (max-width: 1400px) { #toolbar .tb-ask { padding: 0 12px; } #toolbar .tb-ask span { display: none; } }
+@media (max-width: 1300px) { #toolbar .tb-ask { height: 40px; } }
+@media (max-width: 1040px) { #askbox { bottom: 72px; } #toolbar .tb-ask { flex: none; } }
+@media (prefers-reduced-motion: reduce) { #askbox, .tb-ask.busy i { animation: none; } }

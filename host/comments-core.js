@@ -166,3 +166,12 @@ export function placeOf(anchor, manifest) {
   const where = screen ? screen.title || screen.id : a.screen || a.path || a.surface || 'screen';
   return `${a.view === 'canvas' ? 'Canvas' : 'Prototype'} · ${where}`;
 }
+
+const KINDS = { button: 'button', a: 'link', input: 'field', textarea: 'field', select: 'menu', img: 'picture', svg: 'icon', h1: 'title', h2: 'title', h3: 'title', h4: 'title', p: 'text', label: 'label', li: 'row' };
+/** What a person would call the part under a pin: “Place order” button, before its name in the code. */
+export function partName(info) {
+  if (!info) return '';
+  const kind = KINDS[info.tag], text = (info.text || '').trim();
+  if (kind && text && text.length <= 32) return `“${text}” ${kind}`;
+  return info.target?.replace(/[-_]+/g, ' ') || info.source?.components?.[0] || (text ? `“${text.slice(0, 30)}${text.length > 30 ? '…' : ''}”` : kind || info.tag || '');
+}

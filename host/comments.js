@@ -2,7 +2,7 @@
 // Storage: the dev server writes comments.json next to flowstage.json; a shared (exported) copy shows the
 // comments it was exported with and keeps the viewer's own in the browser, to download and send back.
 import { ago, h } from './util.js';
-import { applyOps, emptyStore, hashOf, isSent, lastActivity, mentionOf, newId, opsFile, placeOf, readStore, scopeKey } from './comments-core.js';
+import { partName, applyOps, emptyStore, hashOf, isSent, lastActivity, mentionOf, newId, opsFile, placeOf, readStore, scopeKey } from './comments-core.js';
 import { isSignoff } from './signoff-core.js';
 import { AGENT_LOGOS } from './agent-logos.js';
 import { beforeAfter } from './before-after.js';
@@ -85,6 +85,7 @@ export function createComments(ctx) {
   let me = null;
   let open = false;     // a panel is open = pin mode (click a screen to drop a pin)
   let pinning = false;  // …and clicking a screen drops a pin (the comment cursor). Off = the normal cursor, panel still open
+  let asking = false;   // the ask box is open: clicking a screen asks the agent about that part, with no panel
   let channel = 'people'; // which panel: 'people' = comments for people, 'agent' = tasks for the agent
   let filter = 'open';  // open | resolved | all
   let pendingFocus = null; // a comment to open once its pin is on screen
@@ -96,6 +97,9 @@ export function createComments(ctx) {
   const markOn = () => document.querySelectorAll('.cm-pin[data-id], .cm-item[data-id]').forEach((p) => p.classList.toggle('on', isShown(p.dataset.id)));
   let pinsHidden = !!ctx.prefs.hideComments; // Shift+C: no pins on the screens (the panel still lists everything)
   const layers = new Set();
+
+  const placing = () => asking || (open && pinning);
+  const forAgents = () => asking || (open && channel === 'agent');
 
   const author = () => localStorage.getItem('flowstage:author') || me || '';
   const setAuthor = (v) => { v = String(v || '').trim(); if (v) localStorage.setItem('flowstage:author', v); };
@@ -163,7 +167,7 @@ export function createComments(ctx) {
     const el = h('div', { class: 'cm-layer', style: `width:${opts.w}px;height:${opts.h}px`, 'data-mp-key': opts.key || null });
     const L = { el, opts, cache: new Map() };
     el.addEventListener('click', (e) => {
-      if (!open || !pinning || e.target.closest('.cm-pin')) return;
+      if (!placing() || e.target.closest('.cm-pin')) return;
       e.stopPropagation(); e.preventDefault();
       const a = opts.anchor();
       if (!a) return ctx.toast(opts.where || 'Pause first to comment on this step.');
@@ -173,7 +177,36 @@ export function createComments(ctx) {
       const look = opts.inspect ? Promise.resolve(opts.inspect(x, y)).catch(() => null) : Promise.resolve(null);
       compose(L, { ...a, x, y }, look);
     });
-    el.addEventListener('dblclick', (e) => { if (open && pinning) e.stopPropagation(); });
+    el.addEventListener('dblclick', (e) => { if (placing()) e.stopPropagation(); });
+    // Asking the agent: outline the part under the pointer, so a click is on what the person means.
+    let at = null, looking = false;
+    const unmark = () => { at = null; L.hover?.remove(); L.hover = null; };
+    L.unmark = unmark;
+    const lookAt = async () => {
+      if (looking) return;
+      looking = true;
+      while (at && !at.seen) {
+        const now = at;
+        now.seen = true;
+        const info = await Promise.resolve(opts.inspect(now.x, now.y)).catch(() => null);
+        if (!at || pop?.draft || !forAgents() || !placing()) { L.hover?.remove(); L.hover = null; continue; }
+        const key = JSON.stringify([info?.selector, info?.rect]);
+        if (L.hover?.dataset.at === key) continue;
+        L.hover?.remove();
+        L.hover = markEl(L, info);
+        if (L.hover) { L.hover.dataset.at = key; L.hover.classList.add('hover'); }
+      }
+      looking = false;
+    };
+    if (opts.inspect) {
+      el.addEventListener('pointermove', (e) => {
+        if (!placing() || !forAgents() || pop?.draft || e.target.closest('.cm-pin')) return unmark();
+        const b = el.getBoundingClientRect();
+        at = { x: Math.round(((e.clientX - b.left) / b.width) * opts.w), y: Math.round(((e.clientY - b.top) / b.height) * opts.h) };
+        lookAt();
+      });
+      el.addEventListener('pointerleave', unmark);
+    }
     layers.add(L);
     paintLayer(L);
     return el;
@@ -211,8 +244,9 @@ export function createComments(ctx) {
 
   function paintLayer(L) {
     const { el, opts } = L;
-    el.classList.toggle('placing', open && pinning);
-    el.classList.toggle('placing-agent', open && pinning && channel === 'agent'); // its own cursor: a spark, not the comment bubble
+    el.classList.toggle('placing', placing());
+    el.classList.toggle('placing-agent', placing() && forAgents());
+    if (!placing()) L.unmark(); // its own cursor: a spark, not the comment bubble
     if (!el.firstElementChild && !store.comments.some((c) => isNote(c) && opts.match(c))) return; // most screens on a big board
     el.style.setProperty('--pin-k', scaleOf(L));
     el.querySelectorAll('.cm-pin:not(.draft)').forEach((p) => p.remove());
@@ -323,7 +357,7 @@ export function createComments(ctx) {
     const r = info && info.rect;
     if (!r || !r.w || !r.h) return null;
     const el = h('div', { class: 'cm-mark', style: `left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px;--pin-k:${scaleOf(L)}` },
-      h('span', null, info.target || info.source?.components?.[0] || info.tag));
+      h('span', null, partName(info)));
     L.el.append(el);
     return el;
   }
@@ -343,7 +377,7 @@ export function createComments(ctx) {
     if (on.length) ctx.toast(`${what} to ${on[0]}. It's on its way.`);
     else if (ctx.chat?.ready()) { ctx.toast(`${what}. ${ctx.chat.agentName()} is on it.`); ctx.chat.runTasks(); } // the Agent chat does them
     else if (here.length) ctx.toast(`${what}. ${here[0]} picks it up when it's free.`, 'info', 5000);
-    else ctx.toast(`${what}. No agent is listening. Open Ask agent (A) to start one here.`, 'info', 7000);
+    else ctx.toast(`${what}. No agent is listening. Open Agent chat (A) to start one here.`, 'info', 7000);
   }
   async function sendToAgent(list) {
     list = list.filter(sendable);
@@ -361,22 +395,26 @@ export function createComments(ctx) {
     const draft = L ? h('div', { class: 'cm-pin draft', style: `left:${anchor.x}px;top:${anchor.y}px` }, h('span', null, '+')) : null;
     if (L) { L.el.style.setProperty('--pin-k', scaleOf(L)); L.el.append(draft); }
     look = look || Promise.resolve(null);
-    const forAgent = open && channel === 'agent'; // the Agent panel makes tasks, the Comments panel never does
+    const forAgent = forAgents(); // the ask box and the Agent panel make tasks, the Comments panel never does
+    const fromBox = asking ? ctx.chat?.draft() || '' : ''; // typed in the ask box first, then clicked what it is about
+    L?.unmark();
     let info = null;
     const name = nameField();
-    const text = h('textarea', { class: 'cm-text', rows: 3 });
-    if (opts.prefill) text.value = opts.prefill;
-    const post = h('button', { class: 'btn primary', disabled: true });
+    const text = h('textarea', { class: 'cm-text', rows: forAgent ? 1 : 3, 'data-fs': forAgent ? 'ask-part-input' : null });
+    if (opts.prefill || fromBox) text.value = opts.prefill || fromBox;
+    const post = forAgent ? h('button', { class: 'btn icon primary cm-reply', html: SEND, title: 'Send (Enter)', 'aria-label': SEND_LABEL, 'data-fs': 'ask-part-send' }) : h('button', { class: 'btn primary' });
+    const taker = h('span', { class: 'cm-taker' });
     const what = h('div', { class: 'cm-what muted' });
     const title = h('b', { class: 'cm-title' });
     const paint = () => {
       const men = forAgent ? mentionOf(text.value, agentNames()) : null;
-      const on = forAgent;
-      const who = men && men.to !== 'agent' ? agentNames().find((n) => n.toLowerCase() === men.to) || men.to : null;
-      title.innerHTML = on ? SPARK + `<span>Task for ${who ? who.replace(/[&<>"]/g, '') : 'your agent'}</span>` : `<span>${opts.title || 'New comment'}</span>`;
-      el.classList.toggle('for-agent', on);
-      text.placeholder = on ? 'Tell the agent what to change: "make this orange", "make this button larger"…' : 'Add a comment for people';
-      post.textContent = on ? SEND_LABEL : 'Comment';
+      if (forAgent) {
+        const who = men && men.to !== 'agent' ? agentNames().find((n) => n.toLowerCase() === men.to) || men.to : ctx.chat?.ready() ? ctx.chat.agentName() : 'Your agent';
+        taker.replaceChildren(faceOf({ kind: 'agent', author: who }), who);
+        text.style.height = 'auto';
+        if (text.scrollHeight) text.style.height = Math.min(text.scrollHeight, 180) + 'px';
+      } else { title.textContent = opts.title || 'New comment'; post.textContent = 'Comment'; }
+      text.placeholder = !forAgent ? 'Add a comment for people' : info ? 'What should change here?' : 'What should change?';
       post.disabled = !text.value.trim() || (men && !men.text.trim());
     };
     look.then((x) => {
@@ -384,8 +422,8 @@ export function createComments(ctx) {
       info = x;
       if (info && L) {
         pop.mark = markEl(L, info);
-        const label = info.target ? `“${info.target}”` : info.source?.components?.[0] ? `<${info.source.components[0]}>` : info.text ? `${info.tag} “${info.text.slice(0, 30)}${info.text.length > 30 ? '…' : ''}”` : info.tag;
-        what.replaceChildren(...['On ', h('b', null, label), info.source?.file ? h('span', null, ' · ' + info.source.file.split('/').slice(-2).join('/')) : null].filter(Boolean));
+        what.replaceChildren(...[forAgent ? null : 'On ', h('b', null, partName(info)), info.source?.file ? h('span', null, ' · ' + info.source.file.split('/').slice(-2).join('/')) : null].filter(Boolean));
+        paint();
         placePop();
       }
     });
@@ -405,19 +443,24 @@ export function createComments(ctx) {
       closePop();
       const on = listeners();
       const ok = await send(c.task ? [{ op: 'add', comment: c }, sendOp(c, c.task.to)] : [{ op: 'add', comment: c }]);
+      if (ok && asking) { if (fromBox) ctx.chat?.clearDraft(); setAsking(false); }
       if (ok && c.task) sentToast(1, `Task #${store.comments.findIndex((x) => x.id === c.id) + 1} sent`, on);
     };
     text.addEventListener('input', paint);
     text.addEventListener('keydown', (e) => { if (sendKey(e)) { e.preventDefault(); submit(); } if (e.key === 'Escape') { e.stopPropagation(); closePop(); } });
     post.addEventListener('click', submit);
-    const el = h('div', { class: 'cm-pop' + (L ? '' : ' scoped') },
+    const el = forAgent ? h('div', { class: 'cm-pop for-agent ask-part' },
+      h('div', { class: 'cm-pop-head' }, what, h('span', { class: 'muted' }, placeOf(anchor, m())), h('div', { class: 'grow' }),
+        h('button', { class: 'btn icon ghost', title: 'Close (Esc)', 'aria-label': 'Close', html: '&times;', onclick: closePop })),
+      opts.above || null, name, text, h('div', { class: 'cm-pop-foot' }, taker, h('div', { class: 'grow' }), post))
+      : h('div', { class: 'cm-pop' + (L ? '' : ' scoped') },
       h('div', { class: 'cm-pop-head' }, title, h('span', { class: 'muted' }, placeOf(anchor, m())),
         L ? null : h('div', { class: 'grow' }), L ? null : h('button', { class: 'btn icon ghost', title: 'Close (Esc)', html: '&times;', onclick: closePop })),
       opts.above || null, what, name, text,
       h('div', { class: 'cm-pop-foot' }, h('div', { class: 'grow' }),
         h('button', { class: 'btn ghost', onclick: closePop }, 'Cancel'), post));
-    paint();
     openPop('compose', el, { draft, pin: opts.at || null, scope: scopeKey(anchor) });
+    paint(); // on the page now, so its height is known
     (opts.prefill ? text : name || text).focus();
   }
 
@@ -734,24 +777,41 @@ export function createComments(ctx) {
     ctx.toast(pinsHidden ? 'Comments hidden on the screens. Shift+C shows them.' : 'Comments shown.');
   }
 
+  /** The cursor changed between the normal one and the one that picks a spot. */
+  function onPlacing() {
+    document.documentElement.classList.toggle('commenting', placing());
+    paintAll();
+    ctx.chat?.onPinning();
+    ctx.view?.onCommentMode?.(placing());
+  }
+  /** The ask box (chat.js draws it): write, or click the part of a screen you mean. */
+  function setAsking(v) {
+    v = !!v;
+    if (v === asking) return;
+    if (v && open) setOpen(false);
+    asking = v;
+    if (!v && pop?.kind === 'compose') closePop();
+    onPlacing();
+    ctx.onAsking?.(v);
+  }
+
   function setOpen(v, ch = 'people', pin = true) {
+    if (asking) setAsking(false);
     v = !!v; pin = v && pin;
     if (open === v && (!v || channel === ch) && pinning === pin) return;
     open = v; pinning = pin;
     if (v) channel = ch;
     if (!open || (!pinning && pop && pop.kind === 'compose')) closePop();
-    document.documentElement.classList.toggle('commenting', pinning);
     paintPanel();
-    paintAll();
     ctx.onCommentsOpen?.(open, channel);
-    ctx.chat?.onPinning();
-    ctx.view?.onCommentMode?.(pinning);
+    onPlacing();
   }
 
   // Escape closes the popover first, then leaves comment mode; clicks outside close the popover.
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (pop) { closePop(); return; }
+    if (asking) return setAsking(false);
     if (pinning) setOpen(true, channel, false); // back to the normal cursor, panel stays
     else if (open) setOpen(false);
   });
@@ -807,8 +867,10 @@ export function createComments(ctx) {
     /** A task as a card in the chat; clicking it goes to its spot and opens the thread. */
     taskCard: taskRow,
     tasks: () => store.comments.filter((c) => c.task),
-    isPinning: (ch) => open && pinning && (!ch || channel === ch),
-    setPinning(v) { if (open) setOpen(true, channel, !!v); },
+    isPinning: (ch) => placing() && (!ch || (asking ? 'agent' : channel) === ch),
+    isAsking: () => asking,
+    setAsking,
+    setPinning(v) { if (asking && !v) setAsking(false); else if (open) setOpen(true, channel, !!v); },
     hidden: () => pinsHidden,
     setHidden,
     toggleHidden: () => setHidden(!pinsHidden),
