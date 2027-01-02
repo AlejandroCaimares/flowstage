@@ -145,7 +145,7 @@ if (!hold) go(); else { const t = setInterval(() => { if (fs.existsSync(path.joi
   const job = async (id) => (await chat()).jobs.find((j) => j.id === id);
   const at = new Date().toISOString(), go = (n) => fs.writeFileSync(path.join(tmp, 'go-' + n), '');
   const add = (id, screen, text) => { const o = addOp(id, { text, anchor: { view: 'canvas', screen, x: 1, y: 2 }, task: { to: 'agent', status: 'open' } }); return [o, { op: 'send', id, at }]; };
-  const seen = () => fs.readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  const seen = () => fs.readFileSync(calls, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)); // whole lines only: one may be half written
   try {
     await ops([...add('a', 'cart', 'hold 1 line1 A'), ...add('b', 'menu', 'hold 2 line1 B append two'), ...add('c', 'cart', 'append three')]);
     assert.match((await act({ action: 'tasks' })).error, /Turn the chat on/);
@@ -240,7 +240,7 @@ else { out({ type: 'thread.started', thread_id: 'sx' }); out({ type: 'item.compl
   const comment = (id) => JSON.parse(fs.readFileSync(path.join(dir, 'comments.json'), 'utf8')).comments.find((c) => c.id === id);
   const job = async (id) => (await chat()).jobs.find((j) => j.id === id);
   const until = async (what, fn) => { for (let i = 0; i < 1000; i++) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 40)); } throw new Error('never: ' + what + ' ' + JSON.stringify((await chat()).jobs)); };
-  const seen = () => fs.readFileSync(calls, 'utf8').trim().split('\n').map((l) => JSON.parse(l)), copies = () => fs.readdirSync(copiesDir(dir)).length;
+  const seen = () => fs.readFileSync(calls, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)), copies = () => fs.readdirSync(copiesDir(dir)).length; // whole lines only: one may be half written
   const at = new Date().toISOString(), add = (id, screen, text) => [addOp(id, { text, anchor: { view: 'canvas', screen, x: 1, y: 2 }, task: { to: 'agent', status: 'open' } }), { op: 'send', id, at }];
   try {
     await act({ action: 'enable', agent: 'claude' });

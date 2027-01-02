@@ -119,14 +119,24 @@ export function createComments(ctx) {
   const isNote = (c) => !isSignoff(c); // the comments that belong on screens, rows and badges
 
   let loadedOnce = false;
+  // Answers can overtake each other: one that was asked for before the one shown now is old, and changes nothing.
+  let asked = 0, shownAsk = 0;
+  const isOld = (n) => { if (n < shownAsk) return true; shownAsk = n; return false; };
   async function load() {
-    try { const r = await backend.load(); store = r.store; me = r.me; loadedOnce = true; }
+    const n = ++asked;
+    try { const r = await backend.load(); me = r.me; loadedOnce = true; if (isOld(n)) return; store = r.store; }
     catch (e) { ctx.toast(e.message, 'error'); }
     refresh();
   }
 
   async function send(ops) {
-    try { store = await backend.send(ops); refresh(); return true; }
+    const n = ++asked;
+    try {
+      const next = await backend.send(ops);
+      if (isOld(n)) await load(); // what is shown may be from before this was saved
+      else { store = next; refresh(); }
+      return true;
+    }
     catch (e) { ctx.toast(e.message, 'error', 5000); return false; }
   }
 
@@ -1067,7 +1077,8 @@ export function createComments(ctx) {
   if (ctx.liveComments) {
     const poll = async () => {
       if (document.hidden || backend.kind !== 'live' || (pop && pop.kind === 'compose')) return;
-      try { const r = await backend.load(); if (JSON.stringify(r.store.comments) !== JSON.stringify(store.comments)) { store = r.store; refresh(); } } catch {}
+      const n = ++asked;
+      try { const r = await backend.load(); if (!isOld(n) && JSON.stringify(r.store.comments) !== JSON.stringify(store.comments)) { store = r.store; refresh(); } } catch {}
     };
     setInterval(poll, 30000);
     document.addEventListener('visibilitychange', poll);

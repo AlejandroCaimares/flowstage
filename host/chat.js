@@ -320,6 +320,7 @@ export function createChat(ctx, root) {
   }
 
   function setState(next) {
+    if (next.no < state?.no) return; // the answer to a request, overtaken by a newer state
     const before = state;
     state = next;
     // The answer arrived while the panel was closed or showed a thread.

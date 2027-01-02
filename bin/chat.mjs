@@ -118,10 +118,12 @@ export function createChat({ dir, pictures, tasks, trusted = async () => true, e
       if (executable) status[agent] = await askSignedIn(agent, executable);
     }));
   }
+  // Counts up with every state, also after a restart: the browser keeps the newest, whatever order they arrive in.
+  let stateNo = Date.now();
   const state = () => {
     const agents = Object.entries(AGENTS).map(([id, name]) => ({ id, name, installed: !!findAgent(id), status: findAgent(id) ? status[id] || 'checking' : 'missing', models: modelsOf(id), defaults: defaultsOf(id, dir), options: pickOptions(modelsOf(id), data.options[id]) }));
     const pick = agents.find((a) => a.id === data.agent && a.installed) || agents.find((a) => a.installed);
-    return { enabled: data.enabled, agent: pick?.id || null, both: !!data.both && agents.every((a) => a.installed), agents, running: !!running, jobs: data.jobs.map(shown), since: data.since || data.messages[0]?.at || null, messages: data.messages };
+    return { no: ++stateNo, enabled: data.enabled, agent: pick?.id || null, both: !!data.both && agents.every((a) => a.installed), agents, running: !!running, jobs: data.jobs.map(shown), since: data.since || data.messages[0]?.at || null, messages: data.messages };
   };
   const changed = () => { save(); emit({ state: state() }); };
   const id = () => crypto.randomUUID();
@@ -462,6 +464,8 @@ export function createChat({ dir, pictures, tasks, trusted = async () => true, e
       next();
       return { status: 200, body: state() };
     },
+    /** An agent works here, or is about to. */
+    busy: () => !!running || data.jobs.some(active),
     close() { for (const r of [running, ...runs.values()]) if (r) stopRun(r); },
   };
 }

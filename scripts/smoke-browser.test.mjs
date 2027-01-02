@@ -363,6 +363,58 @@ test('Ask for a change: the box takes the toolbar’s place, and clicking a part
   } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
+test('an answer that arrives late does not undo what came after it: a finished task stays finished', async (t) => {
+  const { tmp, dir } = tmpProject();
+  const fake = path.join(tmp, 'claude'), was = process.env.FLOWSTAGE_CLAUDE_BIN;
+  fs.writeFileSync(fake, `#!${process.execPath}\nif (process.argv[2] === 'auth') console.log('{"loggedIn":true}');\nelse { console.log('{"type":"system","session_id":"s"}'); console.log('{"type":"result","is_error":false}'); }\n`, { mode: 0o755 });
+  process.env.FLOWSTAGE_CLAUDE_BIN = fake;
+  let host;
+  try { host = await startHost(dir); } finally { if (was === undefined) delete process.env.FLOWSTAGE_CLAUDE_BIN; else process.env.FLOWSTAGE_CLAUDE_BIN = was; }
+  const { srv, url } = host;
+  const exercise = async () => {
+    localStorage.setItem('flowstage:author', 'Pat');
+    const until = async (what, fn) => {
+      for (const end = Date.now() + 30000; Date.now() < end;) { const x = fn(); if (x) return x; await new Promise((r) => setTimeout(r, 50)); }
+      throw new Error('never: ' + what);
+    };
+    const $ = (s) => document.querySelector(s), pill = (state) => $(`#agent-tray:not([hidden]) .tray-pill.st-${state}`);
+    try {
+      await fetch('__fs/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'enable', agent: 'claude' }) });
+      await until('the logo in the toolbar', () => $('#toolbar .tb-logo'));
+      // Hold every answer from before the task was done until the page shows it done.
+      const real = window.fetch, held = { chat: 0, comments: 0 };
+      let holding = true, late = 0;
+      window.fetch = async (u, o) => {
+        const r = await real(u, o), kind = String(u).match(/__fs\/(chat|comments)$/)?.[1];
+        if (!kind || !holding) return r;
+        const body = await r.clone().json();
+        const old = kind === 'chat' ? body.jobs?.some((j) => j.status === 'waiting' || j.status === 'running') : !o?.method && body.store.comments.some((c) => c.task?.status === 'working');
+        if (!old) return r;
+        held[kind]++; late++;
+        await until('done, while an answer is late', () => !holding);
+        setTimeout(() => late--, 0);
+        return r;
+      };
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', bubbles: true, cancelable: true }));
+      const box = $('#askbox [data-fs="chat-input"]');
+      box.value = 'Calmer, please'; box.dispatchEvent(new Event('input'));
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await until('the task done', () => pill('done'));
+      if (!held.chat || !held.comments) return 'nothing was late: ' + JSON.stringify(held);
+      holding = false;
+      await until('the late answers', () => !late);
+      await new Promise((r) => setTimeout(r, 500));
+      return pill('done') ? 'ok' : 'a late answer undid it: ' + $('#agent-tray').innerHTML.slice(0, 300);
+    } catch (e) { return e.message; }
+  };
+  try {
+    const r = spawnSync(process.execPath, [CLI, 'shot', url + '/#/canvas?focus=cart', '--wait', '1000', '--eval', '(' + exercise + ')()',
+      '--out', path.join(tmp, 'shot.png')], { encoding: 'utf8', timeout: 120000 });
+    if (/No Chrome found/.test(r.stdout + r.stderr)) return t.skip('needs Chrome');
+    assert.match(r.stdout + r.stderr, /eval: "ok"/, r.stdout + r.stderr);
+  } finally { srv.kill(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test('a component shows whole: on its page, in the grid and on the board', async (t) => {
   const { tmp, dir } = tmpProject(), file = path.join(dir, 'flowstage.json'), m = JSON.parse(fs.readFileSync(file, 'utf8'));
   // Taller than any preview, and it shrinks (and scrolls) in a short window, as dialogs do.
