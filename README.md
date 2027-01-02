@@ -46,6 +46,8 @@ Try the example: `node bin/flowstage.mjs dev examples/barista --open` (a coffee 
 
 Or the ride-sharing example, a React + Vite app: `(cd examples/hail && npm install) && node bin/flowstage.mjs dev examples/hail --open` (a rider app and a driver app side by side on two phones, 19 screens, 4 flows, 8 tweaks).
 
+To try version control on an app with a history: `node examples/hail-versions.mjs` unpacks the same ride-sharing app as a git project of its own, beside this folder: 6 commits, a second branch, and a change that waits to be reviewed and committed. It prints how to open it. `--reset` puts it back at its start.
+
 ## How it fits together
 
 ```
