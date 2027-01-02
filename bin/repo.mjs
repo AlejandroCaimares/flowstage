@@ -1,0 +1,403 @@
+// The project's own git repository, for the branch button in the top bar: what is checked out, what is not committed,
+// the branches and the latest commits. It commits, undoes its last commit, switches and makes branches, pushes, pulls and merges,
+// each only when the person presses the button for it. It never forces a push and never deletes a branch.
+// Every git call is execFile('git', [...]) with an argument array.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { OWN_FILES, parseWorktrees } from './branches-core.mjs';
+import { looksPrivate } from '../host/git-panel-core.js';
+
+const fail = (status, error) => Object.assign(new Error(error), { status });
+const FILES = 2000, COMMITS = 50, BRANCHES = 300;
+
+const run = async (...a) => (await exec(...a)).out;
+function exec(cwd, args, input = '', { env = {}, timeout = 0 } = {}) {
+  return new Promise((resolve, reject) => {
+    // No optional locks: looking at the state must not write the index, or the watcher below would answer itself.
+    const child = spawn('git', ['--no-optional-locks', ...args], { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env }, timeout });
+    const out = [], err = [];
+    child.stdout.on('data', (x) => out.push(x));
+    child.stderr.on('data', (x) => err.push(x));
+    child.stdin.on('error', () => {}); // it may be done before it has read everything
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve({ out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() }) : reject(new Error(Buffer.concat(err).toString().trim() || Buffer.concat(out).toString().trim() || `git ${args[0]} stopped (${code}).`))));
+    child.stdin.end(input);
+  });
+}
+
+/** Why git would not commit, in plain words. */
+export function commitError(message) {
+  if (/tell me who you are|unable to auto-detect email|empty ident/i.test(message)) return 'Git does not know your name yet, and every commit carries one. Ask an agent to “set my git name and email”, then commit again.';
+  if (/index\.lock/i.test(message)) return 'Another program is using git right now. Try again in a moment.';
+  if (/gpg|signing|sign the data/i.test(message)) return 'Git could not sign this commit. Check your signing key, or ask an agent to look at it.';
+  return `A check in this project stopped the commit. Nothing was lost.\n${ending(message)}`;
+}
+const ending = (message) => message.split('\n').map((x) => x.trim()).filter(Boolean).slice(-3).join('\n').slice(0, 400);
+
+/** Why a push or a pull did not work. where: "GitHub", "GitLab" or the remote's name. */
+export function remoteError(message, where) {
+  if (/protected branch|GH006|GH013|not allowed to push/i.test(message)) return `${where} does not take pushes to this branch. Undo the commit, then commit to a new branch.`;
+  if (/non-fast-forward|fetch first|\[rejected\]/i.test(message)) return `${where} has commits you do not have yet. Pull first, then push.`;
+  if (/could not resolve|timed out|unable to access .*(connect|resolve)|network is unreachable|connection refused/i.test(message)) return `Could not reach ${where}. Check your connection and try again.`;
+  if (/permission denied|authentication failed|could not read (username|password)|terminal prompts disabled|repository not found|\b40[13]\b|host key verification/i.test(message)) return `Git could not sign in to ${where}, or you cannot write there. Sign in with your usual git app or terminal, then try again.`;
+  return `${where} did not take it.\n${ending(message)}`;
+}
+
+/** A remote's address → its website: { kind: 'github' | 'gitlab' | null, host, base }. null for a folder on this computer. */
+export function remoteSite(url) {
+  let host, where, scheme = 'https';
+  const text = String(url || '').trim(), short = /^(?:[^@/\s]+@)?([^:/\s]{2,}):(?!\/\/)(.+)$/.exec(text);
+  if (short) [, host, where] = short;
+  else {
+    let u;
+    try { u = new URL(text); } catch { return null; }
+    if (!/^(https?|ssh|git):$/.test(u.protocol) || !u.hostname) return null;
+    host = /^http/.test(u.protocol) ? u.host : u.hostname; // never the name or token that may stand before it
+    where = u.pathname;
+    if (u.protocol === 'http:') scheme = 'http';
+  }
+  const kind = /github/i.test(host) ? 'github' : /gitlab/i.test(host) ? 'gitlab' : null;
+  if (kind && !host.includes('.')) host = `${kind}.com`; // an alias from ~/.ssh/config, such as github-work
+  where = where.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '');
+  return where ? { kind, host, base: `${scheme}://${host}/${where.split('/').map(encodeURIComponent).join('/')}` } : null;
+}
+
+/** The page where a pull request (GitHub) or merge request (GitLab) is made, filled in. The person sends it there. */
+export function requestUrl(site, { branch, into, title, body }) {
+  if (site?.kind === 'github') return `${site.base}/compare/${encodeURIComponent(into)}...${encodeURIComponent(branch)}?${new URLSearchParams({ expand: '1', title, body })}`;
+  if (site?.kind === 'gitlab') return `${site.base}/-/merge_requests/new?${new URLSearchParams({ 'merge_request[source_branch]': branch, 'merge_request[target_branch]': into, 'merge_request[title]': title, 'merge_request[description]': body })}`;
+  return null;
+}
+
+/** git status --porcelain=v2 --branch -z → what is checked out, and the files that differ from the last commit. */
+export function parseRepoStatus(text) {
+  const out = { branch: null, sha: null, upstream: null, ahead: 0, behind: 0, files: [] };
+  const parts = String(text).split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    const line = parts[i];
+    if (line.startsWith('# ')) {
+      const [, key, ...rest] = line.split(' '), value = rest.join(' ');
+      if (key === 'branch.oid') out.sha = value === '(initial)' ? null : value;
+      else if (key === 'branch.head') out.branch = value === '(detached)' ? null : value;
+      else if (key === 'branch.upstream') out.upstream = value;
+      else if (key === 'branch.ab') { out.ahead = Math.abs(Number(rest[0])) || 0; out.behind = Math.abs(Number(rest[1])) || 0; }
+    } else if (line[0] === '?') out.files.push({ path: line.slice(2), kind: 'new', tracked: false });
+    else if (line[0] === '1' || line[0] === '2' || line[0] === 'u') {
+      const fields = line.split(' '), xy = fields[1];
+      const file = { path: fields.slice({ 1: 8, 2: 9, u: 10 }[line[0]]).join(' '), tracked: true,
+        kind: line[0] === 'u' ? 'conflict' : line[0] === '2' ? (xy.includes('C') ? 'new' : 'renamed') : xy.includes('D') ? 'deleted' : xy.includes('A') ? 'new' : 'changed' };
+      if (line[0] === '2') file.from = parts[++i]; // the old name comes after the new one
+      out.files.push(file);
+    }
+  }
+  return out;
+}
+
+/** dir: the project folder. allowed(): false for an imported project nobody trusts yet (its git config could run programs). */
+export function createRepo({ dir, allowed = async () => true, busy = () => false, manifestName = 'flowstage.json' }) {
+  const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  let found = null; // { top, rel, gitDir }
+  async function place() {
+    if (!(await allowed())) return null;
+    if (found && fs.existsSync(found.gitDir)) return found;
+    found = null;
+    try {
+      const top = (await run(dir, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, '');
+      // A project in a folder that the repository around it ignores is not in that repository.
+      if (await run(dir, ['check-ignore', '-q', '--', real(dir)]).then(() => true, () => false)) return null;
+      const gitDir = (await run(dir, ['rev-parse', '--absolute-git-dir'])).replace(/\r?\n$/, '');
+      found = { top, gitDir, rel: path.relative(real(top), real(dir)).split(path.sep).join('/') };
+    } catch {}
+    return found;
+  }
+  // Every new file by name, not only its folder.
+  const status = async (top) => parseRepoStatus(await run(top, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']));
+  const made = new Map(); // commits and merges made here since Flowstage started, which can be undone: sha → { back, from? }
+  const pictures = path.join(dir, '.flowstage', 'commits'), pictureOf = (sha) => path.join(pictures, `${sha}.png`);
+  /** The last commit, when it was made here and nobody else has it. */
+  async function undoable(top, sha) {
+    if (!sha || !made.has(sha)) return false;
+    return !(await run(top, ['for-each-ref', `--contains=${sha}`, '--count=1', '--format=x', 'refs/remotes'])).trim();
+  }
+  const ownFile = (rel) => (file) => OWN_FILES.some((own) => { const p = rel ? `${rel}/${own}` : own; return own.endsWith('/') ? file.startsWith(p) : file === p; });
+
+  async function branchList(top) {
+    const [rows, trees] = await Promise.all([
+      run(top, ['for-each-ref', '--sort=-committerdate', `--count=${BRANCHES}`, '--format=%(refname:lstrip=2)%00%(committerdate:iso-strict)%00%(subject)', 'refs/heads']),
+      run(top, ['worktree', 'list', '--porcelain']).then(parseWorktrees).catch(() => []),
+    ]);
+    const elsewhere = new Map(trees.filter((t) => t.branch && real(t.path) !== real(top)).map((t) => [t.branch, t.path]));
+    return rows.split('\n').filter(Boolean).map((row) => {
+      const [name, at, subject] = row.split('\0');
+      return { name, at, subject, elsewhere: elsewhere.get(name) || null };
+    });
+  }
+  const tilde = (p) => (p === os.homedir() || p.startsWith(os.homedir() + path.sep) ? '~' + p.slice(os.homedir().length) : p);
+  /** The repositories this one is connected to: GitHub, GitLab, another server, or a folder on this computer. */
+  async function remotes(top) {
+    const names = (await run(top, ['remote'])).split('\n').filter((n) => n && !n.startsWith('-')).slice(0, 8);
+    return Promise.all(names.map(async (name) => {
+      const url = (await run(top, ['remote', 'get-url', '--push', name]).catch(() => '')).trim(), site = remoteSite(url);
+      const folder = !site && /^(file:\/\/|[./~\\]|[A-Za-z]:[\\/])/.test(url); // anything else could hold a password: its name has to do
+      return { name, site, kind: site?.kind || (folder ? 'folder' : null), label: site?.kind === 'github' ? 'GitHub' : site?.kind === 'gitlab' ? 'GitLab' : folder ? 'Folder' : name,
+        repo: site ? decodeURIComponent(new URL(site.base).pathname.slice(1)) : folder ? tilde(path.resolve(top, url.replace(/^file:\/\//, ''))) : '' };
+    }));
+  }
+  /** The one this branch belongs to, which the button in the top bar speaks of. */
+  async function mainRemote(top, all, branch) {
+    const own = branch ? (await run(top, ['config', '--get', `branch.${branch}.remote`]).catch(() => '')).trim() : '';
+    return all.find((r) => r.name === own) || all.find((r) => r.name === 'origin') || all[0] || null;
+  }
+  async function pick(top, name, branch) {
+    const all = await remotes(top), one = name ? all.find((r) => r.name === name) : await mainRemote(top, all, branch);
+    if (!one) throw fail(name ? 404 : 409, name ? 'That repository is not connected any more.' : 'This repository is not connected to GitHub or GitLab yet. Ask an agent to “connect this project to GitHub”.');
+    return one;
+  }
+  const exists = (top, ref) => run(top, ['show-ref', '--verify', '--quiet', ref]).then(() => true, () => false);
+  const count = (top, range) => run(top, ['rev-list', '--count', range]).then(Number, () => 0);
+  /** The commits here that a repository does not have, on any branch. */
+  const unpushed = (top, remote) => run(top, ['rev-list', '--max-count=1000', 'HEAD', '--not', `--remotes=${remote.name}`]).then((s) => s.split('\n').filter(Boolean)).catch(() => []);
+  /** How this branch compares with the one of the same name there: as of the last look. */
+  async function standing(top, remote, { branch, sha }) {
+    if (!branch || !sha) return { there: false, push: 0, behind: 0 };
+    const ref = `refs/remotes/${remote.name}/${branch}`;
+    if (!(await exists(top, ref))) return { there: false, push: (await unpushed(top, remote)).length, behind: 0 };
+    const [behind, push] = (await run(top, ['rev-list', '--left-right', '--count', `${ref}...HEAD`]).catch(() => '0 0')).trim().split(/\s+/).map(Number);
+    return { there: true, push, behind };
+  }
+  const looked = new Map(); // remote → { at, heads }: when someone last pressed Refresh, and the branches it had then
+  /** A repository's branches, newest first, and the one its work comes together in. */
+  async function branchesAt(top, remote) {
+    const start = `refs/remotes/${remote.name}/`, heads = looked.get(remote.name)?.heads;
+    const rows = (await run(top, ['for-each-ref', '--sort=-committerdate', `--count=${BRANCHES}`, '--format=%(refname)%00%(committerdate:iso-strict)%00%(subject)', start])).split('\n').filter(Boolean);
+    const list = rows.map((row) => { const [ref, at, subject] = row.split('\0'); return { name: ref.slice(start.length), at, subject }; })
+      .filter((b) => b.name !== 'HEAD' && (!heads || heads.has(b.name))); // deleted there since: git keeps its last copy, the list does not
+    const head = (await run(top, ['symbolic-ref', '--quiet', `${start}HEAD`]).catch(() => '')).trim().slice(start.length);
+    const main = [head, 'main', 'master'].find((n) => n && list.some((b) => b.name === n)) || null;
+    return { main, branches: list.sort((a, b) => (b.name === main) - (a.name === main)) };
+  }
+  /** git over the network: it never waits for a password in the terminal Flowstage runs in. */
+  async function online(top, args) {
+    const own = process.env.GIT_SSH_COMMAND || (await run(top, ['config', '--get', 'core.sshCommand']).catch(() => '')).trim();
+    return exec(top, args, '', { timeout: 180000, env: own ? {} : { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' } });
+  }
+  const halfway = (gitDir) => ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'].some((x) => fs.existsSync(path.join(gitDir, x)));
+  const HALFWAY = 'Git is in the middle of a merge. Finish that first, or ask an agent to.';
+  /** Merge, or leave everything as it was. */
+  async function mergeOrNot(top, args) {
+    try { await run(top, ['merge', ...args]); } catch (error) {
+      const files = (await run(top, ['diff', '--name-only', '--diff-filter=U']).catch(() => '')).split('\n').filter(Boolean);
+      await run(top, ['merge', '--abort']).catch(() => {});
+      throw fail(409, files.length ? `Both branches changed the same lines in ${files.slice(0, 4).join(', ')}${files.length > 4 ? ` and ${files.length - 4} more` : ''}. Nothing was merged. Ask an agent to merge them.`
+        : /would be overwritten/.test(error.message) ? 'Commit your changes first. Nothing was merged.' : `Nothing was merged.\n${ending(error.message)}`);
+    }
+  }
+  async function defaultBranch(top, names) {
+    const remote = await run(top, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']).then((s) => s.trim().replace(/^origin\//, ''), () => null);
+    return [remote, 'main', 'master'].find((name) => name && names.includes(name)) || null;
+  }
+
+  return {
+    /** What the button shows; with full, what its panel lists too. */
+    async state({ full = false } = {}) {
+      const at = await place();
+      if (!at) return { repo: false };
+      const { files, ...head } = await status(at.top), all = await remotes(at.top), remote = await mainRemote(at.top, all, head.branch);
+      const stands = remote ? await standing(at.top, remote, head) : { push: 0, behind: 0 }, open = files.filter((f) => f.tracked || !looksPrivate(f.path)).length;
+      const out = { repo: true, ...head, sha: head.sha?.slice(0, 7) || null, changed: open, // a private file left out is no reason to commit
+        push: stands.push, behind: stands.behind, remote: remote && { name: remote.name, kind: remote.kind, label: remote.label, repo: remote.repo } };
+      if (!full) return out;
+      const [branches, log] = await Promise.all([branchList(at.top),
+        head.sha ? run(at.top, ['log', `-${COMMITS}`, '-z', '--format=%H%x1f%an%x1f%aI%x1f%s']) : '']);
+      const main = await defaultBranch(at.top, branches.map((b) => b.name));
+      let past = null;
+      if (main && head.sha && main !== head.branch) {
+        const [behind, ahead] = (await run(at.top, ['rev-list', '--left-right', '--count', `refs/heads/${main}...HEAD`]).catch(() => '0 0')).trim().split(/\s+/).map(Number);
+        past = { ahead, behind };
+      }
+      // Every place, this branch's own first.
+      const fetched = all.length === 1 ? fs.statSync(path.join(at.gitDir, 'FETCH_HEAD'), { throwIfNoEntry: false })?.mtime.toISOString() : null;
+      const places = await Promise.all([...all].sort((a, b) => (b === remote) - (a === remote)).map(async (r) => {
+        const [is, has, mine] = await Promise.all([standing(at.top, r, head), branchesAt(at.top, r), unpushed(at.top, r)]);
+        return { name: r.name, kind: r.kind, label: r.label, repo: r.repo, ...is, ...has, mine, checked: looked.get(r.name)?.at || fetched || null,
+          ahead: has.main && head.sha && head.branch !== has.main ? await count(at.top, `refs/remotes/${r.name}/${has.main}..HEAD`) : 0 };
+      }));
+      return { ...out, folder: tilde(real(at.top)), places: places.map(({ mine, ...p }) => p), main, past, project: at.rel, files: files.slice(0, FILES), total: files.length, undo: await undoable(at.top, head.sha) ? head.sha : null,
+        branches: branches.sort((a, b) => (b.name === main) - (a.name === main)), // the default branch first, then the newest
+        commits: log.split('\0').filter(Boolean).map((row) => { const [sha, author, when, subject] = row.split('\x1f'); return { sha, author, at: when, subject, picture: fs.existsSync(pictureOf(sha)), on: [...new Set(places.filter((p) => !p.mine.includes(sha)).map((p) => p.label))] }; }) };
+    },
+    /**
+     * Commit these files (all of them as they are on disk), on this branch or on a new one. Files the person did not see stay out.
+     * Returns the commit. What was staged for other files stays staged.
+     */
+    async commit({ message, files, branch }) {
+      const at = await place();
+      if (!at) throw fail(400, 'This project is not in a git repository.');
+      message = String(message || '').trim();
+      if (!message) throw fail(400, 'Describe your changes in a few words.');
+      if (busy()) throw fail(409, 'An agent is still working. Commit when it is done.');
+      const now = await status(at.top);
+      if (now.files.some((f) => f.kind === 'conflict') || halfway(at.gitDir)) throw fail(409, HALFWAY);
+      if (!now.branch && !branch) throw fail(409, 'You are not on a branch. Commit to a new branch to keep this.');
+      const want = new Set(files), chosen = now.files.filter((f) => want.has(f.path));
+      if (!chosen.length) throw fail(409, 'Nothing to commit: these files have not changed.');
+      if (branch) await this.create(branch);
+      const list = (x) => x.map((p) => p + '\0').join(''), paths = list(chosen.flatMap((f) => (f.from ? [f.path, f.from] : [f.path])));
+      const from = ['--pathspec-from-file=-', '--pathspec-file-nul'], fresh = list(chosen.filter((f) => !f.tracked).map((f) => f.path));
+      try {
+        if (fresh) await run(at.top, ['--literal-pathspecs', 'add', '--intent-to-add', ...from], fresh);
+        await run(at.top, ['--literal-pathspecs', 'commit', '--quiet', '-m', message, '--only', ...from], paths);
+      } catch (error) {
+        // Back to how it was: new files unlisted again, and no branch for a commit that did not happen.
+        if (fresh) await run(at.top, ['--literal-pathspecs', 'rm', '--cached', '--quiet', '--ignore-unmatch', ...from], fresh).catch(() => {});
+        if (branch && now.branch && now.sha) await run(at.top, ['switch', now.branch]).then(() => run(at.top, ['branch', '-d', '--', branch])).catch(() => {});
+        throw fail(409, commitError(error.message));
+      }
+      const sha = (await run(at.top, ['rev-parse', 'HEAD'])).trim();
+      if (now.sha) made.set(sha, { back: now.sha }); // the very first commit has nothing before it to go back to
+      return { sha, branch: branch || now.branch, undo: !!now.sha };
+    },
+    /** Undo the last commit: the files stay as they are, uncommitted. A merge: the branch goes back, and so does the person, to the one merged. */
+    async undo(sha) {
+      const at = await place();
+      if (!at) throw fail(400, 'This project is not in a git repository.');
+      const head = (await run(at.top, ['rev-parse', 'HEAD'])).trim();
+      if (sha !== head || !(await undoable(at.top, head))) throw fail(409, 'This cannot be undone any more: something came after it, or it was pushed.');
+      if (busy()) throw fail(409, 'An agent is still working. Undo when it is done.');
+      const { back, from } = made.get(head);
+      if (from) {
+        // --keep: refuses rather than touch a file that is not committed.
+        try { await run(at.top, ['reset', '--quiet', '--keep', back]); await run(at.top, ['switch', '--no-guess', from]); } catch (error) { throw fail(409, `Commit your changes first.\n${ending(error.message)}`); }
+      } else await run(at.top, ['reset', '--quiet', '--soft', back]);
+      made.delete(head);
+      fs.rmSync(pictureOf(head), { force: true });
+    },
+    /**
+     * Push this branch to one repository, under its own name. Never forced. into: the branch there that a request is for.
+     * → { label, repo, branch, into, url }; url: where to open a request from it, when that is known.
+     */
+    async push({ remote: name, request = false, into } = {}) {
+      const at = await place();
+      if (!at) throw fail(400, 'This project is not in a git repository.');
+      const now = await status(at.top), remote = await pick(at.top, name, now.branch);
+      if (!now.branch || !now.sha) throw fail(409, 'Commit to a branch first.');
+      const there = await branchesAt(at.top, remote);
+      if (into && !there.branches.some((b) => b.name === into)) throw fail(404, `${remote.label} has no branch “${into}” any more.`);
+      into ||= there.main;
+      if (request && (!into || into === now.branch)) throw fail(409, 'A request goes from one branch into another. Commit to a new branch first.');
+      // The branch goes on belonging to the repository it was first pushed to.
+      const own = (await run(at.top, ['config', '--get', `branch.${now.branch}.remote`]).catch(() => '')).trim();
+      let said = '';
+      try { said = (await online(at.top, ['push', ...(!own || own === '.' || own === remote.name ? ['--set-upstream'] : []), remote.name, `refs/heads/${now.branch}:refs/heads/${now.branch}`])).err; } catch (error) {
+        // So that what is new there shows up here, with Pull.
+        if (/rejected/.test(error.message)) await online(at.top, ['fetch', remote.name]).catch(() => {});
+        throw fail(409, remoteError(error.message, remote.label));
+      }
+      looked.get(remote.name)?.heads?.add(now.branch);
+      let url = null;
+      if (into && into !== now.branch) {
+        const subjects = (await run(at.top, ['log', '-50', '--reverse', '--no-merges', '--format=%s', `refs/remotes/${remote.name}/${into}..HEAD`])).split('\n').filter(Boolean);
+        const words = now.branch.split('/').pop().replace(/[-_]+/g, ' ');
+        url = requestUrl(remote.site, { branch: now.branch, into, title: subjects.length === 1 ? subjects[0] : words[0].toUpperCase() + words.slice(1), body: subjects.length > 1 ? subjects.map((x) => `- ${x}`).join('\n') : '' })
+          // A server of one's own says where, in its answer to the push.
+          || (said.match(/https?:\/\/\S+/g) || []).find((x) => { try { return new URL(x).host === remote.site?.host && /merge_requests\/new|\/pull\/new|\/compare\//.test(x); } catch { return false; } }) || null;
+      }
+      return { remote: remote.name, label: remote.label, kind: remote.kind, repo: remote.repo, branch: now.branch, into, url };
+    },
+    /** Look at a repository again: its new commits and its branches. Nothing here changes. */
+    async fetch({ remote: name } = {}) {
+      const at = await place();
+      if (!at) throw fail(400, 'This project is not in a git repository.');
+      const remote = await pick(at.top, name);
+      try {
+        await online(at.top, ['fetch', remote.name]);
+        const heads = (await online(at.top, ['ls-remote', '--heads', remote.name])).out.split('\n').map((x) => x.split('\trefs/heads/')[1]).filter(Boolean);
+        looked.set(remote.name, { at: new Date().toISOString(), heads: new Set(heads) });
+      } catch (error) { throw fail(409, remoteError(error.message, remote.label)); }
+    },
+    /** Bring in what others pushed to this branch, in one repository. */
+    async pull({ remote: name } = {}) {
+      const at = await place();
+      if (!at) throw fail(400, 'This project is not in a git repository.');
+      if (busy()) throw fail(409, 'An agent is still working. Pull when it is done.');
+      if (halfway(at.gitDir)) throw fail(409, HALFWAY);
+      const now = await status(at.top), remote = await pick(at.top, name, now.branch), ref = `refs/remotes/${remote.name}/${now.branch}`;
+      try { await online(at.top, ['fetch', remote.name]); } catch (error) { throw fail(409, remoteError(error.message, remote.label)); }
+      if (!now.branch || !(await exists(at.top, ref))) throw fail(409, `This branch is not on ${remote.label} yet, so there is nothing to pull.`);
+      await mergeOrNot(at.top, ['--no-edit', ref]);
+      return { label: remote.label, repo: remote.repo, branch: now.branch };
+    },
+    /** Merge this branch into another one (the default branch, unless told), on this computer only, and go there. */
+    async merge({ into } = {}) {
+      const at = await place();
+      if (!at) throw fail(400, 'This project is not in a git repository.');
+      if (busy()) throw fail(409, 'An agent is still working. Merge when it is done.');
+      if (halfway(at.gitDir)) throw fail(409, HALFWAY);
+      const now = await status(at.top), names = (await branchList(at.top)).map((b) => b.name);
+      if (into && !names.includes(into)) throw fail(404, `“${into}” is not on this computer any more.`);
+      into ||= await defaultBranch(at.top, names);
+      if (!now.branch || !into || into === now.branch) throw fail(409, 'Go to the branch you want to merge first.');
+      if (!(await count(at.top, `refs/heads/${into}..HEAD`))) throw fail(409, `Everything on ${now.branch} is in ${into} already.`);
+      await this.switchTo(into);
+      const back = (await run(at.top, ['rev-parse', 'HEAD'])).trim();
+      try { await mergeOrNot(at.top, ['--no-ff', '--no-edit', '-m', `Merge branch '${now.branch}'`, `refs/heads/${now.branch}`]); } catch (error) {
+        await run(at.top, ['switch', '--no-guess', now.branch]).catch(() => {});
+        throw error;
+      }
+      const sha = (await run(at.top, ['rev-parse', 'HEAD'])).trim();
+      made.set(sha, { back, from: now.branch });
+      return { sha, branch: now.branch, into };
+    },
+    /** Keep a picture of a screen with a commit. file: a PNG taken just after it. */
+    async keepPicture(sha, file) {
+      if (!made.has(sha) && !/^[0-9a-f]{40,64}$/.test(sha)) return;
+      await fs.promises.mkdir(pictures, { recursive: true });
+      const part = `${pictureOf(sha)}.part`;
+      await fs.promises.copyFile(file, part);
+      await fs.promises.rename(part, pictureOf(sha));
+    },
+    picture: (sha) => (/^[0-9a-f]{40,64}$/.test(sha || '') && fs.existsSync(pictureOf(sha)) ? pictureOf(sha) : null),
+    /** Go to a branch. from: the repository it is in, for one that is not on this computer yet; it gets its own copy here. */
+    async switchTo(name, from) {
+      const at = await place();
+      if (!at) throw fail(400, 'This project is not in a git repository.');
+      const branch = (await branchList(at.top)).find((b) => b.name === name), remote = !branch && from ? await pick(at.top, from) : null;
+      const ref = remote ? `refs/remotes/${remote.name}/${name}` : `refs/heads/${name}`;
+      if (!(branch || (remote && await exists(at.top, ref))) || name.startsWith('-')) throw fail(404, 'That branch is not there any more.');
+      if (branch?.elsewhere) throw fail(409, `“${name}” is open in another folder: ${branch.elsewhere}`);
+      const now = await status(at.top);
+      if (now.branch === name) return;
+      if (busy()) throw fail(409, 'An agent is working on this project. Switch when it is done.');
+      const own = ownFile(at.rel), open = now.files.filter((f) => f.tracked && !own(f.path)).length;
+      if (open) throw fail(409, `Commit your changes first: ${open} ${open === 1 ? 'file is' : 'files are'} not committed.`);
+      const file = at.rel ? `${at.rel}/${manifestName}` : manifestName;
+      if (!(await run(at.top, ['cat-file', '-e', `${ref}:${file}`]).then(() => true, () => false))) throw fail(409, `“${name}” does not have this project in it (no ${file}).`);
+      try { await run(at.top, ['switch', '--no-guess', ...(remote ? ['-c', name, '--track', `${remote.name}/${name}`] : [name])]); } catch (error) { throw fail(409, /would be overwritten/.test(error.message) ? `“${name}” has its own copy of a file you have not committed here. Commit it first, then switch.` : error.message); }
+    },
+    /** A new branch from here. What is not committed comes along. */
+    async create(name) {
+      const at = await place();
+      if (!at) throw fail(400, 'This project is not in a git repository.');
+      name = String(name || '').trim();
+      if (!name || name.length > 200 || name.startsWith('-') || !(await run(at.top, ['check-ref-format', `refs/heads/${name}`]).then(() => true, () => false))) throw fail(400, 'Git does not allow that name. Use letters, numbers, - and /.');
+      if (busy()) throw fail(409, 'An agent is working on this project. Make the branch when it is done.');
+      try { await run(at.top, ['switch', '-c', name]); } catch (error) { throw fail(409, error.message); }
+    },
+    /** Calls onChange when something is committed, staged or checked out, here or in a terminal. */
+    async watch(onChange) {
+      const at = await place();
+      if (!at) return null;
+      let timer;
+      try {
+        const watcher = fs.watch(at.gitDir, (event, name) => {
+          if (name && !/^(HEAD|index|FETCH_HEAD|ORIG_HEAD|packed-refs)$/.test(name)) return;
+          clearTimeout(timer); timer = setTimeout(onChange, 200);
+        });
+        watcher.on('error', () => {});
+        return watcher;
+      } catch { return null; }
+    },
+  };
+}

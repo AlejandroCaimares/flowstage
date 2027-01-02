@@ -2,15 +2,12 @@
 // Every git call is execFile('git', args) with one of these arrays: never a shell string.
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { slugOf } from '../host/git-panel-core.js';
 
 export const BRANCH_PREFIX = 'flowstage/';
 
 /** A page name → a branch-safe slug: lowercase [a-z0-9-], no leading/trailing or doubled dashes, at most 40 chars. */
-export function branchSlug(name) {
-  const slug = String(name || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
-  return slug || 'iteration';
-}
+export const branchSlug = (name) => slugOf(name) || 'iteration';
 
 /** A slug not yet taken (by an existing branch or another page). */
 export function freeSlug(name, taken) {

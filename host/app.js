@@ -22,6 +22,7 @@ import { createMultiplayer } from './multiplayer.js';
 import { createDesign } from './design.js';
 import { createWhereUsed } from './where-used.js';
 import { createSwitcher, CHEVRON } from './switcher.js';
+import { createGitPanel } from './git-panel.js';
 import { createRecorder } from './record.js';
 import { backgroundCss, backgroundTextColor, presentBackground } from './present-background-core.js';
 import { backgroundControl } from './present-background.js';
@@ -479,6 +480,7 @@ function renderTopbar() {
   moreBtn.innerHTML = MORE_ICON;
   // Icons only; each one is named by its tooltip (data-tb). One floating button per job; Share and Present sit together: both show the work to people.
   const groups = [
+    real && ctx.git ? ctx.git.button() : [],
     [
     !ctx.static && real && ctx.comments && canBuildFigma(ctx) ?
       h('button',{class:'btn primary','data-fs':'build-figma-reference',onclick:()=>openReferenceBuild(ctx)},'Build with agent') : null,
@@ -893,6 +895,7 @@ async function boot() {
   ctx.design.load();
   if (!ctx.static) ctx.share = createShare(ctx);
   if (!ctx.static) ctx.switcher = createSwitcher(ctx);
+  if (!ctx.static && !ctx.guest) ctx.git = createGitPanel(ctx);
   if (!ctx.static) {
     // The sheet loads when it is opened, or when a phone drives this window.
     const sheet = lazy(async () => {
@@ -1020,6 +1023,8 @@ function listen() {
   es.addEventListener('open', () => ctx.board.refresh());
   es.addEventListener('app', () => { ctx.whereUsed?.reset?.(); ctx.view?.reload?.({ soft: true }); });
   es.addEventListener('branches', () => ctx.view?.onBranches?.());
+  // Files saved here change what is not committed, too.
+  for (const event of ['git', 'open', 'app', 'manifest', 'board', 'comments', 'docs', 'tokens']) es.addEventListener(event, () => ctx.git?.refresh());
   es.addEventListener('tokens', () => { ctx.view?.onTokens?.(); ctx.design?.onTokens(); });
   es.addEventListener('docs', () => { ctx.view?.onDocs?.(); });
   es.addEventListener('tokenedits', () => ctx.view?.onTokenEdits?.());

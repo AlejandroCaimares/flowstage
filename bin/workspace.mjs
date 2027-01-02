@@ -66,6 +66,7 @@ import { readBoard, saveBoard, saveBoardChanges } from './board.mjs';
 import { saveVariants } from './variants.mjs';
 import { createBranches } from './branches.mjs';
 import { isSlug } from './branches-core.mjs';
+import { createRepo } from './repo.mjs';
 import { saveVariations } from './variations.mjs';
 import { BOARD_ASSETS } from '../host/annotation-core.js';
 import { boardAssetFile, saveAsset, SVG_CSP } from './assets.mjs';
@@ -271,6 +272,8 @@ async function dev(args) {
     trusted: async () => projectAt(await readList(), await fsp.realpath(dir))?.trusted !== false,
     emit: (data) => { for (const res of clients) if (res.ownComputer) res.write(`event: chat\ndata: ${JSON.stringify(data)}\n\n`); } });
   process.on('exit', chat.close);
+  const repo = createRepo({ dir, busy: chat.busy, manifestName: MANIFEST,
+    allowed: async () => projectAt(await readList(), await fsp.realpath(dir))?.trusted !== false });
 
   // Manifest edits reload the host; static app edits reload the frames.
   const watchError = (error) => console.log(c.yellow(`  File watcher stopped: ${error.code || error.message}`));
@@ -297,6 +300,8 @@ async function dev(args) {
       catch (e) { console.log(c.red(e.message)); broadcast('error', { message: e.message }); }
     }, 120);
   }).on('error', watchError);
+
+  if (!captureCache) repo.watch(() => broadcast('git')).catch(() => {});
 
   // Token files (Phase C) anywhere in the project: the Tokens page reloads them.
   let tokensWatch = 0;
@@ -1150,6 +1155,39 @@ async function dev(args) {
           res.writeHead(200, { 'Content-Type': MIME[path.extname(real).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" });
           return res.end(await fsp.readFile(real));
         } catch { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('No such picture.'); }
+      }
+      // The project's own repository, for the branch button: this computer only, and only what the person pressed.
+      if (p === '/__fs/git/picture.png') {
+        const file = isLocalWorkspaceRequest(req, local) ? repo.picture(u.searchParams.get('sha')) : null;
+        if (!file) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('No picture.'); }
+        return sendFile(res, file);
+      }
+      if (p === '/__fs/git') {
+        if (!isLocalWorkspaceRequest(req, local)) return json(403, { error: 'Git works on this computer only.' });
+        try {
+          if (req.method === 'GET') return json(200, await repo.state({ full: u.searchParams.has('full') }));
+          if (req.method !== 'POST') return json(405, { error: 'Use GET or POST.' });
+          const body = JSON.parse((await readBody(req, 1 << 20)) || '{}');
+          if (body?.action === 'commit') {
+            if (!Array.isArray(body.files) || body.files.some((f) => typeof f !== 'string') || String(body.message || '').length > 5000) return json(400, { error: 'Choose what to commit.' });
+            const done = await repo.commit({ message: body.message, files: body.files, branch: body.branch ? String(body.branch) : null });
+            broadcast('git');
+            // What it looked like, for the list of commits. It comes when it is ready; a commit never waits for it.
+            const screen = (manifest.screens || []).find((s) => s.id === body.screen);
+            if (shooter && screen) shooter.get(screen, body.theme === 'dark' ? 'dark' : 'light', tweakDefaults(manifest)).then((file) => repo.keepPicture(done.sha, file)).then(() => broadcast('git')).catch(() => {});
+            return json(200, { ok: true, ...done });
+          }
+          const name = (x) => (typeof x === 'string' && x ? x : undefined);
+          if (['undo', 'push', 'pull', 'merge', 'fetch'].includes(body?.action)) {
+            const done = await (body.action === 'undo' ? repo.undo(String(body.sha)) : repo[body.action]({ remote: name(body.remote), into: name(body.into), request: body.request === true }));
+            broadcast('git');
+            return json(200, { ok: true, ...done });
+          }
+          if (typeof body?.name !== 'string' || !['switch', 'create'].includes(body.action)) return json(400, { error: 'Choose a branch.' });
+          await (body.action === 'switch' ? repo.switchTo(body.name, name(body.remote)) : repo.create(body.name));
+          broadcast('git');
+          return json(200, { ok: true });
+        } catch (e) { return json(e.status || 500, { error: e.message }); }
       }
       // Branch-backed iterations (B5): status, create, diff, merge, drop. Nothing here pushes.
       if (req.method === 'GET' && p === '/__fs/branches') {
