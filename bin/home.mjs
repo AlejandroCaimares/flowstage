@@ -24,7 +24,7 @@ import { importFigmaProject } from './figma-import.mjs';
 import { figmaImportInput } from '../host/figma-import-core.js';
 import { importFolder, importGit } from './import.mjs';
 import { installArgs, projectCommands, runCommand } from './git-import-core.mjs';
-import { MIME, readBody, lanAddresses } from './net.mjs';
+import { MIME, answersOnIPv6, readBody, lanAddresses } from './net.mjs';
 import { HOSTS, loginCmd, LOGIN_MARK } from './publish.mjs';
 import { addSystem, connectProject, readSystems, removeSystem } from './design-systems.mjs';
 
@@ -555,6 +555,7 @@ export async function homeServer({ port = HOME_PORT, checkManifest, cloud = clou
   });
   let auth;
   const issue=attachFigmaLink(server,{id:'home',name:'Flowstage Home'});
+  if (port && await answersOnIPv6(port)) throw Object.assign(new Error(`Port ${port} is taken.`), { code: 'EADDRINUSE' });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
   auth=figmaAuthorization(server.address().port);
   return server;

@@ -1,5 +1,6 @@
 // Small helpers the dev server and the projects home share.
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 
 export const MIME = {
@@ -48,8 +49,16 @@ export function byteRange(header, size) {
 
 /** The first free port from `start`. Both loopback addresses count: Vite, for one, listens on ::1 only. */
 export async function freePort(start) {
-  for (let port = start; ; port++) if (await canListen(port, '127.0.0.1') && await canListen(port, '::1')) return port;
+  for (let port = start; ; port++) if (await canListen(port, '127.0.0.1') && await canListen(port, '::1') && !await answersOnIPv6(port)) return port;
 }
+/**
+ * Does another program have this port on ::1? A browser tries that address first for "localhost", so it would open that program.
+ * Asked by connecting: one that listens on every address (AirPlay on port 5000) does not stop anybody from listening on 127.0.0.1.
+ */
+export const answersOnIPv6 = (port) => new Promise((resolve) => {
+  const s = net.connect({ port, host: '::1' }), tell = (yes) => { s.destroy(); resolve(yes); };
+  s.once('connect', () => tell(true)); s.once('error', () => tell(false)); s.setTimeout(1000, () => tell(false));
+});
 const canListen = (port, host) => new Promise((resolve, reject) => {
   const s = http.createServer();
   // A machine without IPv6 has no ::1 to be taken.

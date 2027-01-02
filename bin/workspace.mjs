@@ -54,7 +54,7 @@ import { setupBrowser, warmBrowser } from './setup-browser.mjs';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
 import { publishCmd, unpublishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
 import { addProject, ensureLocationFor, findProject, projectAt, readList, setProject } from './projects.mjs';
-import { MIME, readBody, lanAddresses, acceptsGzip, byteRange, freePort } from './net.mjs';
+import { MIME, readBody, lanAddresses, acceptsGzip, answersOnIPv6, byteRange, freePort } from './net.mjs';
 import { createAppProxy, guestAppUrl, isLoopbackUrl } from './proxy.mjs';
 import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
 import { desktopCmd, offerDock } from './desktop.mjs';
@@ -194,16 +194,15 @@ async function waitForUrl(url, ms = 90000) {
   return false;
 }
 
-function listen(server, port, address = '127.0.0.1') {
-  return new Promise((resolve, reject) => {
-    const tryPort = (p, left) => {
-      server.once('error', (e) => {
-        if (e.code === 'EADDRINUSE' && left > 0) tryPort(p + 1, left - 1); else reject(e);
-      });
-      server.listen(p, address, () => resolve(server.address().port));
-    };
-    tryPort(port, 20);
-  });
+/** Listen on this port, or on the next one that is free. → the port. */
+async function listen(server, port, address = '127.0.0.1') {
+  for (let p = port, left = 20; ; p++, left--) {
+    if (p && left && await answersOnIPv6(p)) continue;
+    try {
+      await new Promise((resolve, reject) => { server.once('error', reject); server.listen(p, address, () => { server.off('error', reject); resolve(); }); });
+      return server.address().port;
+    } catch (e) { if (e.code !== 'EADDRINUSE' || !left) throw e; }
+  }
 }
 
 async function dev(args) {

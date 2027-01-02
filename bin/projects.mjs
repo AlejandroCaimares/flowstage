@@ -7,6 +7,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { readStore } from '../host/comments-core.js';
+import { answersOnIPv6 } from './net.mjs';
 
 export const MANIFEST = 'flowstage.json';
 export const HOME_PORT = 4400;
@@ -71,9 +72,9 @@ export function projectAt(list, dir) {
   return { name: path.basename(dir), path: dir, ...project, remote, trusted: project?.trusted === true };
 }
 
-/** Is something listening on 127.0.0.1:port? */
-export function portBusy(port) {
-  return new Promise((resolve) => {
+/** Would http://localhost:port open something else? */
+export async function portBusy(port) {
+  return await answersOnIPv6(port) || new Promise((resolve) => {
     const s = http.createServer();
     s.once('error', () => resolve(true));
     s.listen(port, '127.0.0.1', () => s.close(() => resolve(false)));
