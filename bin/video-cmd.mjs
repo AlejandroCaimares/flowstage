@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
+import { ownPort } from './net.mjs';
 import { launchChrome, firstPage, connect, sleep } from './cdp.mjs';
 import { backgroundTextColor, parseBackground } from '../host/present-background-core.js';
 import {
@@ -33,7 +34,7 @@ class FlowFailed extends Error {}
 export async function startServer(dir, { verbose } = {}) {
   const env = { ...process.env, FLOWSTAGE_NO_REGISTRY: '1', FLOWSTAGE_NO_WELCOME: '1', FLOWSTAGE_ISOLATED: '1' };
   delete env.FLOWSTAGE_PORT;
-  const port = 4900 + Math.floor(Math.random() * 400);
+  const port = await ownPort(); // never a low one: Chrome refuses to open some of those, such as 5060
   const group = process.platform !== 'win32'; // its own process group, so stopping it stops the app it started too
   const child = spawn(process.execPath, [CLI, 'dev', dir, '--port', String(port), '--no-cover'], { env, detached: group, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';

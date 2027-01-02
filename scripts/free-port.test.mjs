@@ -7,6 +7,7 @@ import test from 'node:test';
 import { startServer } from '../bin/diff.mjs';
 import { freePort } from '../bin/net.mjs';
 import { portBusy } from '../bin/projects.mjs';
+import { startServer as startExport } from '../bin/video-cmd.mjs';
 import { startHost } from './smoke-helpers.mjs';
 
 const listen = (host) => new Promise((resolve, reject) => {
@@ -49,4 +50,11 @@ test('two versions of an app that start at the same moment do not show each othe
     return (await fetch(url)).text();
   }));
   assert.deepEqual(shown, ['<p>before</p>', '<p>after</p>']);
+});
+
+test('the server for an export is never on a port that Chrome refuses to open', async (t) => {
+  t.mock.method(Math, 'random', () => 0.4); // 5060, when it was picked by chance from 4900 to 5299
+  const { url, stop } = await startExport('examples/barista');
+  t.after(stop);
+  assert.ok(Number(new URL(url).port) > 10080, `${url}: the last port that Chrome refuses is 10080`);
 });
