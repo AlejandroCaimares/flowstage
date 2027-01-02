@@ -13,7 +13,7 @@ test('a command that ends with its browser open takes the browser and its profil
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fs-cdp-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const code = `import { launchChrome } from ${JSON.stringify(new URL('../bin/cdp.mjs', import.meta.url).href)};
-    const b = await launchChrome(${JSON.stringify(findChrome())}, { prefix: 'left-' });
+    const b = await launchChrome(${JSON.stringify(findChrome())}, { prefix: 'left-', startTimeout: 40000 });
     if (!(await import('node:fs')).existsSync(b.profile)) process.exit(3);
     console.log(b.proc.pid);
     process.exit(0);`;

@@ -365,8 +365,9 @@ test('Ask for a change: the box takes the toolbar’s place, and clicking a part
 
 test('an answer that arrives late does not undo what came after it: a finished task stays finished', async (t) => {
   const { tmp, dir } = tmpProject();
+  // It works for a moment, so that the page asks while the task is not done yet.
   const fake = path.join(tmp, 'claude'), was = process.env.FLOWSTAGE_CLAUDE_BIN;
-  fs.writeFileSync(fake, `#!${process.execPath}\nif (process.argv[2] === 'auth') console.log('{"loggedIn":true}');\nelse { console.log('{"type":"system","session_id":"s"}'); console.log('{"type":"result","is_error":false}'); }\n`, { mode: 0o755 });
+  fs.writeFileSync(fake, `#!${process.execPath}\nif (process.argv[2] === 'auth') console.log('{"loggedIn":true}');\nelse { console.log('{"type":"system","session_id":"s"}'); setTimeout(() => console.log('{"type":"result","is_error":false}'), 1500); }\n`, { mode: 0o755 });
   process.env.FLOWSTAGE_CLAUDE_BIN = fake;
   let host;
   try { host = await startHost(dir); } finally { if (was === undefined) delete process.env.FLOWSTAGE_CLAUDE_BIN; else process.env.FLOWSTAGE_CLAUDE_BIN = was; }

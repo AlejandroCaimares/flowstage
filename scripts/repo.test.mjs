@@ -28,7 +28,7 @@ function scratch() {
   fs.writeFileSync(path.join(dir, 'comments.json'), '{"comments":[]}\n');
   fs.writeFileSync(path.join(dir, 'app', 'index.html'), '<h1>Base</h1>\n');
   g(top, 'add', '.'); g(top, 'commit', '-q', '-m', 'the project');
-  return { base, top, dir, done: () => fs.rmSync(base, { recursive: true, force: true }) };
+  return { base, top, dir, done: () => fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) }; // a browser that was just ended may still write there
 }
 
 test('git status is read with spaces, renames, conflicts and no commits yet', () => {
