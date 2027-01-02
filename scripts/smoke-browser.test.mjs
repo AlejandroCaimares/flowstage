@@ -398,7 +398,9 @@ test('an answer that arrives late does not undo what came after it: a finished t
       };
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', bubbles: true, cancelable: true }));
       const box = $('#askbox [data-fs="chat-input"]');
-      box.value = 'Calmer, please'; box.dispatchEvent(new Event('input'));
+      box.value = 'Calmer, please';
+      // Before the Canvas has gone to the screen, this would be a question in the chat, not a task about the screen.
+      await until('the screen it is about', () => { box.dispatchEvent(new Event('input')); return $('#askbox .ch-where')?.textContent.trim() !== 'Canvas'; });
       box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       await until('the task done', () => pill('done'));
       if (!held.chat || !held.comments) return 'nothing was late: ' + JSON.stringify(held);
