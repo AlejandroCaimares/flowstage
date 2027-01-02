@@ -1,9 +1,25 @@
 // Headless Chrome over the DevTools protocol, shared by `flowstage shot`, `flowstage video` and canvas pictures.
 // Real time only: virtual time stalls on the dev server's live-reload stream and breaks frames and network.
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+
+// Browsers still open when this process ends. Nothing can be waited for by then, so they are ended and cleared away in one go.
+const open = new Map(); // profile folder → its Chrome
+process.on('exit', () => {
+  for (const proc of open.values()) { try { proc.kill('SIGKILL'); } catch {} }
+  for (const profile of open.keys()) {
+    // Chrome's helpers outlive it for a moment, and would write the folder back. They carry its name.
+    if (process.platform !== 'win32') spawnSync('pkill', ['-9', '-f', profile], { stdio: 'ignore' });
+    for (let i = 0; i < 20; i++) {
+      try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 }); } catch {}
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      if (!fs.existsSync(profile)) break;
+    }
+  }
+});
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -18,6 +34,7 @@ export async function launchChrome(chrome, { size, prefix = 'flowstage-chrome-',
     '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--remote-debugging-port=0',
     `--user-data-dir=${profile}`, ...(size ? [`--window-size=${size.w},${size.h}`] : []), ...args, 'about:blank',
   ], { stdio: 'ignore' });
+  open.set(profile, proc);
   let closed = false;
   const close = async () => {
     if (closed) return;
@@ -27,7 +44,7 @@ export async function launchChrome(chrome, { size, prefix = 'flowstage-chrome-',
     // unref: once Chrome is gone, this timer must not keep a finished command waiting.
     await Promise.race([gone, new Promise((r) => setTimeout(r, 3000).unref())]);
     // Chrome's helpers can still be writing to the profile for a moment after the main process exits.
-    await fsp.rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }).catch(() => {});
+    await fsp.rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 }).then(() => open.delete(profile), () => {});
   };
   for (let i = 0; i < Math.ceil(startTimeout / 150); i++) {
     if (proc.exitCode !== null) break;
