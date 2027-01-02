@@ -1480,6 +1480,10 @@
         [clone].concat(Array.from(clone.querySelectorAll('*'))).forEach(function (node) {
           Array.from(node.attributes).forEach(function (attr) {
             if (/^on|href$/i.test(attr.name) || /url\(\s*[^#]/i.test(attr.value)) node.removeAttribute(attr.name);
+            // Figma reads no CSS variables and paints them black, so write the value in.
+            else if (/var\(/.test(attr.value)) node.setAttribute(attr.name, attr.value.replace(/var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*(?:\([^()]*\))?[^()]*))?\)/g, function (_, name, fallback) {
+              return cs.getPropertyValue(name).trim() || fallback || '';
+            }));
           });
         });
         n.svg = clone.outerHTML.replace(/currentColor/gi, cs.color);
