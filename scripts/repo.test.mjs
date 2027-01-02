@@ -10,7 +10,7 @@ import { commitError, createRepo, parseRepoStatus, remoteError, remoteSite, requ
 import { createAccounts } from '../bin/accounts.mjs';
 import { mergeJson } from '../bin/merge.mjs';
 import { encodePng } from '../bin/png.mjs';
-import { difference, tokenChanges } from '../bin/version-changes.mjs';
+import { difference, plain, tokenChanges } from '../bin/version-changes.mjs';
 import { alignSteps } from '../host/version-board-core.js';
 import { ago, branchFor, commitName, fileLabel, headline, looksPrivate, suggestions } from '../host/git-panel-core.js';
 import { CLI, startHost } from './smoke-helpers.mjs';
@@ -541,6 +541,10 @@ test('a few faint pixels are no change; a clear one, or a faint one everywhere, 
   const shot = (n, by) => { const pixels = new Uint8ClampedArray(200 * 200 * 4).fill(200); for (let i = 0; i < n; i++) pixels[i * 4] += by; return Buffer.from(encodePng({ width: 200, height: 200, pixels })); };
   const now = shot(0, 0);
   assert.deepEqual([[0, 0], [15, 12], [1, 60], [40000, 3]].map(([n, by]) => difference(now, shot(n, by))), [null, null, [{ x: 0, y: 0, w: 0.04, h: 0.04 }], []]);
+  // When nothing on the screen says that it changed: the grain of blurred glass is none, a small mark or another shade is.
+  assert.deepEqual([[40000, 2], [200, 12], [40, 30], [3, 55], [8, 100], [80, 40], [40000, 6]].map(([n, by]) => plain(now, shot(n, -by))), [false, false, false, false, true, true, true]);
+  const bar = (top, high) => { const pixels = new Uint8ClampedArray(200 * 200 * 4).fill(255); for (let i = top * 200; i < (top + high) * 200; i++) pixels.set([0, 0, 0], i * 4); return Buffer.from(encodePng({ width: 200, height: 200, pixels })); };
+  assert.deepEqual([bar(22, 9), bar(24, 9), bar(20, 12)].map((b) => plain(bar(20, 9), b)), [false, true, true], 'a little lower is none, further or larger is');
 });
 
 test('tokens are compared by value in each mode, and one in a file and in the CSS is told once', () => {

@@ -52,6 +52,14 @@ export async function freePort(start) {
   for (let port = start; ; port++) if (await canListen(port, '127.0.0.1') && await canListen(port, '::1') && !await answersOnIPv6(port)) return port;
 }
 /**
+ * A free port that nobody else is about to take: the system gives each one that asks a different port. For servers that start at
+ * the same moment, such as two versions of one app: the first free port from 5180 would be the same for both.
+ */
+export const ownPort = () => new Promise((resolve, reject) => {
+  const s = net.createServer().once('error', reject);
+  s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(freePort(port))); });
+});
+/**
  * Does another program have this port on ::1? A browser tries that address first for "localhost", so it would open that program.
  * Asked by connecting: one that listens on every address (AirPlay on port 5000) does not stop anybody from listening on 127.0.0.1.
  */

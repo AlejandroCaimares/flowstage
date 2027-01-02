@@ -11,7 +11,7 @@ import { galleryStories } from '../host/components-core.js';
 import { flowSteps } from '../host/flow-board-core.js';
 import { startServer } from './diff.mjs';
 import { alignSteps } from '../host/version-board-core.js';
-import { difference, tokenChanges, tokensIn } from './version-changes.mjs';
+import { difference, plain, tokenChanges, tokensIn } from './version-changes.mjs';
 import { lookChanges } from './version-details.mjs';
 
 const KEEP = 40, IDLE = 20000, AT_ONCE = 3, FILES = 30000;
@@ -146,10 +146,16 @@ export function createVersions({ dir, git, tweakDefaults = () => ({}), serve = s
     for (const { x } of old.sort((a, b) => b.at - a.at).slice(KEEP)) await fs.rm(path.join(folder, x), { recursive: true, force: true }).catch(() => {});
   }
 
-  const differ = async (x, y) => difference(...await Promise.all([fs.readFile(x), fs.readFile(y)]));
   /** What exactly differs, in words: { list, more }. null when it cannot be told. */
   async function details(x, y) {
     try { return lookChanges(...await Promise.all([x, y].map(async (f) => JSON.parse(await fs.readFile(lookFile(f), 'utf8'))))); } catch { return null; }
+  }
+  /** Two pictures → { where, what }, or null when nothing changed. When all that is on them is the same, a grain is no change. */
+  async function differ(x, y) {
+    const files = await Promise.all([fs.readFile(x), fs.readFile(y)]), where = difference(...files);
+    if (!where) return null;
+    const what = await details(x, y);
+    return what && !what.list.length && !plain(...files) ? null : { where, what };
   }
   const byId = (list) => new Map((list || []).map((x) => [x.id, x]));
 
@@ -182,8 +188,8 @@ export function createVersions({ dir, git, tweakDefaults = () => ({}), serve = s
         const [before, after] = await Promise.all([had && play(at, from, id, theme), has && play(at, to, id, theme)]);
         const steps = [];
         for (const [x, y] of alignSteps(had ? flowSteps(flowsA.get(id), a) : [], has ? flowSteps(flowsB.get(id), b) : [])) {
-          const where = x && y ? await differ(stepFile(from, id, x.n, theme), stepFile(to, id, y.n, theme)) : null;
-          steps.push({ title: (y || x).step.title || `Step ${(y || x).n}`, before: x?.n ?? null, after: y?.n ?? null, is: !x ? 'new' : !y ? 'gone' : where ? 'changed' : 'same', where, ...(where ? { what: await details(stepFile(from, id, x.n, theme), stepFile(to, id, y.n, theme)) } : {}) });
+          const change = x && y ? await differ(stepFile(from, id, x.n, theme), stepFile(to, id, y.n, theme)) : null;
+          steps.push({ title: (y || x).step.title || `Step ${(y || x).n}`, before: x?.n ?? null, after: y?.n ?? null, is: !x ? 'new' : !y ? 'gone' : change ? 'changed' : 'same', where: change?.where ?? null, ...(change ? { what: change.what } : {}) });
         }
         return { is: !had ? 'new' : !has ? 'gone' : steps.some((x) => x.is !== 'same') ? 'changed' : 'same', steps, spots: { before: before || {}, after: after || {} } };
       };
@@ -209,8 +215,8 @@ export function createVersions({ dir, git, tweakDefaults = () => ({}), serve = s
         }));
       }
       const look = async (id, had, has) => {
-        const [x, y] = await Promise.all([had && picture(at, from, id, theme), has && picture(at, to, id, theme)]), where = x && y ? await differ(x, y) : null;
-        return !x ? { is: 'new' } : !y ? { is: 'gone' } : where ? { is: 'changed', where, what: await details(x, y) } : { is: 'same' };
+        const [x, y] = await Promise.all([had && picture(at, from, id, theme), has && picture(at, to, id, theme)]), change = x && y ? await differ(x, y) : null;
+        return !x ? { is: 'new' } : !y ? { is: 'gone' } : change ? { is: 'changed', ...change } : { is: 'same' };
       };
       // Screens first: they are what people look for.
       await each('screens', screens, screensA, screensB, AT_ONCE, look);

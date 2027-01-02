@@ -54,7 +54,7 @@ import { setupBrowser, warmBrowser } from './setup-browser.mjs';
 import { findChrome, BROWSER_NAMES } from './browsers.mjs';
 import { publishCmd, unpublishCmd, syncComments, readPublished, loginCmd, LOGIN_MARK, HOSTS } from './publish.mjs';
 import { addProject, ensureLocationFor, findProject, projectAt, readList, setProject } from './projects.mjs';
-import { MIME, readBody, lanAddresses, acceptsGzip, answersOnIPv6, byteRange, freePort } from './net.mjs';
+import { MIME, readBody, lanAddresses, acceptsGzip, answersOnIPv6, byteRange, freePort, ownPort } from './net.mjs';
 import { createAppProxy, guestAppUrl, isLoopbackUrl } from './proxy.mjs';
 import { homeCmd, projectsCmd, addCmd, scanCmd, removeCmd, projectsApi, startHome } from './home.mjs';
 import { desktopCmd, offerDock } from './desktop.mjs';
@@ -1749,7 +1749,8 @@ async function dev(args) {
   const a = { ...(manifest.app || {}) };
   let appPort = a.port;
   if (/\{port\}/.test((a.url || '') + (a.command || '') + (a.argv || []).join(' '))) {
-    const p = args['app-port'] ? Number(args['app-port']) : await freePort(Number(a.port || 5180));
+    // Servers for pictures start several at once, each with its own copy of the app.
+    const p = args['app-port'] ? Number(args['app-port']) : await (process.env.FLOWSTAGE_ISOLATED === '1' ? ownPort() : freePort(Number(a.port || 5180)));
     appPort = p;
     if (Array.isArray(a.argv)) a.argv = a.argv.map((arg) => arg.replaceAll('{port}', p));
     a.url = (a.url || 'http://localhost:{port}').replaceAll('{port}', p);

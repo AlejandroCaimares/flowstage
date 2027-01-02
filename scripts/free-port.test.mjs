@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { startServer } from '../bin/diff.mjs';
 import { freePort } from '../bin/net.mjs';
 import { portBusy } from '../bin/projects.mjs';
 import { startHost } from './smoke-helpers.mjs';
@@ -26,4 +30,23 @@ test('a workspace does not take a port where a browser would open another progra
   t.after(() => srv.kill());
   assert.notEqual(Number(new URL(url).port), port);
   assert.match(await (await fetch(url.replace('127.0.0.1', 'localhost'), { headers: { Connection: 'close' } })).text(), /Flowstage/);
+});
+
+test('two versions of an app that start at the same moment do not show each other', async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'flowstage-two-')), over = new AbortController();
+  // Like Vite: it takes a moment before it listens, and gives up when the port is taken.
+  const app = (says) => `setTimeout(() => require('node:http').createServer((q, r) => r.end('<p>${says}</p>')).listen(process.argv[2], '127.0.0.1'), 700);`;
+  const servers = await Promise.all(['before', 'after'].map(async (says) => {
+    const dir = path.join(home, says);
+    await fs.mkdir(dir);
+    await fs.writeFile(path.join(dir, 'app.cjs'), app(says));
+    await fs.writeFile(path.join(dir, 'flowstage.json'), JSON.stringify({ name: says, app: { url: 'http://127.0.0.1:{port}', command: 'node app.cjs {port}' }, screens: [{ id: 'home', title: 'Home', path: '/' }] }));
+    return dir;
+  })).then((dirs) => dirs.map((dir) => startServer(dir, path.join(dir, 'cache'), over.signal, true)));
+  t.after(async () => { await Promise.all(servers.map((s) => s.stop())); await fs.rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+  const shown = await Promise.all(servers.map(async (s) => {
+    const { app: { url } } = await (await fetch(`${await s.ready}/__fs/manifest`)).json();
+    return (await fetch(url)).text();
+  }));
+  assert.deepEqual(shown, ['<p>before</p>', '<p>after</p>']);
 });
