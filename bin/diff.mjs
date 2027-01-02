@@ -41,8 +41,8 @@ async function commitId(cwd, ref) {
   catch { throw new Error(`Unknown git commit or ref "${ref}".`); }
 }
 
-function startServer(dir, cache, signal, app) {
-  const env = { ...process.env, FLOWSTAGE_NO_REGISTRY: '1', FLOWSTAGE_NO_WELCOME: '1', FLOWSTAGE_ISOLATED: '1', FLOWSTAGE_SHOT_CACHE: cache };
+export function startServer(dir, cache, signal, app, more) {
+  const env = { ...process.env, ...more, FLOWSTAGE_NO_REGISTRY: '1', FLOWSTAGE_NO_WELCOME: '1', FLOWSTAGE_ISOLATED: '1', FLOWSTAGE_SHOT_CACHE: cache };
   const child = spawn(process.execPath, [CLI, 'dev', dir, '--port', '0', ...(app ? [] : ['--no-app']), '--no-cover', '--no-open'],
     { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const exit = new Promise((resolve) => {

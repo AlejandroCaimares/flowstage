@@ -10,6 +10,24 @@ const TO_FLOW = '<svg width="12" height="12" viewBox="0 0 12 12" fill="currentCo
 const toFlow = (label, run) => h('button', { class: 'cv-to-flow', type: 'button', title: label, 'aria-label': label,
   onclick: (e) => { e.stopPropagation(); run(); }, ondblclick: (e) => e.stopPropagation(), html: TO_FLOW + '<span>View in Flow</span>' });
 
+/** An arrow into every step: from the spot that was touched, or dashed when the story moves to another device. → the SVG's inside. */
+export function flowArrows(cards, spots) {
+  const id = 'cv-flow-head';
+  let out = `<defs><marker id="${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--arrow)"/></marker></defs>`;
+  cards.forEach((card, i) => {
+    const before = cards[i - 1];
+    if (!before) return;
+    const spot = card.link === 'tap' && spots?.get(card.n);
+    const own = spot && spot.surface === card.surface.id ? spot : null;
+    const sx = own ? before.x + own.x : before.x + before.w, sy = own ? before.y + own.y : before.y + before.h / 2;
+    const ex = card.x - 6, ey = Math.min(card.y + card.h - 60, Math.max(card.y + 60, sy));
+    const bend = Math.max(40, (ex - sx) * 0.45);
+    out += `<path class="cv-arrow${card.link === 'handoff' ? ' dashed' : ''}" marker-end="url(#${id})" d="M${sx},${sy} C${sx + bend},${sy} ${ex - bend},${ey} ${ex},${ey}"/>`;
+    if (own) out += `<circle class="cv-hot" cx="${sx}" cy="${sy}" r="14"/>`;
+  });
+  return out;
+}
+
 /** opts: sizeOf(device id) → { w, h }; gap; open(flow id, step) plays the flow from there. */
 export function flowCards(ctx, { sizeOf, gap = FLOW_GAP, open }) {
   const flows = new Map((ctx.manifest.flows || []).map((flow) => [flow.id, flow]));
@@ -65,27 +83,9 @@ export function flowCards(ctx, { sizeOf, gap = FLOW_GAP, open }) {
     refresh(view);
   }
 
-  /** An arrow into every step: from the spot that was touched, or dashed when the story moves to another device. */
-  function drawArrows(view, spots) {
-    const id = 'cv-flow-head';
-    let out = `<defs><marker id="${id}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--arrow)"/></marker></defs>`;
-    view.cards.forEach((card, i) => {
-      const before = view.cards[i - 1];
-      if (!before) return;
-      const spot = card.link === 'tap' && spots?.get(card.n);
-      const own = spot && spot.surface === card.surface.id ? spot : null;
-      const sx = own ? before.x + own.x : before.x + before.w, sy = own ? before.y + own.y : before.y + before.h / 2;
-      const ex = card.x - 6, ey = Math.min(card.y + card.h - 60, Math.max(card.y + 60, sy));
-      const bend = Math.max(40, (ex - sx) * 0.45);
-      out += `<path class="cv-arrow${card.link === 'handoff' ? ' dashed' : ''}" marker-end="url(#${id})" d="M${sx},${sy} C${sx + bend},${sy} ${ex - bend},${ey} ${ex},${ey}"/>`;
-      if (own) out += `<circle class="cv-hot" cx="${sx}" cy="${sy}" r="14"/>`;
-    });
-    view.arrows.innerHTML = out;
-  }
-
   function refresh(view) {
     const shot = shots.get(view.flow);
-    drawArrows(view, shot?.steps);
+    view.arrows.innerHTML = flowArrows(view.cards, shot?.steps);
     for (const card of view.cards) {
       const ready = shot?.steps.has(card.n);
       if (ready && card.epoch !== epoch) { card.epoch = epoch; card.size = null; }

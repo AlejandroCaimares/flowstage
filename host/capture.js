@@ -4,6 +4,7 @@ import { h, sleep, waitFor } from './util.js';
 import { authPath, localRoute } from './routes-path-core.js';
 import { fitPreview, resizePreview } from './component-size.js';
 import { createFrame } from './frame.js';
+import { lookAt } from './look.js';
 import { mountSheet } from './capture-sheet.js';
 import { mountFlowCapture } from './flow-capture.js';
 
@@ -65,8 +66,8 @@ export function mountCapture(root, ctx, route) {
       }
       // Every name on the screen (flowstage targets), when the bridge is new enough to list them.
       const targets = f.bridge ? await f.rpc('targets', {}, 3000).catch(() => null) : null;
-      const b = wrap.getBoundingClientRect();
-      window.__fsCapture = { ready: true, rect: { x: b.left, y: b.top, w: b.width, h: b.height }, rects, targets };
+      const b = wrap.getBoundingClientRect(), look = await lookAt(f);
+      window.__fsCapture = { ready: true, rect: { x: b.left, y: b.top, w: b.width, h: b.height }, rects, targets, ...(look ? { look } : {}) };
     } catch (e) {
       window.__fsCapture = { ready: true, error: String(e && e.message || e) };
     }

@@ -50,3 +50,11 @@ export function fileLabel(path, project = '') {
   const name = path.replace(/\/$/, '').split('/').pop();
   return (inside !== null && own[inside]) || (/\.(png|jpe?g|webp|gif|avif|svg|ico)$/i.test(name) ? `Image: ${name}` : /\.(woff2?|ttf|otf)$/i.test(name) ? `Font: ${name}` : name);
 }
+
+/** A commit's description when the person wrote none: "Update style.css and 2 more". '' without files. */
+export function commitName(files, project = '') {
+  if (!files.length) return '';
+  const word = ({ path }) => { const label = fileLabel(path, project); return path.replace(/\/$/, '').endsWith(label) ? label : label[0].toLowerCase() + label.slice(1).replace(': ', ' '); };
+  const kinds = new Set(files.map((f) => f.kind)), verb = (kinds.size === 1 && { new: 'Add', deleted: 'Delete', renamed: 'Rename' }[files[0].kind]) || 'Update';
+  return `${verb} ${word(files[0])}${files.length === 2 ? ` and ${word(files[1])}` : files.length > 2 ? ` and ${files.length - 1} more` : ''}`;
+}

@@ -5,9 +5,10 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { launchChrome, connect, sleep } from './cdp.mjs';
+import { launchChrome, connect, sleep, sameClock } from './cdp.mjs';
 import { SHEET } from '../host/capture-sheet-core.js';
 import { createFlowShooter } from './flow-shots.mjs';
+import { difference } from './version-changes.mjs';
 
 // Blurs and glass paint several times faster on the Mac's GPU than in software. A later switch wins in Chrome.
 const GPU = process.platform === 'darwin' ? ['--use-angle=metal'] : [];
@@ -22,6 +23,9 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
   const jobs = new Map(); // key -> Promise<file>
   const queue = [];
   let running = 0, generation = 0;
+  // One tab at a time is in front: two that pull at once give each other torn pictures.
+  let front = Promise.resolve();
+  const inFront = (take) => { const mine = front.then(take); front = mine.catch(() => {}); return mine; };
   const thumbJobs = new Map(); // key -> { screen, theme, tweaks, file, waiting: Set<fn> }
   let thumbQueue = [], sheets = 0;
   const tabs = []; // idle sheet tabs: { send, evaluate, close, browser, stamp }
@@ -71,6 +75,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       // (a screen drawn over and over down the picture), so each tab is told it has focus and is brought to the front to shoot.
       await send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
       await send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } }).catch(() => {}); // Clear where a screen is.
+      await sameClock(send);
       await send('Page.navigate', { url });
       const until = Date.now() + timeout;
       let cap = null;
@@ -86,17 +91,18 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       // Chrome paints the whole window for each picture, so the window shrinks (or grows) to the screen first.
       const edge = (from, size) => Math.max(64, Math.ceil(from + size));
       await send('Emulation.setDeviceMetricsOverride', { width: edge(cap.rect.x, cap.rect.w), height: edge(cap.rect.y, cap.rect.h), deviceScaleFactor: 2, mobile: false });
-      const shoot = async () => {
+      const shoot = () => inFront(async () => {
         await send('Page.bringToFront').catch(() => {});
         // Two frames after coming to the front, so the tab has painted as the visible one.
         await send('Runtime.evaluate', { expression: 'new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))', awaitPromise: true }).catch(() => {});
         return send('Page.captureScreenshot', { format: 'png', clip: { x: cap.rect.x, y: cap.rect.y, width: cap.rect.w, height: cap.rect.h, scale: 1 } });
-      };
-      // Two shots that disagree mean a glitchy paint: take it again (up to three times) and keep the last agreeing pair.
+      });
+      // Two shots that disagree mean a glitchy paint: take it again (up to four times) and keep the last agreeing pair.
+      // Something that moves, such as a spinner, is never quite the same: looking the same is enough.
       let s = await shoot();
-      for (let attempt = 0; attempt < 2 && s.result?.data; attempt++) {
+      for (let attempt = 0; attempt < 3 && s.result?.data; attempt++) {
         const again = await shoot();
-        if (again.result?.data === s.result.data) break;
+        if (again.result?.data && (again.result.data === s.result.data || !difference(Buffer.from(s.result.data, 'base64'), Buffer.from(again.result.data, 'base64')))) break;
         s = again;
       }
       if (!s.result?.data) throw new Error(s.error?.message || 'Chrome returned no screenshot');
@@ -105,7 +111,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
       const staging = await fsp.mkdtemp(path.join(path.dirname(file), '.shot-'));
       try {
         const png = path.join(staging, 'shot.png'), json = path.join(staging, 'shot.json');
-        await fsp.writeFile(json, JSON.stringify({ rects: cap.rects || {}, targets: cap.targets || null, w: cap.rect.w, h: cap.rect.h }));
+        await fsp.writeFile(json, JSON.stringify({ rects: cap.rects || {}, targets: cap.targets || null, w: cap.rect.w, h: cap.rect.h, look: cap.look }));
         await fsp.writeFile(png, Buffer.from(s.result.data, 'base64'));
         if (version !== generation) throw new Error('Canvas pictures were cleared');
         // Publish the PNG last. Its presence means the cache entry is complete.
@@ -178,6 +184,7 @@ export function createShooter({ chrome, hostUrl, cacheDir, concurrency = 3, time
     await send('Emulation.setDeviceMetricsOverride', { width: SHEET, height: SHEET, deviceScaleFactor: 2, mobile: false });
     await send('Emulation.setFocusEmulationEnabled', { enabled: true });
     await send('Emulation.setDefaultBackgroundColorOverride', { color: { r: 0, g: 0, b: 0, a: 0 } });
+    await sameClock(send);
     await send('Page.navigate', { url: `${hostUrl()}/#/capture?sheet=1` });
     for (const until = Date.now() + 15000; !(await evaluate('!!window.__fsSheet'));) {
       if (Date.now() > until) { tab.close(); throw new Error('The capture page did not open'); }

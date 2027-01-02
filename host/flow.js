@@ -5,7 +5,7 @@ import { createFrame, scaled } from './frame.js';
 import { reorderable } from './reorder.js';
 import { variantNumbers } from './variants-core.js';
 import { menu } from './menu.js';
-import { actionsOf, stepRunner, surfacesOf } from './flow-run.js';
+import { actionsOf, resetFrames, stepRunner, surfacesOf } from './flow-run.js';
 import { findFlow } from './flow-board-core.js';
 
 const CANCEL = Symbol('cancel');
@@ -177,27 +177,8 @@ export function mountFlow(root, ctx, route) {
   /** Every device back at the flow's start: through the app's onReset when it has one, else by loading it again. */
   async function resetAll(tk) {
     flowTweaks = { ...(flow.tweaks || {}) };
-    const byApp = flow.reset !== 'reload';
-    const fresh = await Promise.all(frames.map(async (f, i) => {
-      f.finger.reset();
-      if (f.bridge && f.env?.variant === iteration && f.info?.reset && byApp) {
-        f.sendEnv(envFor(f));
-        const ok = await f.rpc('reset').catch(() => false);
-        if (ok) return null;
-      }
-      const first = !f.url;
-      await f.load(urlFor(surfaces[i].path ?? m.app.start, f), envFor(f));
-      // Apps that register commands after load (wasm, async boot) get a moment to do it.
-      if (f.bridge) await waitFor(() => f.info, 1000);
-      // So does an onReset registered once the app has rendered. Only the first load waits: after it we know.
-      if (f.bridge && byApp && first) await waitFor(() => f.info?.reset, 400);
-      return f;
-    }));
-    check(tk);
-    // A page load keeps what the app saved (a half-finished order in localStorage). Reset it once every device is up,
-    // so none of them brings the old state back.
-    await Promise.all(fresh.map((f) => (f?.bridge && f.info?.reset && byApp ? f.rpc('reset').catch(() => false) : null)));
-    check(tk);
+    await resetFrames(frames, { envFor, byApp: flow.reset !== 'reload', same: (f) => f.env?.variant === iteration, check: () => check(tk),
+      load: (f) => f.load(urlFor(surfaces[frames.indexOf(f)].path ?? m.app.start, f), envFor(f)) });
   }
 
   const act = stepRunner({

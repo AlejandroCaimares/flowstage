@@ -28,6 +28,33 @@ export async function pointFor(f, target) {
 }
 
 /**
+ * Every device back at the flow's start: through the app's onReset when it has one, else by loading it again.
+ * load(frame) opens its start; envFor(frame); byApp: may the app do it; same(frame): its page is the one this flow needs.
+ */
+export async function resetFrames(frames, { load, envFor, byApp = true, same = () => true, check = () => {} }) {
+  const fresh = await Promise.all(frames.map(async (f) => {
+    f.finger.reset();
+    if (f.bridge && same(f) && f.info?.reset && byApp) {
+      f.sendEnv(envFor(f));
+      const ok = await f.rpc('reset').catch(() => false);
+      if (ok) return null;
+    }
+    const first = !f.url;
+    await load(f);
+    // Apps that register commands after load (wasm, async boot) get a moment to do it.
+    if (f.bridge) await waitFor(() => f.info, 1000);
+    // So does an onReset registered once the app has rendered. Only the first load waits: after it we know.
+    if (f.bridge && byApp && first) await waitFor(() => f.info?.reset, 400);
+    return f;
+  }));
+  check();
+  // A page load keeps what the app saved (a half-finished order in localStorage). Reset it once every device is up,
+  // so none of them brings the old state back.
+  await Promise.all(fresh.map((f) => (f?.bridge && f.info?.reset && byApp ? f.rpc('reset').catch(() => false) : null)));
+  check();
+}
+
+/**
  * opts: frames() → the flow's frames; frameFor(surface id); start(frame) → the path it opens; urlFor(path, frame); envFor(frame);
  * tweak(key, value) keeps a tweak a step sets; finger() → is one drawn; speed().
  * Returns act(action, step, animate, check): check() throws when the run was cancelled.

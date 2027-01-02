@@ -66,6 +66,7 @@ import { readBoard, saveBoard, saveBoardChanges } from './board.mjs';
 import { saveVariants } from './variants.mjs';
 import { createBranches } from './branches.mjs';
 import { isSlug } from './branches-core.mjs';
+import { createAccounts } from './accounts.mjs';
 import { createRepo } from './repo.mjs';
 import { saveVariations } from './variations.mjs';
 import { BOARD_ASSETS } from '../host/annotation-core.js';
@@ -273,7 +274,7 @@ async function dev(args) {
     emit: (data) => { for (const res of clients) if (res.ownComputer) res.write(`event: chat\ndata: ${JSON.stringify(data)}\n\n`); } });
   process.on('exit', chat.close);
   let gitSoon = null, gitLast = 0;
-  const repo = createRepo({ dir, busy: chat.busy, manifestName: MANIFEST, agent: chat.alone, log: (message) => console.log(c.dim('  ' + message)),
+  const repo = createRepo({ dir, busy: chat.busy, manifestName: MANIFEST, agent: chat.alone, tweakDefaults, log: (message) => console.log(c.dim('  ' + message)),
     shots: { now: (id, screen, theme) => pictures.before(id, screen, theme), next: (id, folder, screen, theme, signal) => pictures.version(id, 'claude', folder, { screen, theme, signal }),
       drop: (id) => pictures.onOps({ comments: [] }, [{ op: 'delete', id }]) },
     // Steps of an agent come many times a second: once in a while will do, and the last word always gets through.
@@ -309,6 +310,8 @@ async function dev(args) {
   const watchRepo = () => { if (!captureCache) repo.watch(() => broadcast('git')).catch(() => {}); };
   watchRepo();
   process.on('exit', repo.close);
+  const accounts = createAccounts({ changed: () => broadcast('git') });
+  process.on('exit', () => accounts.close());
 
   // Token files (Phase C) anywhere in the project: the Tokens page reloads them.
   let tokensWatch = 0;
@@ -1169,15 +1172,40 @@ async function dev(args) {
         if (!file) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('No picture.'); }
         return sendFile(res, file);
       }
+      // What differs between two versions (tokens, screens, components, flows): one JSON line for each, and the pictures. bin/versions.mjs.
+      if (p === '/__fs/git/screens' || p === '/__fs/git/screen.png' || p === '/__fs/git/live') {
+        if (!isLocalWorkspaceRequest(req, local)) return json(403, { error: 'Git works on this computer only.' });
+        const q = (k) => u.searchParams.get(k) || undefined, theme = q('theme') === 'dark' ? 'dark' : 'light';
+        try {
+          if (p.endsWith('.png')) { const file = await repo.screen({ tree: q('tree'), screen: q('screen'), flow: q('flow'), n: Number(q('n')), theme }); return file ? sendFile(res, file) : json(404, { error: 'No picture.' }); }
+          const over = new AbortController();
+          res.on('close', () => over.abort());
+          const tell = (x) => {
+            if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
+            res.write(JSON.stringify(x) + '\n');
+          };
+          // An older version's app runs until the page that plays it goes.
+          if (p.endsWith('/live')) await repo.live({ from: q('from'), to: q('to'), signal: over.signal, tell });
+          else await repo.compare({ from: q('from'), to: q('to'), theme, first: q('first'), only: q('only'), signal: over.signal, tell });
+          return res.end();
+        } catch (e) { return res.headersSent ? res.end() : json(e.status || 500, { error: e.message }); }
+      }
+      // Who is signed in to GitHub or GitLab, and with an account, its repositories. bin/accounts.mjs.
+      if (p === '/__fs/git/account' && req.method === 'GET') {
+        if (!isLocalWorkspaceRequest(req, local)) return json(403, { error: 'Git works on this computer only.' });
+        const kind = u.searchParams.get('kind'), account = u.searchParams.get('account');
+        try { return json(200, account ? await accounts.repos(kind, account) : await accounts.state(kind)); } catch (e) { return json(e.status || 500, { error: e.message }); }
+      }
       if (p === '/__fs/git') {
         if (!isLocalWorkspaceRequest(req, local)) return json(403, { error: 'Git works on this computer only.' });
         try {
-          if (req.method === 'GET') return json(200, await repo.state({ full: u.searchParams.has('full') }));
+          if (req.method === 'GET') return json(200, u.searchParams.has('commit') ? await repo.version(u.searchParams.get('commit')) : await repo.state({ full: u.searchParams.has('full') }));
           if (req.method !== 'POST') return json(405, { error: 'Use GET or POST.' });
           const body = JSON.parse((await readBody(req, 1 << 20)) || '{}');
-          if (body?.action === 'commit') {
+          if (body?.action === 'commit' || body?.action === 'review') {
             if (!Array.isArray(body.files) || body.files.some((f) => typeof f !== 'string') || String(body.message || '').length > 5000) return json(400, { error: 'Choose what to commit.' });
-            const done = await repo.commit({ message: body.message, files: body.files, branch: body.branch ? String(body.branch) : null });
+            if (body.action === 'review') return json(200, { ok: true, ...await repo.review({ files: body.files }) });
+            const done = await repo.commit({ message: body.message, files: body.files, reviewed: body.reviewed ? String(body.reviewed) : null, branch: body.branch ? String(body.branch) : null, name: body.name, email: body.email });
             broadcast('git');
             // What it looked like, for the list of commits. It comes when it is ready; a commit never waits for it.
             const screen = (manifest.screens || []).find((s) => s.id === body.screen);
@@ -1185,7 +1213,21 @@ async function dev(args) {
             return json(200, { ok: true, ...done });
           }
           const name = (x) => (typeof x === 'string' && x ? x : undefined);
-          if (['undo', 'push', 'pull', 'merge', 'fetch', 'update', 'init', 'solve', 'stopSolving', 'cancelMerge', 'finishMerge'].includes(body?.action)) {
+          if (['signIn', 'stopSignIn'].includes(body?.action)) { await accounts[body.action](body.kind); return json(200, { ok: true }); }
+          if (body?.action === 'connect' || body?.action === 'signInTo') {
+            const { kind, account } = body, as = kind ? await accounts.helper(kind, String(account)) : null;
+            const made = body.action === 'connect' && kind && body.create ? await accounts.create(kind, account, { owner: name(body.create.owner), name: name(body.create.name), open: body.create.open === true }) : null;
+            const at = body.action === 'connect' ? made || (kind ? await accounts.find(kind, account, name(body.repo)) : { url: body.url }) : null;
+            const done = at ? await repo.connect({ url: at.url, helper: as }) : await repo.signInTo({ remote: name(body.remote), helper: as });
+            broadcast('git');
+            return json(200, { ok: true, ...done, made: !!made });
+          }
+          if (['revert', 'restore'].includes(body?.action)) {
+            const done = await repo[body.action]({ sha: body.sha, path: name(body.path) });
+            broadcast('git');
+            return json(200, { ok: true, ...done });
+          }
+          if (['undo', 'push', 'pull', 'merge', 'fetch', 'update', 'init', 'disconnect', 'solve', 'stopSolving', 'cancelMerge', 'finishMerge'].includes(body?.action)) {
             const done = await (body.action === 'undo' ? repo.undo(String(body.sha)) : repo[body.action]({ remote: name(body.remote), into: name(body.into), request: body.request === true, id: name(body.id), how: body.how && typeof body.how === 'object' ? body.how : {}, screen: name(body.screen), theme: body.theme === 'dark' ? 'dark' : 'light' }));
             if (body.action === 'init') watchRepo();
             broadcast('git');
@@ -1195,7 +1237,7 @@ async function dev(args) {
           await (body.action === 'switch' ? repo.switchTo(body.name, name(body.remote)) : repo.create(body.name));
           broadcast('git');
           return json(200, { ok: true });
-        } catch (e) { return json(e.status || 500, { error: e.message }); }
+        } catch (e) { return json(e.status || 500, { error: e.message, ...(e.signIn ? { signIn: e.signIn } : {}) }); }
       }
       // Branch-backed iterations (B5): status, create, diff, merge, drop. Nothing here pushes.
       if (req.method === 'GET' && p === '/__fs/branches') {
@@ -1565,7 +1607,7 @@ async function dev(args) {
         res.writeHead(200, { 'Content-Type': 'application/x-ndjson', 'Cache-Control': 'no-store' });
         const line = (value) => { if (!gone.signal.aborted) res.write(JSON.stringify(value) + '\n'); };
         await Promise.all((m.flows || []).filter((flow) => wanted.has(flow.id)).map((flow) =>
-          shooter.flows.flow(flow, m, theme, tweaks, (n, { spot }) => line({ flow: flow.id, n, spot }), gone.signal)
+          shooter.flows.flow(flow, m, theme, tweaks, (n, { spot, look }) => line({ flow: flow.id, n, spot, look }), gone.signal)
             .then(() => line({ flow: flow.id, done: true }), (error) => line({ flow: flow.id, error: error.message }))));
         return res.end();
       }

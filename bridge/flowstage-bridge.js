@@ -352,6 +352,61 @@
       document.querySelectorAll('[data-fs]').forEach(function (el) { add(el.getAttribute('data-fs'), plain(rectOf(el)), (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ').slice(0, 60)); });
       return out;
     },
+    /**
+     * What is on the screen now, for two versions to be compared (bin/version-details.mjs): each element that is drawn, as
+     * { t: tag, n: its given name, k: class, x: its own words, l: the first words in it, r: [x, y, w, h], o: out of view, i: picture, s: how it is drawn, c: what is in it }.
+     */
+    look: function () {
+      var left = 2000, clean = function (v) { return String(v || '').replace(/\s+/g, ' ').trim(); };
+      var px = function (v) { return String(v).replace(/-?\d*\.\d+(?=px)/g, function (n) { return Math.round(n * 2) / 2; }); };
+      var color = function (v) {
+        return String(v).replace(/rgba?\(([^)]*)\)/g, function (all, in_) {
+          var p = in_.split(/[\s,\/]+/).filter(Boolean).map(Number);
+          return p[3] === 0 ? 'none' : '#' + p.slice(0, 3).map(function (n) { return ('0' + Math.round(n).toString(16)).slice(-2); }).join('') + (p[3] < 1 ? ' ' + Math.round(p[3] * 100) + '%' : '');
+        });
+      };
+      function sides(a) { return a.every(function (v) { return v === a[0]; }) ? a[0] : a.join(' '); }
+      function read(el) {
+        if (left <= 0 || SKIP_TAGS.test(el.tagName)) return null;
+        var cs = getComputedStyle(el), r = el.getBoundingClientRect(), t = el.tagName.toLowerCase(), svg = t === 'svg', s = {}, kids = [], words = '', hidden = cs.visibility !== 'visible';
+        if (cs.display === 'none' || cs.opacity === '0') return null;
+        left--;
+        if (!svg) for (var c = (el.shadowRoot || el).firstChild; c; c = c.nextSibling) {
+          if (c.nodeType === 3) words += c.nodeValue;
+          else if (c.nodeType === 1) { var kid = read(c); if (kid) kids.push(kid); }
+        }
+        if (/^(input|textarea|select)$/.test(t) && el.type !== 'password' && el.type !== 'hidden') words = t === 'select' ? (el.selectedOptions[0] || {}).text : el.value || el.placeholder;
+        words = hidden ? '' : clean(words).slice(0, 200);
+        if (!r.width && !r.height && !kids.length) return null;
+        var out = { t: t, c: kids, s: s, r: [r.left, r.top, r.width, r.height].map(Math.round), x: words, l: words ? words.slice(0, 60) : (kids.filter(function (k) { return k.l; })[0] || {}).l || '' };
+        var name = el.getAttribute('data-fs-component') || el.getAttribute('data-fs-name') || el.getAttribute('data-fs') || ownComponent(el) || clean(el.getAttribute('aria-label') || el.getAttribute('alt')).slice(0, 40), cls = el.getAttribute('class');
+        if (name) out.n = name;
+        if (cls) out.k = clean(cls);
+        if (r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) out.o = 1;
+        if (hidden) return out;
+        if (t === 'img') out.i = (el.currentSrc || el.src || '').replace(/^data:.*/, 'data').split(/[?#]/)[0].split('/').pop();
+        if (svg) { var draws = el.innerHTML, sum = 0; for (var i = 0; i < draws.length; i++) sum = (sum * 31 + draws.charCodeAt(i)) | 0; out.i = 'svg' + sum; }
+        if (words || svg) s.color = color(cs.color);
+        if (words) {
+          s.size = px(cs.fontSize); s.weight = cs.fontWeight; s.family = clean(cs.fontFamily.split(',')[0].replace(/["']/g, '')); s.leading = px(cs.lineHeight);
+          if (cs.letterSpacing !== 'normal' && cs.letterSpacing !== '0px') s.spacing = cs.letterSpacing;
+          var style = [cs.fontStyle !== 'normal' && cs.fontStyle, cs.textDecorationLine !== 'none' && cs.textDecorationLine, cs.textTransform !== 'none' && cs.textTransform].filter(Boolean).join(', ');
+          if (style) s.style = style;
+        }
+        var bg = color(cs.backgroundColor), line = ['Top', 'Right', 'Bottom', 'Left'].map(function (d) { var w = parseFloat(cs['border' + d + 'Width']), c = color(cs['border' + d + 'Color']); return w && cs['border' + d + 'Style'] !== 'none' && c !== 'none' ? w + 'px ' + c : 'none'; });
+        if (cs.backgroundImage !== 'none') bg = color(cs.backgroundImage).replace(/url\("?(?:[^")]*\/)?([^"\/)]*)"?\)/g, '$1').slice(0, 160);
+        if (bg !== 'none') s.bg = bg;
+        if (sides(line) !== 'none') s.border = sides(line);
+        if (cs.boxShadow !== 'none') s.shadow = color(px(cs.boxShadow));
+        if (s.bg || s.border || s.shadow || t === 'img' || cs.overflowX !== 'visible') { var round = px(sides([cs.borderTopLeftRadius, cs.borderTopRightRadius, cs.borderBottomRightRadius, cs.borderBottomLeftRadius])); if (round !== '0px') s.radius = round; }
+        var pad = px(sides([cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft]));
+        if (pad !== '0px') s.pad = pad;
+        if (/flex|grid/.test(cs.display) && kids.length > 1 && cs.gap !== 'normal' && parseFloat(cs.gap)) s.gap = px(cs.gap);
+        if (cs.opacity !== '1') s.opacity = Math.round(cs.opacity * 100) + '%';
+        return out;
+      }
+      return { tree: document.body ? read(document.body) : null };
+    },
     rects: function (m) {
       var out = {};
       (m.targets || []).forEach(function (t) { out[typeof t === 'string' ? t : JSON.stringify(t)] = plain(resolve(t)); });

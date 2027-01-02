@@ -7,7 +7,7 @@ const pending = new Map();
 const frames = new Set();
 const readyHooks = new Set();
 const eventHooks = new Set();
-/** Run fn(frame) whenever any frame's bridge says hello (the editor sends its preview edits). */
+/** Run fn(frame) whenever any frame's bridge says hello (the editor sends its preview edits). Not for a frame made with apart: an older version of the app. */
 export function onAnyReady(fn) { readyHooks.add(fn); return () => readyHooks.delete(fn); }
 /** Run fn(frame, msg) for every event from any frame's bridge. */
 export function onAnyEvent(fn) { eventHooks.add(fn); return () => eventHooks.delete(fn); }
@@ -125,10 +125,10 @@ export function createFrame(opts) {
       clearTimeout(fallback);
       readyResolve(true);
       f.sendEnv(f.env || {});
-      for (const fn of readyHooks) { try { fn(f); } catch (e) { console.error(e); } }
+      if (!opts.apart) for (const fn of readyHooks) { try { fn(f); } catch (e) { console.error(e); } }
       opts.onEvent && opts.onEvent(f, m);
     } else {
-      for (const fn of eventHooks) { try { fn(f, m); } catch (e) { console.error(e); } }
+      if (!opts.apart) for (const fn of eventHooks) { try { fn(f, m); } catch (e) { console.error(e); } }
       if (m.event === 'keyboard' && f.kb) { if (m.open) f.kb.show(); else f.kb.hide(); }
       if (m.event === 'keypress' && f.kb) f.kb.hit(m.key);
       if (m.event === 'statusbar') f.setStatusTone(m.tone || null);

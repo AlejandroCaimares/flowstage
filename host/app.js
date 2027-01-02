@@ -28,6 +28,7 @@ import { backgroundCss, backgroundTextColor, presentBackground } from './present
 import { backgroundControl } from './present-background.js';
 import { createDockLayers } from './dock-layers.js';
 import { refreshPageLayouts } from './page-layout.js';
+import { appAddress, fillPath } from './app-url.js';
 
 const stroke = (paths) => `<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 const MORE_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.2" cy="8" r="1.35"/><circle cx="8" cy="8" r="1.35"/><circle cx="12.8" cy="8" r="1.35"/></svg>';
@@ -74,10 +75,6 @@ function lazy(load) {
 }
 
 // ---------- URLs ----------
-function fill(s, vars) {
-  return String(s).replace(/\{([\w.-]+)\}/g, (all, k) => (vars[k] !== undefined ? encodeURIComponent(String(vars[k])) : all));
-}
-
 /** The app URL for a path: "#/x", "?a=1", "/route", "page.html" or a full URL. Placeholders: {theme} {device} {kind} {variant} {<tweak key>}. */
 ctx.url = (p, device, tweaks, variant = null, settings = ctx.prefs) => {
   const m = ctx.manifest;
@@ -86,15 +83,12 @@ ctx.url = (p, device, tweaks, variant = null, settings = ctx.prefs) => {
   const branch = ctx.appOverride;
   if (branch) variant = null;
   const vars = { theme: settings.theme, device: d.id, kind: d.kind, variant: '', ...settings.tweaks, ...(tweaks || {}), ...(variant != null && { variant }) };
-  const path = fill(p == null ? (m.app.start ?? '') : p, vars);
+  const path = fillPath(p == null ? (m.app.start ?? '') : p, vars);
   if (/^https?:\/\//.test(path)) return path;
   // Relative to the host page, so a shared copy works in any folder of any static host.
   const appRoot = branch?.root || new URL('app/', document.baseURI).href;
   const entry = new URL(branch?.url || (m.app.serve ? appRoot + (m.app.entry || '') : m.app.url), location.href);
-  if (path.startsWith('#')) { entry.hash = path; return entry.href; }
-  if (path.startsWith('?')) { const [q, hash] = path.split('#'); entry.search = q; entry.hash = hash ? '#' + hash : ''; return entry.href; }
-  if (path.startsWith('/')) return (branch?.root || (m.app.serve && !branch) ? appRoot.slice(0, -1) : entry.origin) + path;
-  return new URL(path, entry).href;
+  return appAddress(path, { entry, root: branch?.root || (m.app.serve && !branch) ? appRoot : null });
 };
 
 /** True when a path's placeholders use this key, so changing it means reloading. */

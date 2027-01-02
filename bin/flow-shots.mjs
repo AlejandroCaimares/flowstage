@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { connect, sleep } from './cdp.mjs';
+import { connect, sameClock, sleep } from './cdp.mjs';
 import { flowSteps } from '../host/flow-board-core.js';
 
 const RUNS = 2; // flows played at once
@@ -42,6 +42,7 @@ export function createFlowShooter({ launch, hostUrl, cacheDir, timeout = 60000, 
       };
       await send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 1200, deviceScaleFactor: 2, mobile: false });
       await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+      await sameClock(send);
       await send('Page.navigate', { url: `${hostUrl()}/#/capture?${new URLSearchParams({ flow: flow.id, theme, tweaks: JSON.stringify(tweaks || {}) })}` });
       let stage;
       for (const until = Date.now() + timeout; ;) {
@@ -73,14 +74,14 @@ export function createFlowShooter({ launch, hostUrl, cacheDir, timeout = 60000, 
           if (again === data) break;
           data = again;
         }
-        const small = await shoot(rect, SMALL);
+        const small = await shoot(rect, SMALL), look = await evaluate(`__fsFlowShots.look(${JSON.stringify(shown.get(n))})`).catch(() => null) || undefined;
         const file = fileOf(flow.id, key, n), part = `${file}.${crypto.randomUUID()}`;
         await fsp.writeFile(smallOf(file), Buffer.from(small, 'base64'));
-        await fsp.writeFile(infoOf(file), JSON.stringify({ spot: info.spot }));
+        await fsp.writeFile(infoOf(file), JSON.stringify({ spot: info.spot, look }));
         await fsp.writeFile(part, Buffer.from(data, 'base64'));
         if (version !== generation) { await fsp.rm(part, { force: true }); throw new Error('Canvas pictures were cleared'); }
         fs.renameSync(part, file); // last: its presence means the entry is complete
-        tell(n, { file, small: smallOf(file), spot: info.spot });
+        tell(n, { file, small: smallOf(file), spot: info.spot, look });
       }
     } finally {
       page?.close();
@@ -106,7 +107,7 @@ export function createFlowShooter({ launch, hostUrl, cacheDir, timeout = 60000, 
       const file = fileOf(flow.id, key, n);
       if (!fs.existsSync(file)) return null;
       const info = await fsp.readFile(infoOf(file), 'utf8').then(JSON.parse).catch(() => ({}));
-      found.set(n, { file, small: smallOf(file), spot: info.spot || null });
+      found.set(n, { file, small: smallOf(file), spot: info.spot || null, look: info.look });
     }
     return found;
   }

@@ -19,7 +19,7 @@ export function flowSteps(flow, manifest) {
 }
 
 /** Room for a caption under a screen. Slightly generous, so the text fits without being measured. */
-function notesHeight(text, width) {
+export function notesHeight(text, width) {
   if (!text) return 0;
   const perLine = Math.max(12, Math.floor((width - 36) / 8.2));
   const lines = String(text).split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / perLine)), 0);

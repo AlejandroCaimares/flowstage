@@ -19,7 +19,7 @@ export async function startHost(dir, ...args) {
   srv.stderr.on('data', (chunk) => { log += chunk; });
   for (let i = 0; i < 50 && srv.exitCode === null; i++) {
     const url = log.match(/http:\/\/localhost:\d+/)?.[0];
-    if (url) return { srv, url };
+    if (url) return { srv, url, log: () => log };
     await new Promise((r) => setTimeout(r, 100));
   }
   srv.kill();

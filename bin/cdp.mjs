@@ -94,3 +94,15 @@ export async function connect(wsUrl) {
   return { send, on, evaluate, close: () => { try { ws.close(); } catch {} } };
 }
 
+/**
+ * A clock that starts at the same moment on every page, for pictures that are compared: 15 January 2027, 9:41. Without it an app
+ * that shows the time looks different each time. Only in a server started with FLOWSTAGE_CLOCK=1 (bin/versions.mjs).
+ * __fsLook: the page also tells what it shows (host/look.js).
+ */
+export const sameClock = async (send) => {
+  if (process.env.FLOWSTAGE_CLOCK !== '1') return;
+  await send('Page.enable'); // without it Chrome takes the script and never runs it
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { globalThis.__fsLook = true; const Real = Date, off = new Real(2027, 0, 15, 9, 41).getTime() - Real.now(), now = () => Real.now() + off;
+    globalThis.Date = new Proxy(Real, { construct: (T, a, N) => Reflect.construct(T, a.length ? a : [now()], N), apply: () => new Real(now()).toString(), get: (T, k) => (k === 'now' ? now : Reflect.get(T, k)) });
+    Real.prototype.constructor = globalThis.Date; })()` });
+};

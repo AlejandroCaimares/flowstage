@@ -2,6 +2,7 @@
 // #/capture?flow=<id>&theme=light&tweaks=<json>. Sets window.__fsFlowShots = { ready, w, h, rects, step(n) }.
 import { h, sleep, waitFor } from './util.js';
 import { createFrame } from './frame.js';
+import { lookAt } from './look.js';
 import { actionsOf, pointFor, stepRunner, surfacesOf, touchOf } from './flow-run.js';
 
 export function mountFlowCapture(root, ctx, route) {
@@ -61,6 +62,8 @@ export function mountFlowCapture(root, ctx, route) {
           await settle();
           return { spot };
         },
+        /** What a device shows now. */
+        look: (id) => lookAt(frameFor(id)),
       };
     } catch (error) { window.__fsFlowShots = { ready: true, error: String(error?.message || error) }; }
   })();

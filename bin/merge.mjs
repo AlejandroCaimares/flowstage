@@ -40,7 +40,20 @@ export function parseMergeTree(text) {
   return { tree, files: [...files.values()] };
 }
 
-export const solvePrompt = ({ ours, theirs, files }) => `Two branches of this project are being merged: "${ours}" and "${theirs}". Both changed the same place in these files:
+const revertPrompt = ({ subject, files }) => `One commit of this project, "${subject}", is being taken out again. Later commits changed the same place in these files:
+
+${files.map((f) => `- ${f.path}${f.ours.length ? `\n  changed since by: ${f.ours.join('; ')}` : ''}`).join('\n')}
+
+In each file, such a place looks like this:
+<<<<<<< how it is now
+||||||| how it was right after that commit
+======= how it was before that commit
+>>>>>>>
+
+Edit the files so that what that commit did is gone and what the later commits did stays, and remove every one of those marker lines. Change nothing else: no clean-up, no new files. Do not run git. This folder is a copy; the person checks your result before it is used.
+
+Then answer in two to four short sentences for a designer, not a programmer: what was taken out, what you kept, and anything that was lost. No file names unless they help.`;
+export const solvePrompt = ({ ours, theirs, files, revert }) => (revert ? revertPrompt({ subject: revert, files }) : `Two branches of this project are being merged: "${ours}" and "${theirs}". Both changed the same place in these files:
 
 ${files.map((f) => `- ${f.path}${f.ours.length ? `\n  on ${ours}: ${f.ours.join('; ')}` : ''}${f.theirs.length ? `\n  on ${theirs}: ${f.theirs.join('; ')}` : ''}`).join('\n')}
 
@@ -52,7 +65,7 @@ In each file, such a place looks like this:
 
 Edit the files so that what both branches wanted is in, and remove every one of those marker lines. When both cannot be kept, keep what fits the rest of the project best. Change nothing else: no clean-up, no new files. Do not run git. This folder is a copy; the person checks your result before it is used.
 
-Then answer in two to four short sentences for a designer, not a programmer: what each branch had changed, what you kept, and anything that was lost. No file names unless they help.`;
+Then answer in two to four short sentences for a designer, not a programmer: what each branch had changed, what you kept, and anything that was lost. No file names unless they help.`);
 
 /**
  * git(cwd, args, input, options) → { out, code }. agent(cwd, prompt, show) → { name, stop, turn: Promise }.
@@ -65,8 +78,8 @@ export function createMerges({ dir, git, agent, pictures, changed = () => {}, lo
   const out = async (...a) => (await git(...a)).out;
 
   /** What merging these two commits meets: [] when nothing, null when this git cannot tell. */
-  async function look(top, ours, theirs) {
-    const r = await git(top, ['-c', 'merge.conflictStyle=diff3', 'merge-tree', '--write-tree', '--no-messages', '-z', ours, theirs], '', { ok: [0, 1] }).catch(() => null);
+  async function look(top, ours, theirs, base) {
+    const r = await git(top, ['-c', 'merge.conflictStyle=diff3', 'merge-tree', '--write-tree', '--no-messages', '-z', base ? `--merge-base=${base}` : '--allow-unrelated-histories', ours, theirs], '', { ok: [0, 1] }).catch(() => null);
     if (!r) return null; // before git 2.38
     return r.code === 0 ? { tree: r.out.split('\0')[0], files: [] } : parseMergeTree(r.out);
   }
@@ -74,18 +87,19 @@ export function createMerges({ dir, git, agent, pictures, changed = () => {}, lo
   return {
     look,
     /** Keep a merge that needs someone. → the same as public(). */
-    async open(at, { of, ours, theirs, met, ...more }) {
+    async open(at, { of, ours, theirs, met, base: from, ...more }) {
       if (now) await this.drop();
       const blob = async (s) => (s ? out(at.top, ['cat-file', 'blob', s.oid]) : null), list = [];
-      const base = (await out(at.top, ['merge-base', ours.sha, theirs.sha]).catch(() => '')).trim();
+      const base = from || (await out(at.top, ['merge-base', ours.sha, theirs.sha]).catch(() => '')).trim();
       const said = async (sha, file) => (base ? (await out(at.top, ['--literal-pathspecs', 'log', '-5', '--no-merges', '--format=%s', `${base}..${sha}`, '--', file]).catch(() => '')).split('\n').filter(Boolean) : []);
       for (const f of met.files) {
         const { 1: b, 2: o, 3: t } = f.stages;
         // Moved to two places, a folder against a file, a repository inside this one: for someone who knows git.
-        if ((!o && !t) || [b, o, t].some((s) => s && !/^100/.test(s.mode)) || (!b && !(o && t))) throw fail(409, `Both branches moved ${f.path}, or made it into something else. Nothing was merged. Ask an agent to merge “${theirs.name}” into “${ours.name}”.`);
+        if ((!o && !t) || [b, o, t].some((s) => s && !/^100/.test(s.mode)) || (!b && !(o && t))) throw fail(409, of === 'revert' ? `Later commits moved ${f.path}, or made it into something else. Nothing was reverted. Ask an agent to take out “${more.subject}”.`
+          : `Both branches moved ${f.path}, or made it into something else. Nothing was merged. Ask an agent to merge “${theirs.name}” into “${ours.name}”.`);
         const [was, mine, other] = await Promise.all([blob(b), blob(o), blob(t)]);
         const text = o && t && ![was, mine, other].some((x) => x?.includes('\0') || x?.includes('\ufffd'));
-        const item = { path: f.path, stages: f.stages, kind: o && t ? (text ? 'text' : 'file') : o ? 'deleted-there' : 'deleted-here', how: text ? 'agent' : o ? 'ours' : 'theirs' };
+        const item = { path: f.path, stages: f.stages, kind: o && t ? (text ? 'text' : 'file') : o ? 'deleted-there' : 'deleted-here', how: text ? 'agent' : o || of === 'revert' ? 'ours' : 'theirs' };
         if (text && f.path === (at.rel ? `${at.rel}/comments.json` : 'comments.json')) {
           try { item.data = JSON.stringify(mergeJson(JSON.parse(was || '{}'), JSON.parse(mine), JSON.parse(other)), null, 2) + '\n'; item.how = 'both'; } catch {}
         }
@@ -96,10 +110,10 @@ export function createMerges({ dir, git, agent, pictures, changed = () => {}, lo
       changed();
     },
     /** What the panel shows, while the branch is still where it was. */
-    public(branch, sha) {
+    public(branch, sha) { // trees: what to compare
       if (!now || now.branch !== branch || now.at !== sha) return null;
       const { id, of, ours, theirs, status, files, agentName, parts = [], text, error, diff, pictured } = now;
-      return { id, of, ours: ours.name, theirs: theirs.name, where: theirs.where || null, status, agentName, text, error, diff, pictured: !!pictured,
+      return { id, of, subject: now.subject, trees: now.tree2 && { before: sha, after: now.tree2 }, ours: ours.name, theirs: theirs.name, where: theirs.where || null, status, agentName, text, error, diff, pictured: !!pictured,
         steps: parts.filter((p) => p.type === 'step').map((p) => p.label).slice(-20), files: files.map((f) => ({ path: f.path, kind: f.kind, how: f.how })) };
     },
     get current() { return now; },
@@ -169,7 +183,7 @@ export function createMerges({ dir, git, agent, pictures, changed = () => {}, lo
             if (turn.error && !over()) throw new Error(turn.error);
             return turn;
           };
-          const names = { ours: m.ours.name, theirs: m.theirs.name };
+          const names = { ours: m.ours.name, theirs: m.theirs.name, revert: m.of === 'revert' && m.subject };
           let turn = await say(solvePrompt({ ...names, files: ask })), bad = over() ? [] : await left();
           m.text = taskReply(turn.parts).text;
           if (bad.length) {
