@@ -66,11 +66,11 @@ function defaultsOf(id, dir) {
 }
 
 /** The prompt goes in on stdin, so what people type is never part of a command line. */
-export function agentArgs(id, session, { model, effort, task } = {}) {
+export function agentArgs(id, session, { model, effort, task, alone } = {}) {
   if (id === 'codex') return ['exec', '--json', '-s', 'workspace-write', '--skip-git-repo-check',
     ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort=${effort}`] : []), ...(session ? ['resume', session, '-'] : ['-'])];
   return ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--permission-mode', 'acceptEdits', '--permission-prompts', 'none',
-    '--allowedTools', (task ? ['check', 'shot'] : ['check', 'shot', 'tasks', 'task', 'comments', 'targets']).map((cmd) => `Bash(flowstage ${cmd} *)`).join(','),
+    ...(alone ? [] : ['--allowedTools', (task ? ['check', 'shot'] : ['check', 'shot', 'tasks', 'task', 'comments', 'targets']).map((cmd) => `Bash(flowstage ${cmd} *)`).join(',')]),
     ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(session ? ['--resume', session] : [])];
 }
 
@@ -91,6 +91,7 @@ export function createChat({ dir, pictures, tasks, trusted = async () => true, e
   const cut = data.jobs.filter((j) => j.status === 'running' || j.status === 'waiting');
   for (const j of cut) j.status = 'stopped';
   let running = null; // the chat's turn: { child, reply, stopped }
+  const apart = new Set(); // runs for someone else here: see alone()
   const runs = new Map(); // task id -> { job, child, stopped, copy, each: a run per version }
   const nameOf = (agent) => (agent === 'both' ? BOTH : AGENTS[agent]);
   /** The copies a job works in: one, or one per version. */
@@ -154,12 +155,12 @@ export function createChat({ dir, pictures, tasks, trusted = async () => true, e
   }
 
   /** One run of the agent. reply gets the parts as they come (show), run keeps the process so it can be stopped. */
-  function runOnce({ agent, prompt, session, reply, run, show: shownNow, cwd = dir, env = {} }) {
+  function runOnce({ agent, prompt, session, reply, run, show: shownNow, cwd = dir, env = {}, alone = false }) {
     return new Promise((resolve) => {
       const turn = newTurn(cwd);
       const executable = findAgent(agent);
       if (!executable) { turn.error = `${AGENTS[agent]} is not installed on this computer.`; return resolve(turn); }
-      const child = spawn(executable, agentArgs(agent, session, { ...reply, task: !!env.FLOWSTAGE_TASK }), { cwd, env: { ...agentEnv(), ...env }, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
+      const child = spawn(executable, agentArgs(agent, session, { ...reply, task: !!env.FLOWSTAGE_TASK, alone }), { cwd, env: { ...agentEnv(), ...env }, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'] });
       run.child = child;
       if (run.stopped) kill(run);
       let rest = '', errors = '', timer = null;
@@ -464,8 +465,18 @@ export function createChat({ dir, pictures, tasks, trusted = async () => true, e
       next();
       return { status: 200, body: state() };
     },
+    /** The chosen agent, once, in a folder of its own: it can only edit files there. → { name, stop, turn } */
+    async alone(cwd, prompt, show) {
+      if (!data.enabled || !(await trusted())) throw new Error('Choose an agent first, in the Agent panel.');
+      const now = state(), agent = now.agent;
+      if (!agent) throw new Error('Install Claude Code or Codex first.');
+      const run = { child: null, stopped: false }, reply = { ...now.agents.find((a) => a.id === agent).options, parts: [] };
+      apart.add(run);
+      const turn = runOnce({ agent, prompt, session: null, reply, run, cwd, alone: true, show: () => show(reply.parts) }).finally(() => apart.delete(run));
+      return { name: AGENTS[agent], turn, stop() { run.stopped = true; kill(run); } };
+    },
     /** An agent works here, or is about to. */
     busy: () => !!running || data.jobs.some(active),
-    close() { for (const r of [running, ...runs.values()]) if (r) stopRun(r); },
+    close() { for (const r of [running, ...runs.values(), ...apart]) if (r) stopRun(r); },
   };
 }

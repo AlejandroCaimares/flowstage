@@ -272,7 +272,12 @@ async function dev(args) {
     trusted: async () => projectAt(await readList(), await fsp.realpath(dir))?.trusted !== false,
     emit: (data) => { for (const res of clients) if (res.ownComputer) res.write(`event: chat\ndata: ${JSON.stringify(data)}\n\n`); } });
   process.on('exit', chat.close);
-  const repo = createRepo({ dir, busy: chat.busy, manifestName: MANIFEST,
+  let gitSoon = null, gitLast = 0;
+  const repo = createRepo({ dir, busy: chat.busy, manifestName: MANIFEST, agent: chat.alone, log: (message) => console.log(c.dim('  ' + message)),
+    shots: { now: (id, screen, theme) => pictures.before(id, screen, theme), next: (id, folder, screen, theme, signal) => pictures.version(id, 'claude', folder, { screen, theme, signal }),
+      drop: (id) => pictures.onOps({ comments: [] }, [{ op: 'delete', id }]) },
+    // Steps of an agent come many times a second: once in a while will do, and the last word always gets through.
+    changed: (soon) => { if (soon && gitSoon) return; clearTimeout(gitSoon); gitSoon = setTimeout(() => { gitSoon = null; gitLast = Date.now(); broadcast('git'); }, soon ? Math.max(0, gitLast + 1500 - Date.now()) : 0); },
     allowed: async () => projectAt(await readList(), await fsp.realpath(dir))?.trusted !== false });
 
   // Manifest edits reload the host; static app edits reload the frames.
@@ -301,7 +306,9 @@ async function dev(args) {
     }, 120);
   }).on('error', watchError);
 
-  if (!captureCache) repo.watch(() => broadcast('git')).catch(() => {});
+  const watchRepo = () => { if (!captureCache) repo.watch(() => broadcast('git')).catch(() => {}); };
+  watchRepo();
+  process.on('exit', repo.close);
 
   // Token files (Phase C) anywhere in the project: the Tokens page reloads them.
   let tokensWatch = 0;
@@ -1178,8 +1185,9 @@ async function dev(args) {
             return json(200, { ok: true, ...done });
           }
           const name = (x) => (typeof x === 'string' && x ? x : undefined);
-          if (['undo', 'push', 'pull', 'merge', 'fetch'].includes(body?.action)) {
-            const done = await (body.action === 'undo' ? repo.undo(String(body.sha)) : repo[body.action]({ remote: name(body.remote), into: name(body.into), request: body.request === true }));
+          if (['undo', 'push', 'pull', 'merge', 'fetch', 'update', 'init', 'solve', 'stopSolving', 'cancelMerge', 'finishMerge'].includes(body?.action)) {
+            const done = await (body.action === 'undo' ? repo.undo(String(body.sha)) : repo[body.action]({ remote: name(body.remote), into: name(body.into), request: body.request === true, id: name(body.id), how: body.how && typeof body.how === 'object' ? body.how : {}, screen: name(body.screen), theme: body.theme === 'dark' ? 'dark' : 'light' }));
+            if (body.action === 'init') watchRepo();
             broadcast('git');
             return json(200, { ok: true, ...done });
           }

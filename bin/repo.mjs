@@ -7,13 +7,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { OWN_FILES, parseWorktrees } from './branches-core.mjs';
-import { looksPrivate } from '../host/git-panel-core.js';
+import { createMerges } from './merge.mjs';
+import { fileLabel, looksPrivate } from '../host/git-panel-core.js';
 
 const fail = (status, error) => Object.assign(new Error(error), { status });
 const FILES = 2000, COMMITS = 50, BRANCHES = 300;
 
 const run = async (...a) => (await exec(...a)).out;
-function exec(cwd, args, input = '', { env = {}, timeout = 0 } = {}) {
+function exec(cwd, args, input = '', { env = {}, timeout = 0, ok = [0] } = {}) {
   return new Promise((resolve, reject) => {
     // No optional locks: looking at the state must not write the index, or the watcher below would answer itself.
     const child = spawn('git', ['--no-optional-locks', ...args], { cwd, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env }, timeout });
@@ -22,7 +23,7 @@ function exec(cwd, args, input = '', { env = {}, timeout = 0 } = {}) {
     child.stderr.on('data', (x) => err.push(x));
     child.stdin.on('error', () => {}); // it may be done before it has read everything
     child.on('error', reject);
-    child.on('close', (code) => (code === 0 ? resolve({ out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() }) : reject(new Error(Buffer.concat(err).toString().trim() || Buffer.concat(out).toString().trim() || `git ${args[0]} stopped (${code}).`))));
+    child.on('close', (code) => (ok.includes(code) ? resolve({ code, out: Buffer.concat(out).toString(), err: Buffer.concat(err).toString() }) : reject(new Error(Buffer.concat(err).toString().trim() || Buffer.concat(out).toString().trim() || `git ${args[0]} stopped (${code}).`))));
     child.stdin.end(input);
   });
 }
@@ -96,7 +97,9 @@ export function parseRepoStatus(text) {
 }
 
 /** dir: the project folder. allowed(): false for an imported project nobody trusts yet (its git config could run programs). */
-export function createRepo({ dir, allowed = async () => true, busy = () => false, manifestName = 'flowstage.json' }) {
+export function createRepo({ dir, allowed = async () => true, busy: agentsBusy = () => false, manifestName = 'flowstage.json', agent = null, shots = null, changed = () => {}, log = () => {} }) {
+  const merges = createMerges({ dir, git: exec, agent, pictures: shots, changed, log });
+  const busy = () => agentsBusy() || merges.working();
   const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
   let found = null; // { top, rel, gitDir }
   async function place() {
@@ -114,7 +117,7 @@ export function createRepo({ dir, allowed = async () => true, busy = () => false
   }
   // Every new file by name, not only its folder.
   const status = async (top) => parseRepoStatus(await run(top, ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all']));
-  const made = new Map(); // commits and merges made here since Flowstage started, which can be undone: sha → { back, from? }
+  const made = new Map(); // commits and merges made here since Flowstage started, which can be undone: sha → { back, merge?, from? }
   const pictures = path.join(dir, '.flowstage', 'commits'), pictureOf = (sha) => path.join(pictures, `${sha}.png`);
   /** The last commit, when it was made here and nobody else has it. */
   async function undoable(top, sha) {
@@ -194,6 +197,25 @@ export function createRepo({ dir, allowed = async () => true, busy = () => false
         : /would be overwritten/.test(error.message) ? 'Commit your changes first. Nothing was merged.' : `Nothing was merged.\n${ending(error.message)}`);
     }
   }
+  /**
+   * Bring another branch into the one that is checked out. Where both changed the same lines nothing happens to the project:
+   * the merge is kept aside to be settled, and this says { conflict: true }.
+   */
+  async function combine(at, now, { of, ref, name, where, message }) {
+    const [ours, theirs] = (await run(at.top, ['rev-parse', 'HEAD', `${ref}^{commit}`])).trim().split('\n');
+    const coming = new Set((await run(at.top, ['diff', '--name-only', '-z', `${ours}...${theirs}`])).split('\0'));
+    const open = now.files.filter((f) => coming.has(f.path) || coming.has(f.from)).map((f) => fileLabel(f.path, at.rel));
+    if (open.length) throw fail(409, `Commit your changes first. ${open.slice(0, 4).join(', ')}${open.length > 4 ? ` and ${open.length - 4} more` : ''} changed on ${name} too.`);
+    const met = await merges.look(at.top, ours, theirs);
+    if (met?.files.length) {
+      await merges.open(at, { of, met, message, branch: now.branch, at: now.sha, ours: { name: now.branch, sha: ours }, theirs: { name, sha: theirs, where } });
+      return { conflict: true };
+    }
+    await mergeOrNot(at.top, ['--no-edit', '-m', message, ref]);
+    const sha = (await run(at.top, ['rev-parse', 'HEAD'])).trim();
+    if (sha !== ours) made.set(sha, { back: ours, merge: true });
+    return { sha, undo: sha !== ours && await undoable(at.top, sha) };
+  }
   async function defaultBranch(top, names) {
     const remote = await run(top, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD']).then((s) => s.trim().replace(/^origin\//, ''), () => null);
     return [remote, 'main', 'master'].find((name) => name && names.includes(name)) || null;
@@ -203,11 +225,13 @@ export function createRepo({ dir, allowed = async () => true, busy = () => false
     /** What the button shows; with full, what its panel lists too. */
     async state({ full = false } = {}) {
       const at = await place();
-      if (!at) return { repo: false };
+      // Not in any repository: one can be made here. (Ignored by the one around it, or not trusted: no.)
+      if (!at) return { repo: false, ...(await allowed() && await run(dir, ['rev-parse', '--git-dir']).then(() => false, (e) => /not a git repository/i.test(e.message)) ? { setup: tilde(real(dir)) } : {}) };
       const { files, ...head } = await status(at.top), all = await remotes(at.top), remote = await mainRemote(at.top, all, head.branch);
       const stands = remote ? await standing(at.top, remote, head) : { push: 0, behind: 0 }, open = files.filter((f) => f.tracked || !looksPrivate(f.path)).length;
       const out = { repo: true, ...head, sha: head.sha?.slice(0, 7) || null, changed: open, // a private file left out is no reason to commit
-        push: stands.push, behind: stands.behind, remote: remote && { name: remote.name, kind: remote.kind, label: remote.label, repo: remote.repo } };
+        push: stands.push, behind: stands.behind, remote: remote && { name: remote.name, kind: remote.kind, label: remote.label, repo: remote.repo }, merge: merges.public(head.branch, head.sha) };
+      if (out.merge && !full) out.merge = { status: out.merge.status };
       if (!full) return out;
       const [branches, log] = await Promise.all([branchList(at.top),
         head.sha ? run(at.top, ['log', `-${COMMITS}`, '-z', '--format=%H%x1f%an%x1f%aI%x1f%s']) : '']);
@@ -222,9 +246,12 @@ export function createRepo({ dir, allowed = async () => true, busy = () => false
       const places = await Promise.all([...all].sort((a, b) => (b === remote) - (a === remote)).map(async (r) => {
         const [is, has, mine] = await Promise.all([standing(at.top, r, head), branchesAt(at.top, r), unpushed(at.top, r)]);
         return { name: r.name, kind: r.kind, label: r.label, repo: r.repo, ...is, ...has, mine, checked: looked.get(r.name)?.at || fetched || null,
-          ahead: has.main && head.sha && head.branch !== has.main ? await count(at.top, `refs/remotes/${r.name}/${has.main}..HEAD`) : 0 };
+          ahead: has.main && head.sha && head.branch !== has.main ? await count(at.top, `refs/remotes/${r.name}/${has.main}..HEAD`) : 0,
+          news: has.main && head.sha && head.branch !== has.main ? await count(at.top, `HEAD..refs/remotes/${r.name}/${has.main}`) : 0 }; // on main there, and not on this branch
       }));
-      return { ...out, folder: tilde(real(at.top)), places: places.map(({ mine, ...p }) => p), main, past, project: at.rel, files: files.slice(0, FILES), total: files.length, undo: await undoable(at.top, head.sha) ? head.sha : null,
+      // On main here and nowhere else: what a repository's main has too is offered there.
+      const news = past?.behind ? Number(await run(at.top, ['rev-list', '--count', `refs/heads/${main}`, '--not', 'HEAD', '--remotes'])) : 0;
+      return { ...out, news, folder: tilde(real(at.top)), places: places.map(({ mine, ...p }) => p), main, past, project: at.rel, files: files.slice(0, FILES), total: files.length, undo: await undoable(at.top, head.sha) ? head.sha : null, undoMerge: !!made.get(head.sha)?.merge,
         branches: branches.sort((a, b) => (b.name === main) - (a.name === main)), // the default branch first, then the newest
         commits: log.split('\0').filter(Boolean).map((row) => { const [sha, author, when, subject] = row.split('\x1f'); return { sha, author, at: when, subject, picture: fs.existsSync(pictureOf(sha)), on: [...new Set(places.filter((p) => !p.mine.includes(sha)).map((p) => p.label))] }; }) };
     },
@@ -266,10 +293,10 @@ export function createRepo({ dir, allowed = async () => true, busy = () => false
       const head = (await run(at.top, ['rev-parse', 'HEAD'])).trim();
       if (sha !== head || !(await undoable(at.top, head))) throw fail(409, 'This cannot be undone any more: something came after it, or it was pushed.');
       if (busy()) throw fail(409, 'An agent is still working. Undo when it is done.');
-      const { back, from } = made.get(head);
-      if (from) {
+      const { back, from, merge } = made.get(head);
+      if (merge) {
         // --keep: refuses rather than touch a file that is not committed.
-        try { await run(at.top, ['reset', '--quiet', '--keep', back]); await run(at.top, ['switch', '--no-guess', from]); } catch (error) { throw fail(409, `Commit your changes first.\n${ending(error.message)}`); }
+        try { await run(at.top, ['reset', '--quiet', '--keep', back]); if (from) await run(at.top, ['switch', '--no-guess', from]); } catch (error) { throw fail(409, `Commit your changes first.\n${ending(error.message)}`); }
       } else await run(at.top, ['reset', '--quiet', '--soft', back]);
       made.delete(head);
       fs.rmSync(pictureOf(head), { force: true });
@@ -326,8 +353,57 @@ export function createRepo({ dir, allowed = async () => true, busy = () => false
       const now = await status(at.top), remote = await pick(at.top, name, now.branch), ref = `refs/remotes/${remote.name}/${now.branch}`;
       try { await online(at.top, ['fetch', remote.name]); } catch (error) { throw fail(409, remoteError(error.message, remote.label)); }
       if (!now.branch || !(await exists(at.top, ref))) throw fail(409, `This branch is not on ${remote.label} yet, so there is nothing to pull.`);
-      await mergeOrNot(at.top, ['--no-edit', ref]);
-      return { label: remote.label, repo: remote.repo, branch: now.branch };
+      return { label: remote.label, repo: remote.repo, branch: now.branch, ...await combine(at, now, { of: 'pull', ref, name: `${now.branch} on ${remote.label}`, where: [remote.label, remote.repo].filter(Boolean).join(' '), message: `Merge branch '${now.branch}' of ${remote.label} ${remote.repo}`.trim() }) };
+    },
+    /** Bring what is new on the default branch into this one: from a repository, or from this computer. */
+    async update({ remote: name } = {}) {
+      const at = await place();
+      if (!at) throw fail(400, 'This project is not in a git repository.');
+      if (busy()) throw fail(409, 'An agent is still working. Update when it is done.');
+      if (halfway(at.gitDir)) throw fail(409, HALFWAY);
+      const now = await status(at.top), remote = name ? await pick(at.top, name) : null;
+      if (remote) { try { await online(at.top, ['fetch', remote.name]); } catch (error) { throw fail(409, remoteError(error.message, remote.label)); } }
+      const main = remote ? (await branchesAt(at.top, remote)).main : await defaultBranch(at.top, (await branchList(at.top)).map((b) => b.name));
+      if (!now.branch || !now.sha || !main || main === now.branch) throw fail(409, 'Go to the branch you want to update first.');
+      const ref = remote ? `refs/remotes/${remote.name}/${main}` : `refs/heads/${main}`, where = remote ? [remote.label, remote.repo].filter(Boolean).join(' ') : null;
+      if (!(await count(at.top, `HEAD..${ref}`))) throw fail(409, `${now.branch} has everything from ${main} already.`);
+      return { branch: now.branch, main, label: remote?.label || null, ...await combine(at, now, { of: 'update', ref, name: main, where, message: `Merge branch '${main}'${where ? ` of ${where}` : ''} into ${now.branch}` }) };
+    },
+    /** Settle a merge that met the same lines: an agent combines them, or one side is kept. See merge.mjs. */
+    async solve(options) {
+      const at = await place();
+      if (!at) throw fail(400, 'This project is not in a git repository.');
+      if (!merges.working() && agentsBusy()) throw fail(409, 'An agent is still working. Merge when it is done.');
+      await merges.solve(at, options);
+    },
+    stopSolving: async ({ id }) => merges.stop(id),
+    cancelMerge: async ({ id }) => merges.drop(id),
+    /** The person looked at it: commit it. */
+    async finishMerge({ id }) {
+      const at = await place(), m = merges.current;
+      if (!at) throw fail(400, 'This project is not in a git repository.');
+      if (!m || m.id !== id || m.status !== 'ready') throw fail(409, 'This merge is not open any more.');
+      if (busy()) throw fail(409, 'An agent is still working. Commit when it is done.');
+      if (halfway(at.gitDir)) throw fail(409, HALFWAY);
+      if (m.of === 'merge') await this.switchTo(m.ours.name);
+      const back = () => (m.of === 'merge' ? run(at.top, ['switch', '--no-guess', m.theirs.name]).catch(() => {}) : null);
+      const head = (await run(at.top, ['rev-parse', 'HEAD'])).trim();
+      if (head !== m.ours.sha) { await back(); throw fail(409, `${m.ours.name} has new commits since. Cancel this merge and start it again.`); }
+      try { await merges.commit(at, m); } catch (error) {
+        await back();
+        throw fail(409, /not uptodate|would be overwritten|untracked working tree/i.test(error.message) ? `A file in this merge was changed here since. Nothing was merged.\n${ending(error.message)}` : commitError(error.message));
+      }
+      const sha = (await run(at.top, ['rev-parse', 'HEAD'])).trim();
+      made.set(sha, { back: head, merge: true, ...(m.of === 'merge' ? { from: m.theirs.name } : {}) });
+      await merges.drop(id);
+      return { sha, of: m.of, branch: m.of === 'merge' ? m.theirs.name : m.ours.name, into: m.ours.name, main: m.theirs.name };
+    },
+    /** A repository for a project that has none: its history starts with the first commit. */
+    async init() {
+      if ((await this.state()).setup === undefined) throw fail(409, 'This project cannot get a repository of its own here.');
+      await run(dir, ['init', '--quiet', '-b', 'main']);
+      const ignore = path.join(dir, '.gitignore');
+      if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, 'node_modules/\n.DS_Store\n.env\n.env.*\n!.env.example\n.flowstage/\n');
     },
     /** Merge this branch into another one (the default branch, unless told), on this computer only, and go there. */
     async merge({ into } = {}) {
@@ -340,14 +416,20 @@ export function createRepo({ dir, allowed = async () => true, busy = () => false
       into ||= await defaultBranch(at.top, names);
       if (!now.branch || !into || into === now.branch) throw fail(409, 'Go to the branch you want to merge first.');
       if (!(await count(at.top, `refs/heads/${into}..HEAD`))) throw fail(409, `Everything on ${now.branch} is in ${into} already.`);
+      const [ours, theirs] = (await run(at.top, ['rev-parse', `refs/heads/${into}`, 'HEAD'])).trim().split('\n'), message = `Merge branch '${now.branch}'${into === 'main' || into === 'master' ? '' : ` into ${into}`}`;
+      const met = await merges.look(at.top, ours, theirs);
+      if (met?.files.length) {
+        await merges.open(at, { of: 'merge', met, message, branch: now.branch, at: now.sha, ours: { name: into, sha: ours }, theirs: { name: now.branch, sha: theirs } });
+        return { conflict: true, branch: now.branch, into };
+      }
       await this.switchTo(into);
       const back = (await run(at.top, ['rev-parse', 'HEAD'])).trim();
-      try { await mergeOrNot(at.top, ['--no-ff', '--no-edit', '-m', `Merge branch '${now.branch}'`, `refs/heads/${now.branch}`]); } catch (error) {
+      try { await mergeOrNot(at.top, ['--no-ff', '--no-edit', '-m', message, `refs/heads/${now.branch}`]); } catch (error) {
         await run(at.top, ['switch', '--no-guess', now.branch]).catch(() => {});
         throw error;
       }
       const sha = (await run(at.top, ['rev-parse', 'HEAD'])).trim();
-      made.set(sha, { back, from: now.branch });
+      made.set(sha, { back, merge: true, from: now.branch });
       return { sha, branch: now.branch, into };
     },
     /** Keep a picture of a screen with a commit. file: a PNG taken just after it. */
@@ -385,6 +467,7 @@ export function createRepo({ dir, allowed = async () => true, busy = () => false
       if (busy()) throw fail(409, 'An agent is working on this project. Make the branch when it is done.');
       try { await run(at.top, ['switch', '-c', name]); } catch (error) { throw fail(409, error.message); }
     },
+    close: merges.close,
     /** Calls onChange when something is committed, staged or checked out, here or in a terminal. */
     async watch(onChange) {
       const at = await place();

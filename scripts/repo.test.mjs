@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { commitError, createRepo, parseRepoStatus, remoteError, remoteSite, requestUrl } from '../bin/repo.mjs';
+import { mergeJson } from '../bin/merge.mjs';
 import { ago, branchFor, fileLabel, headline, looksPrivate, suggestions } from '../host/git-panel-core.js';
 import { CLI, startHost } from './smoke-helpers.mjs';
 
@@ -135,7 +136,7 @@ test('state, a new branch that keeps the changes, and switching only when nothin
   let busy = false;
   const repo = createRepo({ dir, busy: () => busy });
   try {
-    assert.deepEqual(await repo.state(), { repo: true, branch: 'main', sha: g(top, 'rev-parse', '--short=7', 'HEAD').trim(), upstream: null, ahead: 0, behind: 0, changed: 0, push: 0, remote: null });
+    assert.deepEqual(await repo.state(), { repo: true, branch: 'main', sha: g(top, 'rev-parse', '--short=7', 'HEAD').trim(), upstream: null, ahead: 0, behind: 0, changed: 0, push: 0, remote: null, merge: null });
     fs.writeFileSync(path.join(dir, 'app', 'index.html'), '<h1>Mine</h1>\n');
     await repo.create('feat/bigger');
     let s = await repo.state({ full: true });
@@ -224,7 +225,9 @@ test('push, a request, someone else’s commit, and pull', async () => {
     g(other, 'pull', '-q'); fs.writeFileSync(path.join(other, 'web', 'app', 'index.html'), 'ana'); g(other, 'commit', '-qam', 'Ana again'); g(other, 'push', '-q');
     fs.writeFileSync(page, 'mine'); await repo.commit({ message: 'Mine', files: ['web/app/index.html'] });
     const head = g(top, 'rev-parse', 'HEAD');
-    await assert.rejects(repo.pull(), /same lines in web\/app\/index\.html/);
+    assert.equal((await repo.pull()).conflict, true);
+    const met = (await repo.state({ full: true })).merge;
+    assert.deepEqual([met.of, met.status, met.theirs, met.files], ['pull', 'open', 'larger-photos on GitHub', [{ path: 'web/app/index.html', kind: 'text', how: 'agent' }]]);
     assert.deepEqual([g(top, 'rev-parse', 'HEAD'), g(top, 'status', '--porcelain'), fs.readFileSync(page, 'utf8')], [head, '', 'mine']);
   } finally { done(); }
 });
@@ -300,8 +303,153 @@ test('merge into main here, undo it, and a clash that leaves both branches alone
     assert.deepEqual([g(top, 'rev-parse', 'main'), g(top, 'branch', '--show-current').trim(), fs.readFileSync(page, 'utf8')], [main, 'idea', 'idea']);
     g(top, 'switch', '-q', 'main'); fs.writeFileSync(page, 'main'); g(top, 'commit', '-qam', 'Main moved'); g(top, 'switch', '-q', 'idea');
     const heads = () => [g(top, 'rev-parse', 'main', 'idea'), g(top, 'branch', '--show-current').trim(), g(top, 'status', '--porcelain')], before = heads();
-    await assert.rejects(repo.merge(), /Both branches changed the same lines/);
+    assert.equal((await repo.merge()).conflict, true);
     assert.deepEqual(heads(), before);
+    await repo.cancelMerge({ id: (await repo.state({ full: true })).merge.id });
+    assert.equal((await repo.state()).merge, null);
+  } finally { done(); }
+});
+
+test('update from main: here or from GitHub, uncommitted work stays, and it can be undone', async () => {
+  const { base, top, dir, done } = scratch();
+  const repo = createRepo({ dir }), page = path.join(dir, 'app', 'index.html');
+  try {
+    const bare = fakeGitHub(base, top);
+    await repo.push();
+    await assert.rejects(repo.update(), /branch you want to update/);
+    await repo.create('idea');
+    fs.writeFileSync(page, 'idea'); await repo.commit({ message: 'Idea', files: ['web/app/index.html'] });
+    await assert.rejects(repo.update({ remote: 'origin' }), /has everything from main already/);
+    // Someone else adds to main on GitHub: known after a look.
+    const other = path.join(base, 'other');
+    g(base, 'clone', '-q', '-b', 'main', bare, other); g(other, 'config', 'user.name', 'Ana'); g(other, 'config', 'user.email', 'ana@example.test');
+    fs.writeFileSync(path.join(other, 'ana.txt'), 'x'); g(other, 'add', '.'); g(other, 'commit', '-qm', 'From Ana'); g(other, 'push', '-q');
+    await repo.fetch({ remote: 'origin' });
+    let s = await repo.state({ full: true });
+    assert.deepEqual([s.news, s.places[0].news], [0, 1]);
+    const head = g(top, 'rev-parse', 'HEAD').trim();
+    fs.writeFileSync(path.join(dir, 'comments.json'), '{"comments":[{"id":"x"}]}\n'); // not committed, and not touched on main
+    const r = await repo.update({ remote: 'origin' });
+    assert.deepEqual([r.branch, r.main, r.label, r.undo], ['idea', 'main', 'GitHub', true]);
+    assert.match(g(top, 'log', '-1', '--format=%s'), /^Merge branch 'main' of GitHub acme\/brew into idea/);
+    assert.ok(fs.existsSync(path.join(top, 'ana.txt')));
+    s = await repo.state({ full: true });
+    assert.deepEqual([s.changed, s.places[0].news, s.undoMerge, s.undo], [1, 0, true, r.sha]);
+    await repo.undo(r.sha);
+    assert.deepEqual([g(top, 'rev-parse', 'HEAD').trim(), g(top, 'branch', '--show-current').trim(), fs.existsSync(path.join(top, 'ana.txt')), /"x"/.test(fs.readFileSync(path.join(dir, 'comments.json'), 'utf8'))], [head, 'idea', false, true]);
+    // main on this computer has something GitHub does not.
+    g(top, 'checkout', '-q', '--', '.'); g(top, 'switch', '-q', 'main'); fs.writeFileSync(path.join(top, 'here.txt'), 'x'); g(top, 'add', '.'); g(top, 'commit', '-qm', 'Here'); g(top, 'switch', '-q', 'idea');
+    assert.equal((await repo.state({ full: true })).news, 1);
+    assert.equal((await repo.update()).label, null);
+    // A file changed here and there: commit it first.
+    g(top, 'switch', '-q', 'main'); fs.writeFileSync(page, 'main'); g(top, 'commit', '-qam', 'Main moved'); g(top, 'switch', '-q', 'idea');
+    fs.writeFileSync(page, 'not committed');
+    await assert.rejects(repo.update(), /Commit your changes first\. index\.html changed on main too/);
+    assert.equal(fs.readFileSync(page, 'utf8'), 'not committed');
+  } finally { done(); }
+});
+
+test('comments from two branches are merged by what was said, not by line', () => {
+  const c = (id, text, replies = []) => ({ id, text, replies }), base = { comments: [c('a', 'one'), c('b', 'two')] };
+  const ours = { comments: [c('a', 'one', [{ id: 'r1' }]), c('b', 'two'), c('mine', 'x')] }, theirs = { comments: [c('a', 'one', [{ id: 'r2' }]), c('theirs', 'y')] };
+  assert.deepEqual(mergeJson(base, ours, theirs), { comments: [c('a', 'one', [{ id: 'r1' }, { id: 'r2' }]), c('mine', 'x'), c('theirs', 'y')] });
+  assert.deepEqual(mergeJson({ comments: [] }, { comments: [c('a', '1')] }, { comments: [c('b', '2')] }).comments.map((x) => x.id), ['a', 'b']);
+  assert.deepEqual(mergeJson(base, { comments: [c('a', 'edited'), c('b', 'two')] }, { comments: [c('b', 'two')] }).comments.map((x) => x.text), ['edited', 'two']); // deleted there, edited here: kept
+});
+
+test('the same lines on two branches: an agent or the person settles it beside the project, and only the result is committed', async () => {
+  const { top, dir, done } = scratch();
+  const page = path.join(dir, 'app', 'index.html'), logo = path.join(dir, 'app', 'logo.png'), notes = path.join(dir, 'comments.json'), asked = [];
+  let answer = null; // what the agent does in its folder
+  const agent = async (cwd, prompt, show) => { asked.push({ cwd, prompt }); let end; const halt = new Promise((r) => { end = () => r({ parts: [], error: 'stopped' }); });
+    show([{ type: 'step', label: 'Reading' }]);
+    return { name: 'Claude', stop: end, turn: Promise.race([halt, Promise.resolve().then(() => answer(cwd)).then((text) => ({ parts: [{ type: 'text', text }] }))]) }; };
+  const repo = createRepo({ dir, agent });
+  const merge = async () => (await repo.state({ full: true })).merge;
+  const until = async (status) => { for (let i = 0; i < 400; i++) { const m = await merge(); if (m?.status === status) return m; await new Promise((r) => setTimeout(r, 20)); } throw new Error(`never ${status}: ${JSON.stringify(await merge())}`); };
+  const snap = () => [g(top, 'rev-parse', 'main', 'idea'), g(top, 'branch', '--show-current'), g(top, 'status', '--porcelain'), fs.readFileSync(page, 'utf8'), fs.existsSync(path.join(top, '.git', 'MERGE_HEAD'))];
+  const note = (id) => JSON.stringify({ comments: [{ id, text: id }] }, null, 2) + '\n', all = (m) => g(top, 'add', '-A') + g(top, 'commit', '-qm', m);
+  try {
+    fs.writeFileSync(logo, Buffer.from([0, 1, 2])); fs.writeFileSync(path.join(dir, 'app', 'old.css'), 'a {}\n'); all('logo'); g(top, 'branch', 'idea');
+    fs.writeFileSync(page, '<h1>Main</h1>\n'); fs.writeFileSync(logo, Buffer.from([0, 9, 9])); fs.writeFileSync(notes, note('m')); fs.writeFileSync(path.join(dir, 'app', 'old.css'), 'b {}\n'); all('Shorter heading');
+    g(top, 'switch', '-q', 'idea');
+    fs.writeFileSync(page, '<h1>Idea</h1>\n'); fs.writeFileSync(logo, Buffer.from([0, 5, 5])); fs.writeFileSync(notes, note('i')); fs.rmSync(path.join(dir, 'app', 'old.css')); all('Friendlier heading');
+    const before = snap();
+    assert.deepEqual(await repo.update(), { branch: 'idea', main: 'main', label: null, conflict: true });
+    let m = await merge();
+    assert.deepEqual(m.files.map((f) => [f.path, f.kind, f.how]), [['web/app/index.html', 'text', 'agent'], ['web/app/logo.png', 'file', 'ours'], ['web/app/old.css', 'deleted-here', 'theirs'], ['web/comments.json', 'text', 'both']]);
+    await assert.rejects(repo.solve({ id: m.id, how: { 'web/app/logo.png': 'agent' } }), /Choose what to keep/);
+    // It leaves the markers in, twice: refused, and nothing changed.
+    answer = () => 'Done.';
+    await repo.solve({ id: m.id });
+    m = await until('error');
+    assert.match(m.error, /Claude did not finish: web\/app\/index\.html still shows both versions/);
+    assert.equal(asked.length, 2);
+    assert.match(asked[0].prompt, /on idea: Friendlier heading\n  on main: Shorter heading/);
+    assert.deepEqual(snap(), before);
+    // Stopped halfway: the same choice again.
+    answer = () => new Promise(() => {});
+    await repo.solve({ id: m.id });
+    await until('working');
+    await assert.rejects(repo.commit({ message: 'x', files: [] }), /still working/);
+    await repo.stopSolving({ id: m.id });
+    await until('open');
+    // Both in; another file had to follow, and is part of it. What it adds by itself is not.
+    answer = (cwd) => { assert.match(fs.readFileSync(path.join(cwd, 'web/app/index.html'), 'utf8'), /<<<<<<< [^]*\|\|\|\|\|\|\|[^]*=======[^]*>>>>>>>/); fs.writeFileSync(path.join(cwd, 'web/app/index.html'), '<h1>Main idea</h1>\n'); fs.writeFileSync(path.join(cwd, 'README.md'), 'hi there\n'); fs.writeFileSync(path.join(cwd, 'junk.txt'), 'x'); return 'Both headings are in.'; };
+    await repo.solve({ id: m.id, how: { 'web/app/logo.png': 'theirs' } });
+    m = await until('ready');
+    assert.equal(m.text, 'Both headings are in.');
+    assert.match(m.diff, /\+<h1>Main idea/); assert.match(m.diff, /\+hi there/);
+    assert.deepEqual(snap(), before);
+    const r = await repo.finishMerge({ id: m.id });
+    assert.deepEqual([r.of, r.branch, r.main], ['update', 'idea', 'main']);
+    assert.deepEqual([fs.readFileSync(page, 'utf8'), [...fs.readFileSync(logo)], JSON.parse(fs.readFileSync(notes, 'utf8')).comments.map((c) => c.id), fs.readFileSync(path.join(dir, 'app', 'old.css'), 'utf8'), fs.readFileSync(path.join(top, 'README.md'), 'utf8')],
+      ['<h1>Main idea</h1>\n', [0, 9, 9], ['i', 'm'], 'b {}\n', 'hi there\n']);
+    assert.deepEqual([g(top, 'status', '--porcelain'), g(top, 'rev-list', '--parents', '-1', 'HEAD').trim().split(' ').length, await merge(), g(top, 'ls-files', 'junk.txt')], ['', 3, null, '']);
+    assert.ok(!fs.existsSync(asked[0].cwd));
+    await repo.undo(r.sha);
+    assert.deepEqual(snap(), before);
+    // Without an agent: one side for each file. Into main this time, and back again with Undo.
+    await repo.merge();
+    m = await merge();
+    await repo.solve({ id: m.id, how: { 'web/app/index.html': 'theirs' } });
+    await until('ready');
+    // Changed here since: refused, the change stays, and the person is where they were.
+    fs.writeFileSync(page, 'newer');
+    await assert.rejects(repo.finishMerge({ id: m.id }), /Commit your changes first/);
+    assert.equal(fs.readFileSync(page, 'utf8'), 'newer'); fs.writeFileSync(page, '<h1>Idea</h1>\n');
+    const into = await repo.finishMerge({ id: m.id });
+    assert.deepEqual([into.into, g(top, 'branch', '--show-current').trim(), fs.readFileSync(page, 'utf8')], ['main', 'main', '<h1>Idea</h1>\n']);
+    await repo.undo(into.sha);
+    assert.deepEqual(snap(), before);
+    // A commit in a terminal meanwhile: this merge was for the branch as it was.
+    await repo.update(); m = await merge();
+    g(top, 'commit', '-q', '--allow-empty', '-m', 'elsewhere');
+    assert.equal(await merge(), null);
+  } finally { done(); }
+});
+
+test('a pull commits only over what was there, and a check that says no leaves no merge behind', async () => {
+  const { top, dir, done } = scratch();
+  const repo = createRepo({ dir }), page = path.join(dir, 'app', 'index.html');
+  try {
+    g(top, 'switch', '-qc', 'idea'); fs.writeFileSync(page, 'idea\n'); g(top, 'commit', '-qam', 'Idea');
+    g(top, 'switch', '-q', 'main'); fs.writeFileSync(page, 'main\n'); fs.writeFileSync(path.join(top, 'extra.txt'), 'theirs\n'); g(top, 'add', '.'); g(top, 'commit', '-qm', 'Main'); g(top, 'switch', '-q', 'idea');
+    await repo.update();
+    const { id } = (await repo.state({ full: true })).merge, head = g(top, 'rev-parse', 'HEAD');
+    await repo.solve({ id, how: { 'web/app/index.html': 'theirs' } });
+    for (let i = 0; i < 200 && (await repo.state()).merge.status !== 'ready'; i++) await new Promise((r) => setTimeout(r, 20));
+    const still = () => [g(top, 'rev-parse', 'HEAD'), fs.readFileSync(page, 'utf8'), fs.existsSync(path.join(top, '.git', 'MERGE_HEAD'))];
+    fs.writeFileSync(path.join(top, 'extra.txt'), 'mine\n');
+    await assert.rejects(repo.finishMerge({ id }), /changed here since/);
+    assert.deepEqual([...still(), fs.readFileSync(path.join(top, 'extra.txt'), 'utf8')], [head, 'idea\n', false, 'mine\n']);
+    fs.rmSync(path.join(top, 'extra.txt'));
+    const hook = path.join(top, '.git', 'hooks', 'pre-commit'); fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, '#!/bin/sh\necho no spaces please >&2; exit 1\n', { mode: 0o755 });
+    await assert.rejects(repo.finishMerge({ id }), /no spaces please/);
+    assert.deepEqual([...still(), g(top, 'status', '--porcelain')], [head, 'idea\n', false, '']);
+    fs.rmSync(hook); await repo.finishMerge({ id });
+    assert.equal(fs.readFileSync(page, 'utf8'), 'main\n');
   } finally { done(); }
 });
 
@@ -310,10 +458,19 @@ test('no repository, an ignored folder, or a project nobody trusts: no button', 
   try {
     fs.mkdirSync(path.join(base, 'plain')); fs.mkdirSync(path.join(top, 'out'));
     fs.writeFileSync(path.join(top, '.gitignore'), 'out/\n');
-    for (const repo of [createRepo({ dir: path.join(base, 'plain') }), createRepo({ dir: path.join(top, 'out') }), createRepo({ dir, allowed: async () => false })]) {
-      assert.deepEqual(await repo.state(), { repo: false });
+    const plain = createRepo({ dir: path.join(base, 'plain') });
+    for (const repo of [plain, createRepo({ dir: path.join(top, 'out') }), createRepo({ dir, allowed: async () => false })]) {
+      const { setup, ...state } = await repo.state();
+      assert.deepEqual(state, { repo: false });
+      assert.equal(!!setup, repo === plain);
       await assert.rejects(repo.create('x'), /not in a git repository/);
+      if (!setup) await assert.rejects(repo.init(), /cannot get a repository/);
     }
+    // The one in no repository at all can get one: nothing is committed by itself.
+    fs.writeFileSync(path.join(base, 'plain', 'flowstage.json'), '{}');
+    await plain.init();
+    const s = await plain.state({ full: true });
+    assert.deepEqual([s.repo, s.branch, s.sha, s.files.map((f) => f.path)], [true, 'main', null, ['.gitignore', 'flowstage.json']]);
   } finally { done(); }
 });
 
@@ -419,4 +576,66 @@ test('commit, undo, a new branch and a pull request in the browser; a commit in 
     clearTimeout(end); reader.cancel().catch(() => {});
     assert.match(heard, /event: git/);
   } finally { srv.kill(); done(); }
+});
+
+test('in the browser: set up Git, update from main, and Claude merges what both branches changed', async (t) => {
+  const { top, dir, base, done } = scratch(), fake = path.join(base, 'claude'), was = process.env.FLOWSTAGE_CLAUDE_BIN, page = path.join(dir, 'app', 'index.html');
+  fs.writeFileSync(path.join(top, '.gitignore'), '.flowstage/\n'); g(top, 'add', '.'); g(top, 'commit', '-qm', 'ignore'); g(top, 'branch', 'idea');
+  fs.writeFileSync(page, '<h1>Main</h1>\n'); g(top, 'commit', '-qam', 'Shorter'); g(top, 'switch', '-q', 'idea'); fs.writeFileSync(page, '<h1>Idea</h1>\n'); g(top, 'commit', '-qam', 'Friendlier');
+  const args = path.join(base, 'args');
+  fs.writeFileSync(fake, `#!${process.execPath}
+const fs = require('fs');
+if (process.argv[2] === 'auth') { console.log('{"loggedIn":true}'); process.exit(0); }
+fs.readFileSync(0); fs.writeFileSync(${JSON.stringify(args)}, process.argv.join(' '));
+fs.writeFileSync('web/app/index.html', '<h1>Main idea</h1>\\n');
+console.log(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Both headings are in now.' }] } })); console.log(JSON.stringify({ type: 'result', is_error: false }));
+`, { mode: 0o755 });
+  const plain = path.join(base, 'plain'); fs.cpSync(dir, plain, { recursive: true });
+  process.env.FLOWSTAGE_CLAUDE_BIN = fake;
+  let host, second;
+  try { host = await startHost(dir); second = await startHost(plain); } finally { if (was === undefined) delete process.env.FLOWSTAGE_CLAUDE_BIN; else process.env.FLOWSTAGE_CLAUDE_BIN = was; }
+  const look = (url, fn) => spawnSync(process.execPath, [CLI, 'shot', url, '--wait', '800', '--eval', '(' + fn + ')()', '--out', path.join(base, 'shot.png')], { encoding: 'utf8', timeout: 90000 });
+  try {
+    await fetch(host.url + '/__fs/chat', { method: 'POST', body: JSON.stringify({ action: 'enable', agent: 'claude' }) });
+    const merge = async () => {
+      const until = async (what, fn) => { for (const end = Date.now() + 15000; Date.now() < end;) { const x = fn(); if (x) return x; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + what); };
+      const $ = (s) => document.querySelector(s), fs = (n) => $(`[data-fs="${n}"]`), text = (s) => $(s)?.textContent || '';
+      try {
+        (await until('the button', () => fs('git'))).click();
+        (await until('changes', () => fs('git-tab-changes'))).click();
+        const up = await until('update', () => fs('git-update'));
+        if (!/Update.*from.*main.*1 new/.test(up.parentNode.textContent)) return 'says ' + up.parentNode.textContent;
+        up.click();
+        await until('the clash', () => /idea and main changed the same place/.test(text('.git-merge')) && text('.git-step') === 'Conflict');
+        if (!/Ask Claude to merge/.test(text('[data-fs="git-merge-solve"]'))) return 'offers ' + text('.git-panel');
+        fs('git-merge-solve').click();
+        await until('the result', () => text('.git-merge b') === 'Check the merge' && text('.git-step') === 'Check merge');
+        if (!/Both headings are in now/.test(text('.git-merge')) || !/Main idea/.test(text('.git-diff .add'))) return 'shows ' + text('.git-panel');
+        await until('the screen now and after', () => { const x = [...document.querySelectorAll('.git-shots img')]; return x.length === 2 && x.every((i) => i.naturalWidth); });
+        fs('git-merge-go').click();
+        await until('committed', () => text('.git-done b') === 'Updated from main' && !fs('git-step'));
+        return 'ok';
+      } catch (e) { return e.message + ' | ' + text('.git-panel') + ' | ' + text('#toasts'); }
+    };
+    const r = look(host.url + '/#/prototype?screen=menu', merge);
+    if (/No Chrome found/.test(r.stdout + r.stderr)) return t.skip('needs Chrome');
+    assert.match(r.stdout + r.stderr, /eval: "ok"/, r.stdout + r.stderr);
+    assert.equal(fs.readFileSync(page, 'utf8'), '<h1>Main idea</h1>\n');
+    assert.doesNotMatch(fs.readFileSync(args, 'utf8'), /allowedTools/); // it can edit in its copy, and run nothing
+    const setUp = async () => {
+      const until = async (what, fn) => { for (const end = Date.now() + 15000; Date.now() < end;) { const x = fn(); if (x) return x; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + what); };
+      const $ = (s) => document.querySelector(s), fs = (n) => $(`[data-fs="${n}"]`);
+      try {
+        (await until('the button', () => fs('git')?.textContent === 'Set up Git' && fs('git'))).click();
+        (await until('the step', () => fs('git-init'))).click();
+        await until('the first commit', () => fs('git-text')?.value === 'First version' && !fs('git-go').disabled);
+        fs('git-go').click();
+        await until('committed', () => $('.git-done b')?.textContent === 'Committed to main');
+        return 'ok';
+      } catch (e) { return e.message + ' | ' + $('.git-panel')?.textContent + ' | ' + $('#topbar').textContent; }
+    };
+    const r2 = look(second.url + '/#/prototype?screen=menu', setUp);
+    assert.match(r2.stdout + r2.stderr, /eval: "ok"/, r2.stdout + r2.stderr);
+    assert.equal(g(plain, 'log', '--format=%s').trim(), 'First version');
+  } finally { host.srv.kill(); second.srv.kill(); done(); }
 });

@@ -30,6 +30,7 @@ export function createGitPanel(ctx) {
   let wrong = ''; // why the last step did not work: it stays in the panel until the next step
   let done = null; // what was just done ({ title, text, … }), until something changes or the panel closes
   const btn = () => document.querySelector('#topbar .git-btn');
+  let choice = {}, again = false, diffOpen = false; // settling a merge: file → whose version, and whether the person wants to choose anew
   let into = {}; // where a merge or a request goes, when the person chose: place → branch
   const nameOf = (s) => s.branch || (s.sha ? 'no branch' : 'no commits yet');
   const names = () => full?.branches.map((b) => b.name) || [];
@@ -46,9 +47,10 @@ export function createGitPanel(ctx) {
         for (const f of full.files) if (!draft.seen.has(f.path)) { draft.seen.add(f.path); if (!f.tracked && looksPrivate(f.path)) draft.skip.add(f.path); }
         if (done) { const now = `${full.sha} ${full.changed}`; done.at ??= now; if (now !== done.at) done = null; } // something happened since
       }
-      const { repo, branch, sha, upstream, behind, changed, push, remote } = next;
-      state = { repo, branch, sha, upstream, behind, changed, push, remote };
-      if (!repo) close();
+      const { repo, branch, sha, upstream, behind, changed, push, remote, setup } = next, merging = next.merge?.status || null;
+      if (merging !== state?.merging) { again = false; if (!merging) choice = {}; }
+      state = { repo, branch, sha, upstream, behind, changed, push, remote, setup, merging };
+      if (!repo && !(setup && el)) close();
       if (JSON.stringify(state) !== before) ctx.renderTopbar();
       if (el) paint();
     } catch {}
@@ -124,41 +126,67 @@ export function createGitPanel(ctx) {
     } else page?.close();
     await read(!!el);
   }
+  /** Both sides changed the same lines: the panel goes on with that. */
+  const clash = (r) => { if (r?.conflict) { done = null; choice = {}; tab = 'changes'; } return !!r?.conflict; };
   async function pull(remote) {
     const r = await act({ action: 'pull', remote });
-    if (r) done = { title: `Pulled from ${r.label}`, text: `${r.branch} on this computer has the newest commits.` };
+    if (r && !clash(r)) done = { title: `Pulled from ${r.label}`, text: `${r.branch} on this computer has the newest commits.` };
     await read(!!el);
   }
+  const merged = (r) => ({ title: `Merged into ${r.into}`, text: `Everything on ${r.branch} is in ${r.into} now, on this computer only.`, undo: { sha: r.sha, merged: true } });
+  const updated = (r) => ({ title: `Updated from ${r.main}`, text: `${r.branch} has everything from ${r.main} now.`, undo: r.undo === false ? null : { sha: r.sha, merged: true } });
   async function merge(to) {
     const r = await act({ action: 'merge', into: to });
-    if (r) done = { title: `Merged into ${r.into}`, text: `Everything on ${r.branch} is in ${r.into} now, on this computer only.`, undo: { sha: r.sha, merged: true } };
+    if (r && !clash(r)) done = merged(r);
     await read(!!el);
   }
-  const look = async (remote) => { await act({ action: 'fetch', remote }); await read(!!el); };
+  async function update(remote) {
+    const r = await act({ action: 'update', remote });
+    if (r && !clash(r)) done = updated(r);
+    await read(!!el);
+  }
+  async function solve(m) {
+    const how = Object.fromEntries(m.files.filter((f) => f.how !== 'both').map((f) => [f.path, pickOf(f)]));
+    if (await act({ action: 'solve', id: m.id, how, screen: whereNow(ctx).screen, theme: ctx.prefs.theme })) again = false;
+    await read(!!el);
+  }
+  async function finish(m) {
+    const r = await act({ action: 'finishMerge', id: m.id });
+    if (r) done = r.of === 'merge' ? merged(r) : r.of === 'update' ? updated(r) : { title: 'Pulled and merged', text: `${r.branch} has both versions now. Push to share it.`, undo: { sha: r.sha, merged: true } };
+    await read(!!el);
+  }
+  async function cancelMerge(m) { if (await act({ action: 'cancelMerge', id: m.id })) ctx.toast('Merge cancelled. Nothing changed.'); await read(!!el); }
+  async function setUp() {
+    if (await act({ action: 'init' })) { tab = 'changes'; draft.text = 'First version'; }
+    await read(true);
+    el?.querySelector('.git-text')?.select();
+  }
+  const look = async (...remotes) => { for (const remote of remotes) if (!(await act({ action: 'fetch', remote }))) break; await read(!!el); };
   const cap = (x) => x[0].toUpperCase() + x.slice(1);
   const requestWord = (kind) => (kind === 'gitlab' ? 'merge request' : 'pull request');
 
   // ---------- the button ----------
   /** The top bar is drawn anew often, so these are made from what is known. */
   function button() {
+    if (state?.setup) return [h('button', { class: 'btn ghost git-btn' + (el ? ' on' : ''), 'data-fs': 'git', 'data-tb': 'Keep a history of this project', 'aria-haspopup': 'dialog', 'aria-expanded': String(!!el), onclick: () => (el ? close() : open('changes')) }, h('span', { class: 'git-ico', html: ICON }), 'Set up Git')];
     if (!state?.repo) return [];
-    const { changed, push: up, behind, remote } = state, name = nameOf(state);
-    const step = changed ? 'Commit' : up ? 'Push' : '', arrives = step && step !== shown;
+    const { changed, push: up, behind, remote, merging } = state, name = nameOf(state);
+    const step = merging ? { working: 'Merging…', ready: 'Check merge' }[merging] || 'Conflict' : changed ? 'Commit' : up ? 'Push' : '', arrives = step && step !== shown;
     shown = step;
     const says = [state.branch ? `Branch: ${name}` : 'Not on a branch', changed && many(changed, 'change'), up && `${many(up, 'commit')} to push to ${at(remote)}`, behind && `${many(behind, 'commit')} to pull from ${at(remote)}`].filter(Boolean);
     return [
-      h('button', { class: 'btn ghost git-btn' + (el ? ' on' : ''), 'data-fs': 'git', 'data-tb': says.join('\n'), 'aria-label': says.join(', '), 'aria-haspopup': 'dialog', 'aria-expanded': String(!!el), onclick: () => (el ? close() : open(changed ? 'changes' : 'branches')) },
+      h('button', { class: 'btn ghost git-btn' + (el ? ' on' : ''), 'data-fs': 'git', 'data-tb': says.join('\n'), 'aria-label': says.join(', '), 'aria-haspopup': 'dialog', 'aria-expanded': String(!!el), onclick: () => (el ? close() : open(changed || merging ? 'changes' : 'branches')) },
         h('span', { class: 'git-ico', html: ICON }), h('span', { class: 'git-name' }, name),
         changed ? h('span', { class: 'git-chip' }, `±${short(changed)}`) : null,
         behind ? h('span', { class: 'git-chip sync' }, `↓${behind}`) : null,
         up ? h('span', { class: 'git-chip sync' }, `↑${up}`) : null),
-      step ? h('button', { class: 'btn git-step' + (arrives ? ' arrives' : ''), 'data-fs': 'git-step', 'data-tb': step === 'Commit' ? `Commit your changes  ${KEY}S` : `Push ${many(up, 'commit')} to ${at(remote)}`, onclick: () => open('changes') }, step) : null,
+      step ? h('button', { class: 'btn git-step' + (arrives ? ' arrives' : ''), 'data-fs': 'git-step', 'data-tb': merging ? 'Both branches changed the same lines' : step === 'Commit' ? `Commit your changes  ${KEY}S` : `Push ${many(up, 'commit')} to ${at(remote)}`, onclick: () => open('changes') }, step) : null,
     ];
   }
 
   // ---------- the panel ----------
   const big = (label, run, { on = false, fs, key = '' } = {}) => h('button', { class: 'btn git-go' + (on ? ' primary' : ''), 'data-fs': fs, disabled: !!working, onclick: run }, h('span', null, label), key ? h('kbd', null, key) : null);
-  const DOING = { push: 'Pushing…', pull: 'Pulling…', merge: 'Merging…', request: 'Pushing…' };
+  const DOING = { update: 'Updating…', push: 'Pushing…', pull: 'Pulling…', merge: 'Merging…', request: 'Pushing…' };
 
   /** One step, read as a sentence: [Push] to spring-menu. */
   const line = (id, verb, word, to, run, tip) => h('div', { class: 'git-line' },
@@ -176,7 +204,8 @@ export function createGitPanel(ctx) {
     const { past, main, branch, places } = full, out = [];
     if (!branch || !full.sha) return [];
     const card = (icon, label, repo, status, lines) => out.push(h('section', { class: 'git-card', 'aria-label': `${label} ${repo}` }, h('header', null, ...placeHead(icon, label, repo, status ? h('em', null, status) : null)), ...lines));
-    const here = [];
+    const here = [], news = (n) => [h('b', null, main), h('small', null, `${n} new`)];
+    if (main && branch !== main && full.news) here.push(line('update', 'Update', 'from', news(full.news), () => update(), `Brings ${many(full.news, 'commit')} from ${main} on this computer into ${branch}`));
     if (main && branch !== main && past?.ahead) { const [to, pick] = target('here', full.branches, main); here.push(line('merge', 'Merge', 'into', pick, () => merge(to), `Puts everything on ${branch} into ${to}, on this computer only`)); }
     if (!done?.place) card(LAPTOP, 'This computer', full.folder, here.length ? '' : 'Commits are kept here', here);
     for (const p of places) {
@@ -184,22 +213,59 @@ export function createGitPanel(ctx) {
       const steps = [], same = () => h('b', { title: branch }, branch);
       if (p.behind) steps.push(line(`pull:${p.name}`, 'Pull', 'from', same(), () => pull(p.name), `Brings ${many(p.behind, 'commit')} from ${at(p)} to this computer`));
       if (p.push || !p.there) steps.push(line(`push:${p.name}`, 'Push', 'to', p.there ? same() : [same(), h('small', null, 'new there')], () => push(p.name), `Sends ${branch} to ${at(p)}`));
+      if (p.news) steps.push(line(`update:${p.name}`, 'Update', 'from', [h('b', null, p.main), h('small', null, `${p.news} new`)], () => update(p.name), `Brings ${many(p.news, 'commit')} from ${p.main} in ${at(p)} into ${branch}, on this computer`));
       if (p.ahead && (p.kind === 'github' || p.kind === 'gitlab')) {
         const [to, pick] = target(p.name, p.branches, p.main);
         steps.push(line(`request:${p.name}`, cap(requestWord(p.kind)), 'into', pick, () => request(p.name, to), `Pushes ${branch}, then opens ${p.label} with the form filled in`));
       }
-      card(PLACE[p.kind] || SERVER, p.label, p.repo, [p.behind && `${p.behind} to pull`, p.push ? `${p.push} to push` : !p.there && 'Not there yet'].filter(Boolean).join(' · ') || 'Up to date', steps);
+      card(PLACE[p.kind] || SERVER, p.label, p.repo, [p.behind && `${p.behind} to pull`, p.push ? `${p.push} to push` : !p.there && 'Not there yet'].filter(Boolean).join(' · ') || (p.news ? '' : 'Up to date'), steps);
     }
     if (!places.length) out.push(h('section', { class: 'git-card off' }, h('header', null, ...placeHead(SERVER, 'GitHub or GitLab', 'not connected')), h('p', null, 'To share commits, ask an agent to “connect this project to GitHub”.')));
     const first = places[0]?.name, all = out.flatMap((x) => [...x.querySelectorAll('.git-line .btn')]);
     (['pull', 'request', 'push'].map((k) => all.find((b) => b.dataset.fs === `git-${k}-${first}`)).find(Boolean) || (places.length ? null : all[0]))?.classList.add('primary');
-    return out.length ? [h('div', { class: 'git-from' }, done?.place ? 'Also send ' : 'From ', h('b', null, branch)), ...out] : [];
+    const looking = working.startsWith('fetch');
+    return out.length ? [h('div', { class: 'git-from' }, h('span', null, done?.place ? 'Also send ' : 'From ', h('b', null, branch)),
+      places.length ? h('button', { class: 'git-link', 'data-fs': 'git-look', disabled: !!working, title: 'See what others pushed', onclick: () => look(...places.map((p) => p.name)) }, looking ? 'Looking…' : 'Refresh') : null), ...out] : [];
   }
   const link = (x) => h('a', { class: 'btn', href: x.url, target: '_blank', rel: 'noopener noreferrer', 'data-fs': 'git-link' }, x.kind ? `Open ${requestWord(x.kind)}` : 'Open a request there');
 
-  const undoOf = (c) => ({ sha: c.sha, message: c.subject, merged: /^Merge branch /.test(c.subject) });
+  const undoOf = (c) => ({ sha: c.sha, message: c.subject, merged: c.sha === full.undo && full.undoMerge });
+
+  // ---------- both branches changed the same lines ----------
+  const agentReady = () => !!ctx.chat?.ready();
+  const pickOf = (f) => choice[f.path] || (f.kind !== 'text' ? f.how : f.how === 'agent' && !agentReady() ? '' : f.how);
+  function mergeView(m) {
+    const mine = m.of === 'pull' ? 'this computer' : m.ours, other = m.of === 'pull' ? m.where || m.theirs : m.theirs;
+    const title = (t, text) => h('div', { class: 'git-merge' }, h('b', null, t), text ? h('p', null, text) : null);
+    const cancel = h('button', { class: 'git-link', 'data-fs': 'git-merge-cancel', disabled: !!working, onclick: () => cancelMerge(m) }, 'Cancel merge');
+    const its = m.files.filter((f) => f.how === 'agent').length;
+    if (m.status === 'working') return [title(its ? `${m.agentName || 'The agent'} is merging ${many(its, 'file')}` : 'Merging', 'In a copy. Your project stays as it is until you commit the result.'),
+      h('div', { class: 'git-steps', role: 'status' }, h('i', { class: 'git-spin' }), h('span', null, m.steps.at(-1) || 'Reading both versions')),
+      big('Stop', () => act({ action: 'stopSolving', id: m.id }).then(() => read(!!el)), { fs: 'git-merge-stop' })];
+    if (m.status === 'ready' && !again) {
+      const img = (side, label) => h('figure', null, h('img', { src: `__fs/task-picture.png?id=${m.id}&side=${side}`, alt: '', onerror: (e) => e.target.closest('.git-shots')?.remove() }), h('figcaption', null, label));
+      return [title('Check the merge', m.text || `${mine} and ${other} are combined the way you chose.`),
+        m.pictured ? h('div', { class: 'git-shots' }, img('now', 'Now'), img('claude', 'After the merge')) : null,
+        m.diff ? h('details', { class: 'git-files', open: diffOpen, ontoggle: (e) => { diffOpen = e.target.open; } }, h('summary', null, `What changes on ${m.of === 'pull' ? m.ours : mine}`),
+          h('pre', { class: 'git-diff' }, ...m.diff.split('\n').filter((l) => !/^(diff|index|---|new file|deleted file|similarity|old mode|new mode|\\)/.test(l)).map((l) => (l.startsWith('+++ ') ? h('b', null, l.slice(4).replace(/^b\//, '') + '\n') : l.startsWith('@@') ? h('i', null, '⋯\n') : h('span', { class: l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : '' }, l + '\n'))))) : null,
+        big(working === 'finishMerge' ? 'Committing…' : 'Commit merge', () => finish(m), { on: true, fs: 'git-merge-go', key: `${KEY}↵` }),
+        big('Choose again', () => { again = true; paint(); }, { fs: 'git-merge-again' }), cancel];
+    }
+    const open = m.files.filter((f) => f.how !== 'both'), kept = m.files.length - open.length, all = open.every(pickOf), ask = open.some((f) => pickOf(f) === 'agent'), name = ctx.chat?.agentName() || 'an agent';
+    const words = (f) => (f.kind === 'deleted-there' ? [['ours', `Keep it, as on ${mine}`], ['theirs', `Delete it, as on ${other}`]] : f.kind === 'deleted-here' ? [['theirs', `Keep it, as on ${other}`], ['ours', `Delete it, as on ${mine}`]]
+      : [...(f.kind === 'text' ? [['agent', agentReady() ? `${name} combines both` : 'An agent combines both', !agentReady()]] : []), ['ours', `Keep the version on ${mine}`], ['theirs', `Keep the version on ${other}`]]);
+    return [title(`${mine} and ${other} changed the same place`, 'Choose what to keep. Nothing has changed in your project yet.'),
+      m.error ? h('div', { class: 'git-wrong', role: 'alert' }, m.error) : null,
+      h('div', { class: 'git-clash' }, ...open.map((f) => h('label', { title: f.path }, h('span', { class: 'sw-nm' }, fileLabel(f.path, full.project)),
+        h('select', { class: 'git-into', 'data-fs': 'git-keep-' + f.path, disabled: !!working, onchange: (e) => { choice[f.path] = e.target.value; paint(); } },
+          pickOf(f) ? null : h('option', { value: '', selected: true, disabled: true }, 'Choose…'), ...words(f).map(([v, t, off]) => h('option', { value: v, selected: v === pickOf(f), disabled: !!off }, t))))),
+        kept ? h('p', { class: 'git-hush' }, 'Comments from both are kept.') : null),
+      !agentReady() && open.some((f) => f.kind === 'text') ? big('Choose an agent to combine them', () => { close(); ctx.comments?.setOpen(true, 'agent'); }, { on: !all, fs: 'git-merge-agent' }) : null,
+      all ? big(ask ? `Ask ${name} to merge` : 'See the result', () => solve(m), { on: true, fs: 'git-merge-solve' }) : null, cancel];
+  }
 
   function changesView() {
+    if (full.merge) return mergeView(full.merge);
     if (done) return [h('div', { class: 'git-done' }, h('span', { class: 'git-ok', html: TICK }), h('b', null, done.title), h('p', null, done.text),
       h('div', { class: 'git-row2' }, done.link ? link(done.link) : null, done.undo ? h('button', { class: 'btn', 'data-fs': 'git-undo', disabled: !!working, onclick: () => undo(done.undo) }, done.undo.merged ? 'Undo merge' : 'Undo commit') : null)),
     ...(done.place && full.places.length < 2 ? [] : cards())];
@@ -271,10 +337,16 @@ export function createGitPanel(ctx) {
 
   function paint() {
     if (!el) return;
-    const same = tab === 'changes' && full && done && !working ? `${done.title} ${cards().map((x) => x.textContent)}` : null;
+    const same = tab === 'changes' && full && done && !full.merge && !working ? `${done.title} ${cards().map((x) => x.textContent)}` : null;
     if (same && same === drawn) return; // the tick draws itself once
     drawn = same;
     const now = document.activeElement, keep = el.contains(now) && now.dataset.fs, at = now?.selectionStart, scroll = el.querySelector('.git-list, .git-body.changes')?.scrollTop || 0;
+    if (state?.setup) {
+      el.replaceChildren(h('div', { class: 'git-body changes' }, ...[h('div', { class: 'git-merge' }, h('b', null, 'Keep a history of this project'), h('p', null, 'Git remembers every version you commit, so you can try things and go back. It stays on this computer until you push it somewhere.')),
+        wrong ? h('div', { class: 'git-wrong', role: 'alert', 'data-fs': 'git-wrong' }, wrong) : null,
+        big(working ? 'Setting up…' : 'Set up Git', setUp, { on: true, fs: 'git-init' }), h('p', { class: 'git-hush' }, `In ${state.setup}`)].filter(Boolean)));
+      return place();
+    }
     if (!full) { el.replaceChildren(h('div', { class: 'sw-none' }, 'Loading…')); return place(); }
     const { past, main } = full;
     const stands = !full.branch ? 'Commit to a new branch to keep changes here' : !full.sha ? 'Your first commit starts the history'
@@ -283,7 +355,7 @@ export function createGitPanel(ctx) {
     el.replaceChildren(
       h('div', { class: 'git-head' }, h('div', null, h('b', null, nameOf(full)), h('small', null, stands)),
         full.branch ? h('button', { class: 'btn icon ghost', title: 'Copy branch name', 'aria-label': 'Copy branch name', html: COPY, onclick: () => navigator.clipboard.writeText(full.branch).then(() => ctx.toast('Branch name copied'), () => ctx.toast('Could not copy.', 'error')) }) : null),
-      h('div', { class: 'seg git-tabs', role: 'tablist' }, tabBtn('changes', full.changed ? `Changes ${short(full.changed)}` : 'Changes'), tabBtn('branches', 'Branches'), tabBtn('commits', 'Commits')),
+      h('div', { class: 'seg git-tabs', role: 'tablist' }, tabBtn('changes', full.merge ? 'Merge' : full.changed ? `Changes ${short(full.changed)}` : 'Changes'), tabBtn('branches', 'Branches'), tabBtn('commits', 'Commits')),
       ...(wrong ? [h('div', { class: 'git-wrong', role: 'alert', 'data-fs': 'git-wrong' }, wrong)] : []),
       h('div', { class: 'git-body ' + tab }, ...(tab === 'changes' ? changesView() : tab === 'branches' ? branchView() : commitsView()).filter(Boolean)));
     const list = el.querySelector('.git-list, .git-body.changes');
@@ -322,7 +394,7 @@ export function createGitPanel(ctx) {
   const outside = (e) => { if (!el.contains(e.target) && !e.target.closest?.('.git-btn, .git-step')) close(); };
   const onKey = (e) => {
     if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); btn()?.focus(); }
-    else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && tab === 'changes') { const go = el.querySelector('[data-fs="git-go"]'); if (go) { e.stopPropagation(); e.preventDefault(); if (!go.disabled) go.click(); } }
+    else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && tab === 'changes') { const go = el.querySelector('[data-fs="git-go"], [data-fs="git-merge-go"]'); if (go) { e.stopPropagation(); e.preventDefault(); if (!go.disabled) go.click(); } }
   };
   // ⌘S, wherever the person is typing. It never opens the browser's own "save page".
   window.addEventListener('keydown', (e) => {
